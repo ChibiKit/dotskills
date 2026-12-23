@@ -15,9 +15,9 @@ The installer detects which hosts you have and skips the rest. This is what
 
 | Feature | Claude Code | Codex CLI | Antigravity | OpenCode |
 |---|---|---|---|---|
-| `context-mode` | Replaces large output with a summary | Adds a summary next to the output | Replaces large output with a summary | Replaces large output with a summary |
+| `context-mode` | Replaces large output with a summary | Adds a summary next to the output | Replaces large output with a summary | Replaces large output with a summary. Needs `opencode.json` |
 | `verify-harness`, `blind-audit` | Skill and hooks | Skill and hooks | Skill and hooks | No |
-| `maintenance`: worktree cleanup after a push | Yes | Yes | Yes | Yes |
+| `maintenance`: worktree cleanup after a push | Yes | Yes | Yes | Yes. Needs `opencode.json` |
 | `maintenance`: temporary-folder cleanup at session start | Yes | Yes | No | No |
 | `project-journal`, `modular-build` | Skill and hooks | No | No | No |
 | `decision-memory` | Command line | Command line | Command line | Command line |
@@ -26,6 +26,29 @@ The installer detects which hosts you have and skips the rest. This is what
 
 Because Codex keeps the original output, `context-mode` does not save context
 there. The full text is still stored and searchable.
+
+OpenCode must already have an `opencode.json` in `~/.config/opencode`, or in
+`OPENCODE_CONFIG_DIR` if you set it. The installer adds its plugins to that file but
+does not create it. Without it, `context-mode` and worktree cleanup are skipped. If
+you have none, create one containing `{}` and run `install` again. The file must be
+plain JSON without comments. The optional skills do not need it.
+
+## Platform support
+
+| Platform | Status | Prebuilt engine |
+|---|---|---|
+| Windows 11, x64 | Main platform. Tests and benchmarks are run here | None yet, builds with Rust |
+| Windows 10, x64 | Uses the same code as Windows 11. Not tested separately | None yet, builds with Rust |
+| macOS, x64 and arm64 | Code paths exist. Not tested for this release | None yet, builds with Rust |
+| Linux, x64 and arm64 | Code paths exist. Not tested for this release | None yet, builds with Rust |
+
+The installer can download a pinned engine for Windows, macOS and Linux on x64 or
+arm64, but [`engine/prebuilt.json`](engine/prebuilt.json) does not list any
+binaries yet. Until it does, install Rust if you want `context-mode` and
+`tmp-clean`. The other core plugins run on Node.js alone.
+
+On macOS, worktree cleanup uses `lsof` to see whether a folder is in use. If
+that check fails, it keeps the worktree.
 
 ## Before and after
 
@@ -66,9 +89,9 @@ Optional plugins are off by default:
 
 ## Five-minute quickstart
 
-You need Git and Node.js 22.5 or later. Rust is only needed when no prebuilt
-engine matches your platform and checkout. Without either, the installer sets up
-the JavaScript plugins and tells you what is turned off.
+You need Git and Node.js 22.5 or later. The engine also needs
+[Rust](https://rustup.rs), because no prebuilt binaries are published yet. Without
+Rust, the installer sets up the JavaScript plugins and tells you what is turned off.
 
 1. Clone the repository somewhere permanent. The installed commands refer back to it.
 
@@ -94,6 +117,76 @@ the JavaScript plugins and tells you what is turned off.
 
 Run `npm link` once if you would rather type `dotskills` than
 `node scripts/cli.mjs`. The rest of this page uses the short form.
+
+## Recommended setups
+
+Start at Level 1. Move up when unreviewed mistakes or waiting cost you more than
+running extra agents.
+
+### Level 1: Solo agent
+
+One agent with the core plugins. This is what `dotskills install` gives you. Long
+output is summarized, decisions are searchable, and Claude Code picks up the
+project journal at the start of each session.
+
+### Level 2: Implementer and fresh blind reviewer
+
+One session writes the change. A second, new session reviews it without seeing the
+first one's reasoning. This uses `blind-audit` and `verify-harness`, which are
+available in Claude Code, Codex CLI and Antigravity.
+
+1. Have the implementer run the project's checks and report the output.
+2. Create a separate worktree for the reviewer and add an empty
+   `.blind-audit-worker` file to its root. In Claude Code, this stops
+   `project-journal` from adding earlier findings to the session. The other hosts
+   do not run `project-journal`, so there is nothing to turn off.
+3. Give the reviewer the requirements and the diff, not the implementer's summary.
+4. Send confirmed problems back, then review the fix in another new session.
+
+This works without further setup. To have hooks enforce the review steps, add
+`.dotskills/audit-profile.json` to the project. Start from the
+[example profile](plugins/blind-audit/examples/audit-profile.example.json) and
+replace its test commands with your own.
+
+### Level 3: Three-layer parallel orchestration
+
+For work that splits into independent areas. You talk to one coordinator, and each
+area has its own orchestrator, workers and reviewers.
+
+![The user talks to a coordinator. It assigns work to domain orchestrators, which run workers in isolated worktrees and send each diff to a fresh blind reviewer.](docs/diagrams/orchestration-3layer.svg)
+
+Four rules keep it manageable:
+
+1. **One owner per layer.** The coordinator plans and reports. Domain orchestrators
+   split the work and decide what to merge. Workers only do their own task.
+2. **One worktree per worker.** Run tasks in parallel only if they do not share
+   files, lockfiles, ports or databases. Run the rest in order.
+3. **A new reviewer every time.** Nobody approves their own work, and a reviewer is
+   not reused for the next round.
+4. **Evidence before done.** A task is finished when its checks have been run after
+   the last edit and the output is in the report.
+
+In Claude Code or Codex CLI, `dotskills enable parallel-orchestration` adds a
+skill with guidance for splitting work and checking machine resources. The
+structure does not depend on a host: use an orchestrator such as Orca, your host's
+own subagents, or separate terminals with `git worktree`. dotskills does not start
+or schedule the agents for you.
+
+### What each level saves
+
+Measured values come from the [benchmark](#benchmarks). Expected effects follow from
+the design and have not been measured.
+
+| Level | Cost it targets | Measured | Expected, not measured |
+|---|---|---|---|
+| 1. Solo agent | Context and tokens spent on long output | 93.5% to 96.1% fewer bytes on three generated samples, except in Codex | More room for the task before the context fills up |
+| 1. Solo agent | Time spent finding or repeating earlier work | Median 18.0 ms to search stored output, 63.1 ms to search decisions, 154.9 ms for the session-start hook | Less re-explaining and fewer repeated dead ends |
+| 1. Solo agent | Work lost to cleanup | 0 of 100 protected folders deleted by mistake | Less manual cleanup |
+| 2. Blind reviewer | Rework from mistakes found late | No benchmark | Problems the implementer missed can be caught before merging. The review itself uses extra tokens and time |
+| 3. Three layers | Lead time on independent tasks | No benchmark | Independent tasks overlap instead of waiting. Each agent holds only its own area in context. Total tokens usually go up |
+
+Levels 2 and 3 include the Level 1 plugins, so long output is summarized in each
+session where the host supports it. Do not add the percentages up across agents.
 
 ## Commands
 
@@ -226,21 +319,7 @@ Git commit, and list it in your configuration:
 
 ## Architecture
 
-```mermaid
-flowchart TB
-    install["scripts/install.mjs<br/>finds hosts, copies skills, registers hooks"]
-    install --> claude["Claude Code<br/>skills and settings.json"]
-    install --> codex["Codex CLI<br/>plugins and hooks.json"]
-    install --> agy["Antigravity<br/>skills and hooks.json"]
-    install --> open["OpenCode<br/>plugins in opencode.json"]
-    claude --> hooks["Shared hook handlers (Node.js)"]
-    codex --> hooks
-    agy --> hooks
-    open --> hooks
-    hooks --> engine["Rust engine<br/>context, tmp-clean"]
-    engine --> context[("SQLite FTS5<br/>stored command output")]
-    dm["dm.mjs (Node.js)"] --> decisions[("SQLite<br/>project decisions")]
-```
+![The installer sets up Claude Code, Codex CLI, Antigravity and OpenCode. All four call shared Node.js hook handlers, which use a Rust engine with a SQLite FTS5 store. In Claude Code they also read the decision memory.](docs/diagrams/architecture.svg)
 
 The engine, both databases, your settings and the installer's state live in
 `~/.dotskills`. Any host with a shell can use the
@@ -264,7 +343,11 @@ node benchmarks/run-bench.mjs
 ```
 
 It uses generated data in a temporary folder, does not touch your settings or
-records, and deletes the folder when it ends. This is the output of one run:
+records, and deletes the folder when it ends.
+
+![context-mode reduced a test log by 93.5%, a build log by 94.2% and a JSON response by 96.1%. Cleanup deleted no protected folders by mistake.](docs/diagrams/benchmark-savings.svg)
+
+This is the output of one run:
 
 <!-- bench:start -->
 Environment: Windows x64, Node.js 22.23.4, Rust 1.92.0
@@ -277,12 +360,12 @@ Environment: Windows x64, Node.js 22.23.4, Rust 1.92.0
 
 | Operation | Median | p95 | Runs |
 |---|---:|---:|---:|
-| `dotskills context search`, 100 stored outputs | 25.1 ms | 29.3 ms | 20 |
-| `context-mode` hook, one test log | 95.0 ms | 107.2 ms | 20 |
-| `dm.mjs search`, 1,000 decisions | 68.3 ms | 78.6 ms | 20 |
-| Session-start hook with the decision brief | 138.4 ms | 170.8 ms | 20 |
-| Empty Node.js process, for comparison | 53.2 ms | 109.5 ms | 20 |
-| `tmp-clean --dry-run`, 500 folders and 10,000 files | 750.3 ms | 934.6 ms | 5 |
+| `dotskills context search`, 100 stored outputs | 18.0 ms | 20.0 ms | 20 |
+| `context-mode` hook, one test log | 81.0 ms | 89.5 ms | 20 |
+| `dm.mjs search`, 1,000 decisions | 63.1 ms | 67.2 ms | 20 |
+| Session-start hook with the decision brief | 154.9 ms | 171.7 ms | 20 |
+| Empty Node.js process, for comparison | 48.8 ms | 59.9 ms | 20 |
+| `tmp-clean --dry-run`, 500 folders and 10,000 files | 470.2 ms | 486.7 ms | 5 |
 
 | Cleanup safety | Result |
 |---|---:|
@@ -318,8 +401,8 @@ already there before the first install are never recorded as ours, so they stay
 even if their content is identical. Files you edited are kept and listed. An
 update deletes a file that is gone from the new version only if dotskills
 installed it, so your own files in a skill folder are safe.
- Your databases, journals and settings are kept unless you
-pass `--purge-data`.
+
+Your databases, journals and settings are kept unless you pass `--purge-data`.
 
 ## Contributing
 
@@ -335,4 +418,6 @@ Use synthetic paths and names in fixtures.
 
 ## License
 
-[MIT](LICENSE). Third-party material is listed in [NOTICE](NOTICE).
+[MIT](LICENSE). Third-party material is listed in [NOTICE](NOTICE). The diagrams
+follow the style rules of
+[diagram-design](https://github.com/cathrynlavery/diagram-design) (MIT).

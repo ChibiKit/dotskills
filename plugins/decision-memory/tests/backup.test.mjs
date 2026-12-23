@@ -22,6 +22,8 @@ const load = () => import(LIB);
 function mk() {
   return fs.mkdtempSync(path.join(BASE, "dm3-"));
 }
+// 사용자의 state/local.json(backupDenyRoots·backupDir)이 결과를 바꾸지 않게 빈 데이터 폴더를 쓴다. CLI 자식도 물려받는다.
+process.env.DOTSKILLS_HOME = mk();
 function makeDb(dir, rows = 3) {
   const p = path.join(dir, "src.db");
   const d = new DatabaseSync(p);

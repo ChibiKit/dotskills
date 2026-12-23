@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" aria-labelledby="benchmark-savings-title benchmark-savings-desc">
+  <title id="benchmark-savings-title">Measured context savings and cleanup safety</title>
+  <desc id="benchmark-savings-desc">context-mode reduced a test log by 93.5%, a build log by 94.2%, a JSON response by 96.1%. Cleanup deleted 0 protected folders by mistake.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="959" height="559" rx="8" fill="#f5f5f5" stroke="#bfc0c0"/>
+  <text x="40" y="52" font-family="'Instrument Serif', Georgia, 'Times New Roman', serif" font-size="28" font-weight="400" fill="#2d3142" text-anchor="start">What stays in context</text>
+  <rect x="40" y="70" width="12" height="12" rx="2" fill="#7f8798"/>
+  <text x="60" y="81" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">raw output</text>
+  <rect x="152" y="70" width="12" height="12" rx="2" fill="#bf4520"/>
+  <text x="172" y="81" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">summary the agent sees</text>
+  <text x="40" y="120" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="start">Test log, 2 failures</text>
+  <rect x="40" y="132" width="547.9" height="20" rx="2" fill="#7f8798"/>
+  <text x="597.9" y="147" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">24,957 B</text>
+  <rect x="40" y="156" width="35.5" height="20" rx="2" fill="#bf4520"/>
+  <text x="85.5" y="171" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" fill="#2d3142" text-anchor="start">1,618 B</text>
+  <text x="920" y="164" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="34" font-weight="600" fill="#2d3142" text-anchor="end">−93.5%</text>
+  <text x="40" y="216" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="start">Build log, 1 error</text>
+  <rect x="40" y="228" width="334.7" height="20" rx="2" fill="#7f8798"/>
+  <text x="384.7" y="243" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">15,246 B</text>
+  <rect x="40" y="252" width="19.5" height="20" rx="2" fill="#bf4520"/>
+  <text x="69.5" y="267" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" fill="#2d3142" text-anchor="start">887 B</text>
+  <text x="920" y="260" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="34" font-weight="600" fill="#2d3142" text-anchor="end">−94.2%</text>
+  <text x="40" y="312" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="start">JSON response, 1 bad item</text>
+  <rect x="40" y="324" width="600" height="20" rx="2" fill="#7f8798"/>
+  <text x="650" y="339" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">27,332 B</text>
+  <rect x="40" y="348" width="23.4" height="20" rx="2" fill="#bf4520"/>
+  <text x="73.4" y="363" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" fill="#2d3142" text-anchor="start">1,065 B</text>
+  <text x="920" y="356" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="34" font-weight="600" fill="#2d3142" text-anchor="end">−96.1%</text>
+  <line x1="40" y1="396" x2="920" y2="396" stroke="#bfc0c0" stroke-width="1"/>
+  <text x="40" y="468" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="72" font-weight="600" fill="#2d3142" text-anchor="start">0</text>
+  <text x="104" y="438" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="600" fill="#2d3142" text-anchor="start">protected folders deleted by mistake</text>
+  <text x="104" y="464" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5d75" text-anchor="start">100 of 100 protected folders kept; 400 of 400 unprotected old folders removed</text>
+  <line x1="40" y1="500" x2="920" y2="500" stroke="#bfc0c0" stroke-width="1"/>
+  <text x="40" y="530" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">node benchmarks/run-bench.mjs, generated samples. Codex keeps the raw output, so it does not get this reduction.</text>
+</svg>
