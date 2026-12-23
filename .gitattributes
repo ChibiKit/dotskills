@@ -1,0 +1,5 @@
+# 줄바꿈을 LF 로 고정한다. 정규화 때문에 `git status` 는 변경으로 보고하는데
+# `add -A` 후에는 스테이징된 게 없는 상태가 생겨, 자동 커밋이 "nothing to commit" 으로 실패했다.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary

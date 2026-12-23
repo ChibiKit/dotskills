@@ -1,0 +1,40 @@
+[package]
+name = "dotskills"
+version = "1.40.1"
+edition = "2021"
+publish = false
+
+[lib]
+name = "dotskills"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dotskills"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case", "unicode-gencat", "perf"] }
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+sha2 = "0.10"
+cap-std = "=4.0.3"
+cap-tempfile = "=4.0.3"
+png = "0.18"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix-linux-procfs = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+    "Wdk_Foundation", "Wdk_Storage_FileSystem",
+    "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO",
+] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"

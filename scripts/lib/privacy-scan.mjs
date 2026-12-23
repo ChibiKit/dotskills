@@ -1,0 +1,75 @@
+/**
+ * privacy-scan — 글 한 덩이에서 개인정보·시크릿 형식을 찾는다.
+ *
+ * 이 파일의 규칙은 누구에게나 맞는 형식뿐이다. 실제 비공개 이름은 여기 적지 않는다(적으면 그 자체가 유출이다).
+ * 이름 목록은 환경변수 PRIVACY_DENY_TERMS, 개인 저장소의 overlay/privacy-terms.json, 사용자 설정 privacy.denyTerms 에서 받는다.
+ * 결과에는 위치와 규칙 ID 만 담고 걸린 값은 담지 않는다.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { loadConfig } from "../dotskills-config.mjs";
+
+/** 문서와 시험이 쓰는 자리표시 사용자 이름. */
+const PLACEHOLDER = "(?:<[^>]*>|\\$|%|\\*|\\.\\.\\.|(?:me|you|user|users|name|username|someone|example|alice|bob|test|tester|runner|public|other|x|u|a|b)(?![\\w-]))";
+const SAFE_EMAIL = /@(?:[\w.-]+\.)?(?:example(?:\.\w+)?|invalid|test|localhost|local|users\.noreply\.github\.com)$|^noreply@|^git@/i;
+const EMAIL = /(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gu;
+/** 공개판의 공식 연락처. 이 주소와 글자까지 같은 이메일만 허용하고, 그 안의 이름을 다른 곳에서 허용하지는 않는다. */
+const PUBLIC_CONTACT = "norong.lee@chibikit.com";
+/** 글 안에서 공식 연락처가 시작하는 자리. 경로 조각으로 쓰인 것은 연락처로 보지 않는다. */
+const contactStarts = (text) => [...text.matchAll(EMAIL)].filter(({ 0: found, index }) => found === PUBLIC_CONTACT && !/[\\/]/.test(text.charAt(index - 1) + text.charAt(index + found.length))).map((match) => match.index);
+
+const RULES = [
+  { id: "user-home", find: new RegExp(`(?:[A-Za-z]:[\\\\/]+Users[\\\\/]+|(?<![\\w.])/(?:home|Users)/)(?!${PLACEHOLDER})[\\w.\\-\\u0080-\\uffff]+`, "giu") },
+  // C:\Users 는 user-home 규칙이 본다. 시험은 합성 드라이브 경로를 쓴다. 실제 폴더 이름은 비공개 이름 목록이 잡는다.
+  { id: "drive-path", skipTests: true, find: /(?<![A-Za-z0-9])(?!X:)(?!C:[\\/]+(?:Windows|Program Files|Users))[A-Z]:(?:\\{1,2}|\/)(?![\\/nrt"'`\]|)])[\w.$\u0080-\uffff]{2,}/gu },
+  { id: "email", find: EMAIL, allow: (text, options) => text === PUBLIC_CONTACT || SAFE_EMAIL.test(text) || options.allowEmails.includes(text) || !/\.[a-z]{2,}$/i.test(text) },
+  { id: "secret", find: /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}|\bgh[pousr]_[A-Za-z0-9]{36,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{35}|\bxox[abprs]-[A-Za-z0-9-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\[rn]|\s)*[A-Za-z0-9+/]{16}|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|https:\/\/(?:discord(?:app)?\.com\/api\/webhooks|hooks\.slack\.com\/services)\/\w+/gu, allow: isObviouslyFake },
+  { id: "session-id", find: /\b(?:orca_session_id:|sessions?[\\/])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu, allow: isObviouslyFake },
+];
+
+/** 같은 글자나 이어지는 글자로 채운 시험값. 진짜 키는 이렇게 생기지 않는다. */
+function isObviouslyFake(text) {
+  const body = text.replace(/^[^_:/-]*[_:/-]/, "").toLowerCase();
+  return /(.)\1{5}|012345|123456|abcdef|example|fake|dummy|test/.test(body) || new Set(body).size <= 6;
+}
+
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** 이름은 대소문자를 가리지 않는다. /…/ 로 감싸면 정규식이다. */
+const termPattern = (term) => new RegExp(/^\/.+\/$/.test(term) ? term.slice(1, -1) : escape(term), "giu");
+
+export function loadTerms({ root, env = process.env, configured = [] }) {
+  const file = path.join(root, "overlay", "privacy-terms.json");
+  const own = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")).terms : [];
+  const fromEnv = (env.PRIVACY_DENY_TERMS ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return [...new Set([...own, ...fromEnv, ...configured])];
+}
+
+const isTest = (file) => /(?:^|\/)tests?\//.test(file) || /\.test\.\w+$/.test(file);
+
+/** @returns {(file:string, data:Buffer|string) => {file:string, line:number, rule:string}[]} */
+export function createScanner({ terms = [], allowEmails = [] } = {}) {
+  const inContact = (_, { contacts }, start, end) => contacts.some((at) => start >= at && end <= at + PUBLIC_CONTACT.length);
+  const names = terms.map((term) => ({ id: "private-name", find: termPattern(term), allow: inContact }));
+  return (file, data) => {
+    const hits = [];
+    const scan = (text, line, skip = false) => {
+      const options = { allowEmails, contacts: contactStarts(text) };
+      for (const rule of [...RULES, ...names]) {
+        if (skip && rule.skipTests) continue;
+        for (const match of text.matchAll(rule.find)) if (!rule.allow?.(match[0], options, match.index, match.index + match[0].length)) { hits.push({ file, line, rule: rule.id }); break; }
+      }
+    };
+    scan(file, 0);
+    // 바이너리도 라틴 문자열로 훑는다. 메타데이터에 이름이 남을 수 있다.
+    const text = Buffer.isBuffer(data) ? data.toString(data.subarray(0, 8000).includes(0) ? "latin1" : "utf8") : data;
+    text.split("\n").forEach((line, index) => scan(line, index + 1, isTest(file)));
+    return hits;
+  };
+}
+
+/** 이 저장소와 사용자 설정의 이름 목록·허용 이메일을 넣은 검사기. 게이트와 수집이 같은 규칙을 쓴다. */
+export function repoScanner(root) {
+  const { config, errors } = loadConfig();
+  const terms = loadTerms({ root, configured: config.privacy.denyTerms });
+  return { scan: createScanner({ terms, allowEmails: config.privacy.allowEmails }), terms, errors };
+}

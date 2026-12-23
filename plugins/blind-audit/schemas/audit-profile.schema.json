@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "blind-audit profile",
+  "description": "저장소별 <repo>/.dotskills/audit-profile.json 설정 스키마. active: true 인 저장소에서만 5대 강제 훅이 동작합니다.",
+  "type": "object",
+  "required": ["active"],
+  "properties": {
+    "active": {
+      "type": "boolean",
+      "description": "true 일 때만 5대 강제 훅이 활성화됩니다."
+    },
+    "blindWorktreePattern": {
+      "oneOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" } }
+      ],
+      "default": "secreview*",
+      "description": "백지 검수 워크트리 폴더 이름 glob 패턴(예: secreview*)."
+    },
+    "requiredSuites": {
+      "type": "array",
+      "description": "blind-audit verify 가 실행하고 스탬프에 기록할 필수 계약 시험 목록.",
+      "items": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "required": ["name", "cmd"],
+            "properties": {
+              "name": { "type": "string" },
+              "cmd": { "type": "string" }
+            }
+          }
+        ]
+      }
+    },
+    "freezeMode": {
+      "type": "string",
+      "enum": ["normal", "critical-high-only"],
+      "default": "normal",
+      "description": "critical-high-only 일 때 수정 지시서의 [중간]/[낮음] 및 forbiddenNewPatterns 신규 추가를 차단합니다."
+    },
+    "forbiddenNewPatterns": {
+      "type": "array",
+      "description": "git commit 스테이징 diff 의 추가(+) 줄에서 금지할 정규식 패턴 목록.",
+      "items": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "required": ["pattern"],
+            "properties": {
+              "name": { "type": "string" },
+              "pattern": { "type": "string" },
+              "flags": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          }
+        ]
+      }
+    },
+    "requiredSpecSections": {
+      "type": "array",
+      "description": "보안검수 worker-start --spec-file 에 반드시 비어 있지 않게 포함되어야 할 섹션.",
+      "items": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string" },
+              "pattern": { "type": "string" }
+            }
+          }
+        ]
+      }
+    },
+    "convergence": {
+      "type": "object",
+      "properties": {
+        "maxStagnantRounds": { "type": "integer", "minimum": 2, "default": 2 },
+        "maxRepeatFileRounds": { "type": "integer", "minimum": 2, "default": 2 }
+      }
+    },
+    "handoffReview": {
+      "type": "object",
+      "description": "수정 지시서 사전 방향성 검토(handoff-review-gate) 설정.",
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "effort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"], "default": "high" },
+        "maxConsecutiveRevises": { "type": "integer", "minimum": 1, "default": 3 },
+        "requiredHandoffSections": {
+          "type": "array",
+          "description": "수정 지시서(review-handoff / send)에 비어 있지 않게 포함되어야 할 필수 섹션(예: 상태 전이·엣지케이스 점검).",
+          "items": {
+            "oneOf": [
+              { "type": "string" },
+              {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "pattern": { "type": "string" }
+                }
+              }
+            ]
+          }
+        },
+        "policyDocs": { "type": "array", "items": { "type": "string" } },
+        "inactiveFeatures": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "maxConsecutiveHandoffRevises": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 3,
+      "description": "동일 지시서의 연속 REVISE 허용 상한(기본 3회, 초과 시 codex exec 자동 차단)."
+    }
+  }
+}

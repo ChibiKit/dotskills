@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "source": [
+    ".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".jsx", ".astro", ".vue", ".svelte",
+    ".go", ".rs", ".java", ".kt", ".swift", ".rb", ".php", ".cs", ".c", ".cc", ".cpp",
+    ".h", ".hpp", ".ps1", ".psm1", ".sh", ".bat", ".cmd"
+  ],
+  "data": [
+    ".md", ".txt", ".json", ".jsonl", ".toml", ".yaml", ".yml", ".csv", ".tsv",
+    ".xml", ".html", ".css", ".svg", ".ini", ".lock"
+  ],
+  "generated": [".pyc", ".pyo", ".map"],
+  "ignore": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2", ".pdf", ".zip", ".exe", ".dll"],
+  "names": {
+    "Makefile": "source"
+  }
+}

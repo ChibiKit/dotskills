@@ -1,0 +1,50 @@
+{
+  "description": "Shared by engine/src/tmpclean/schema.rs and tests/dotskills-config.test.mjs. `only: js` marks checks that exist only where configuration is written.",
+  "vectors": [
+    { "name": "minimal", "valid": true, "config": { "version": 1 } },
+    { "name": "full example", "valid": true, "config": {
+      "version": 1,
+      "profile": { "name": "personal", "branding": "Example" },
+      "language": { "messages": "en", "replies": "auto" },
+      "hosts": { "claude": "auto", "codex": false },
+      "enabledPlugins": { "gortex": "auto", "jev": true },
+      "localPlugins": [
+        { "name": "local/notes", "source": "folder" },
+        { "name": "local/tools", "source": "git", "repo": "https://example.invalid/tools.git", "ref": "0000000000000000000000000000000000000000" }
+      ],
+      "protectedPaths": [{ "signature": ["steamapps"] }, { "path": "${HOME}/keep/.hidden/..data" }, { "gitRootCommit": "0000000000000000000000000000000000000000" }],
+      "tmpClean": { "enabled": true, "days": 3, "extraRoots": [{ "gitRootCommit": "0000000000000000000000000000000000000000", "relative": "../tmp", "prefixes": ["build-"] }] },
+      "worktreeCleanup": { "enabled": true, "integrationBranches": ["main"], "temporaryNamePatterns": [] },
+      "hooks": { "languageGate": "block", "decisionReminder": "warn", "onError": "allow" },
+      "models": { "tiers": { "light": { "claude": "haiku" } } },
+      "privacy": { "denyTerms": ["example"], "allowEmails": [] }
+    } },
+    { "name": "not an object", "valid": false, "config": [] },
+    { "name": "missing version", "valid": false, "config": {} },
+    { "name": "newer version", "valid": false, "config": { "version": 2 } },
+    { "name": "unknown key", "valid": false, "config": { "version": 1, "protect": [] } },
+    { "name": "unknown nested key", "valid": false, "config": { "version": 1, "tmpClean": { "all": true } } },
+    { "name": "zero days", "valid": false, "config": { "version": 1, "tmpClean": { "days": 0 } } },
+    { "name": "days as text", "valid": false, "config": { "version": 1, "tmpClean": { "days": "3" } } },
+    { "name": "fractional days", "valid": false, "config": { "version": 1, "tmpClean": { "days": 1.5 } } },
+    { "name": "absolute drive path", "valid": false, "config": { "version": 1, "protectedPaths": [{ "path": "X:\\example" }] } },
+    { "name": "absolute posix path", "valid": false, "config": { "version": 1, "protectedPaths": [{ "path": "/example" }] } },
+    { "name": "home shorthand", "valid": false, "config": { "version": 1, "profile": { "name": "~/example" } } },
+    { "name": "absolute path in a free-form value", "valid": false, "config": { "version": 1, "profile": { "name": "X:/example" } } },
+    { "name": "unknown path variable", "valid": false, "config": { "version": 1, "protectedPaths": [{ "path": "${OTHER}/x" }] } },
+    { "name": "environment path variable", "valid": true, "config": { "version": 1, "protectedPaths": [{ "path": "${env:DATA_DIR}/x" }] } },
+    { "name": "parent traversal in a portable path", "valid": false, "config": { "version": 1, "protectedPaths": [{ "path": "${HOME}/../other" }] } },
+    { "name": "dot segment in a portable path", "valid": false, "config": { "version": 1, "protectedPaths": [{ "path": "${HOME}/./other" }] } },
+    { "name": "trailing separator in a portable path", "valid": false, "config": { "version": 1, "protectedPaths": [{ "path": "${HOME}/" }] } },
+    { "name": "locator with two kinds", "valid": false, "config": { "version": 1, "protectedPaths": [{ "path": "${HOME}/x", "signature": ["y"] }] } },
+    { "name": "locator with no kind", "valid": false, "config": { "version": 1, "protectedPaths": [{ "relative": "x" }] } },
+    { "name": "empty signature", "valid": false, "config": { "version": 1, "protectedPaths": [{ "signature": [] }] } },
+    { "name": "signature that escapes the folder", "valid": false, "config": { "version": 1, "protectedPaths": [{ "signature": [".."] }] } },
+    { "name": "empty prefix", "valid": false, "config": { "version": 1, "tmpClean": { "extraRoots": [{ "path": "${HOME}/x", "prefixes": [""] }] } } },
+    { "name": "local plugin without the local/ prefix", "valid": false, "config": { "version": 1, "localPlugins": [{ "name": "jev", "source": "folder" }] } },
+    { "name": "git plugin without a pinned commit", "valid": false, "config": { "version": 1, "localPlugins": [{ "name": "local/x", "source": "git", "repo": "https://example.invalid/x.git" }] } },
+    { "name": "git plugin pinned to a branch", "valid": false, "config": { "version": 1, "localPlugins": [{ "name": "local/x", "source": "git", "repo": "https://example.invalid/x.git", "ref": "main" }] } },
+    { "name": "plugin switch with a number", "valid": false, "config": { "version": 1, "enabledPlugins": { "jev": 1 } } },
+    { "name": "credentials in a repository address", "only": "js", "valid": false, "config": { "version": 1, "localPlugins": [{ "name": "local/x", "source": "git", "repo": "https://user:example@example.invalid/x.git", "ref": "0000000000000000000000000000000000000000" }] } }
+  ]
+}

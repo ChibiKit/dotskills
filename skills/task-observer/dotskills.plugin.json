@@ -1,0 +1,5 @@
+{
+  "name": "task-observer",
+  "tier": "optional",
+  "default": "off"
+}

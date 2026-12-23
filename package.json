@@ -1,0 +1,16 @@
+{
+  "name": "dotskills",
+  "version": "1.40.1",
+  "private": true,
+  "description": "Portable skills, hooks and local memory for coding agents.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "bin": {
+    "dotskills": "scripts/cli.mjs"
+  },
+  "scripts": {
+    "test": "node scripts/test-all.mjs"
+  }
+}

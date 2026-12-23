@@ -1,0 +1,354 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { isProjectDir, scanProject, writeState, readState, docRefMissing, existsUnder } from "../scripts/compat-scan.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ROOT = path.resolve(HERE, "..");
+const HOOK = path.join(PLUGIN_ROOT, "hooks-handlers", "on-session-start.mjs");
+
+test("비프로젝트 폴더는 조용히 통과한다", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "vh-empty-"));
+  try {
+    assert.equal(isProjectDir(tmp), false);
+    const res = spawnSync(process.execPath, [HOOK], {
+      input: JSON.stringify({ hook_event_name: "SessionStart", cwd: tmp }),
+      env: { ...process.env, DOTSKILLS_STATE_DIR: tmp },
+      encoding: "utf8",
+    });
+    assert.equal(res.status, 0);
+    const out = JSON.parse(res.stdout);
+    assert.equal(out.suppressOutput, true);
+    assert.equal(out.hookSpecificOutput, undefined);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("docRefMissing: 런타임/하위 경로는 오탐하지 않고, 진짜 미존재만 불일치로 본다", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "vh-ref-"));
+  try {
+    // 플러그인 하위에만 있는 상대경로(hooks/hooks.json): 루트엔 없지만 하위엔 있다.
+    fs.mkdirSync(path.join(tmp, "plugins", "demo", "hooks"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "plugins", "demo", "hooks", "hooks.json"), "{}");
+    assert.equal(docRefMissing(tmp, "hooks/hooks.json"), false, "하위 상대경로를 미존재로 오탐");
+    assert.equal(existsUnder(tmp, "hooks/hooks.json"), true);
+    // 상태/런타임 디렉토리(.journal/*): 저장소에 없는 게 정상 — 불일치 아님.
+    assert.equal(docRefMissing(tmp, ".journal/pending.md"), false);
+    assert.equal(docRefMissing(tmp, ".journal/config.json"), false);
+    // 진짜 미존재는 여전히 불일치.
+    assert.equal(docRefMissing(tmp, "scripts/missing.mjs"), true);
+    // 와일드카드·URL 은 대상 아님.
+    assert.equal(docRefMissing(tmp, "plugins/*/x.mjs"), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("scanProject: README 의 런타임·하위 경로를 미존재로 오탐하지 않는다", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "vh-scan-"));
+  try {
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "demo" }));
+    fs.mkdirSync(path.join(tmp, "plugins", "demo", "hooks"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "plugins", "demo", "hooks", "hooks.json"), "{}");
+    fs.writeFileSync(path.join(tmp, "README.md"),
+      "흔적은 `.journal/pending.md` 에, 설정은 `.journal/config.json` 에 둔다. 훅은 `hooks/hooks.json` 에서 온다. 그러나 `scripts/missing.mjs` 는 없다.\n");
+    const scan = scanProject(tmp);
+    assert.ok(!scan.missingRefs.some(r => r.includes(".journal")), "런타임 경로 오탐");
+    assert.ok(!scan.missingRefs.some(r => r.includes("hooks/hooks.json")), "하위 상대경로 오탐");
+    assert.ok(scan.missingRefs.some(r => r.includes("scripts/missing.mjs")), "진짜 미존재를 놓침");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("프로젝트 첫 세션은 1회 점검 안내를 내고, --mark-done 이후에는 조용하다", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "vh-proj-"));
+  const stateBase = fs.mkdtempSync(path.join(os.tmpdir(), "vh-state-"));
+  try {
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "demo", scripts: { test: "node --test" } }));
+    fs.writeFileSync(path.join(tmp, "README.md"), "Run `scripts/missing.mjs`.\n");
+    assert.equal(isProjectDir(tmp), true);
+
+    const scan = scanProject(tmp);
+    assert.ok(scan.commands.some(c => c.includes("npm run test")));
+    assert.ok(scan.missingRefs.some(r => r.includes("scripts/missing.mjs")));
+
+    const env = { ...process.env, DOTSKILLS_STATE_DIR: stateBase };
+    const first = spawnSync(process.execPath, [HOOK], {
+      input: JSON.stringify({ hook_event_name: "SessionStart", cwd: tmp }),
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(first.status, 0);
+    const firstOut = JSON.parse(first.stdout);
+    assert.ok(firstOut.hookSpecificOutput?.additionalContext?.includes("1회 호환성 점검"));
+
+    const oldEnv = process.env.DOTSKILLS_STATE_DIR;
+    process.env.DOTSKILLS_STATE_DIR = stateBase;
+    try {
+      writeState(tmp, { cwd: tmp, checkedVersion: scan.version, checkedAt: new Date().toISOString() });
+      assert.equal(readState(tmp)?.checkedVersion, scan.version);
+    } finally {
+      if (oldEnv === undefined) delete process.env.DOTSKILLS_STATE_DIR;
+      else process.env.DOTSKILLS_STATE_DIR = oldEnv;
+    }
+
+    const second = spawnSync(process.execPath, [HOOK], {
+      input: JSON.stringify({ hook_event_name: "SessionStart", cwd: tmp }),
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(second.status, 0);
+    const secondOut = JSON.parse(second.stdout);
+    assert.equal(secondOut.hookSpecificOutput, undefined);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(stateBase, { recursive: true, force: true });
+  }
+});
+
+test("on-pre-write 훅은 하드코딩 비밀키·개인 홈 경로를 차단하고 정상 코드는 통과시킨다", async () => {
+  const pre = path.join(PLUGIN_ROOT, "hooks-handlers", "on-pre-write.mjs");
+  const blocked = spawnSync(process.execPath, [pre], {
+    input: JSON.stringify({
+      hook_event_name: "PreToolUse",
+      tool_name: "Write",
+      tool_input: {
+        file_path: "src/config.js",
+        content: 'const KEY = "sk-1234567890abcdef1234567890abcdef";\n',
+      },
+    }),
+    encoding: "utf8",
+  });
+  assert.equal(blocked.status, 0);
+  const out = JSON.parse(blocked.stdout);
+  assert.equal(out.hookSpecificOutput?.permissionDecision, "deny");
+
+  const homeHit = spawnSync(process.execPath, [pre], {
+    input: JSON.stringify({
+      hook_event_name: "PreToolUse",
+      tool_name: "Edit",
+      tool_input: {
+        file_path: "src/paths.ts",
+        new_string: 'const dir = "C:/Users/alice/work";\n',
+      },
+    }),
+    encoding: "utf8",
+  });
+  assert.equal(homeHit.status, 0);
+  assert.equal(JSON.parse(homeHit.stdout).hookSpecificOutput?.permissionDecision, "deny");
+
+  const ok = spawnSync(process.execPath, [pre], {
+    input: JSON.stringify({
+      hook_event_name: "PreToolUse",
+      tool_name: "Write",
+      tool_input: {
+        file_path: "src/config.js",
+        content: "const KEY = process.env.API_KEY;\n",
+      },
+    }),
+    encoding: "utf8",
+  });
+  assert.equal(ok.status, 0);
+  assert.equal(ok.stdout.trim(), "");
+});
+
+test("py-guard: Claude·Codex·Antigravity에서 .py 생성/편집, 셸 .py 쓰기, 인라인 Python, py-allow.json 수정을 차단하고 Rust 및 .py 삭제는 허용한다", async () => {
+  const preWrite = path.join(PLUGIN_ROOT, "hooks-handlers", "on-pre-write.mjs");
+  const preShell = path.join(PLUGIN_ROOT, "hooks-handlers", "on-pre-shell-py.mjs");
+  const { checkPythonPolicy } = await import(new URL("../scripts/py-guard.mjs", import.meta.url).href);
+
+  // 1) Claude/Codex Write(.py) 차단 + 사용자 요청 안내
+  const pyWrite = spawnSync(process.execPath, [preWrite], {
+    input: JSON.stringify({
+      hook_event_name: "PreToolUse",
+      tool_name: "Write",
+      tool_input: { file_path: "tools/new_tool.py", content: "print(1)\n" },
+    }),
+    encoding: "utf8",
+  });
+  const pyWriteOut = JSON.parse(pyWrite.stdout);
+  assert.equal(pyWriteOut.hookSpecificOutput?.permissionDecision, "deny");
+  assert.match(pyWriteOut.hookSpecificOutput.permissionDecisionReason, /Rust/);
+  assert.match(pyWriteOut.hookSpecificOutput.permissionDecisionReason, /사용자에게/);
+
+  // 2) Antigravity write_to_file(.py) 차단 ({"decision":"deny"})
+  const agyWrite = spawnSync(process.execPath, [preWrite], {
+    input: JSON.stringify({
+      hookEventName: "PreToolUse",
+      toolCall: { id: "a1", name: "write_to_file", args: { TargetFile: "src/helper.py", CodeContent: "x = 1" } },
+    }),
+    encoding: "utf8",
+  });
+  const agyWriteOut = JSON.parse(agyWrite.stdout);
+  assert.equal(agyWriteOut.decision, "deny");
+  assert.match(agyWriteOut.reason, /py-ban/);
+
+  // 3) 셸(.py 리다이렉션 및 python -c) 차단
+  const shRedir = spawnSync(process.execPath, [preShell], {
+    input: JSON.stringify({
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_input: { command: 'echo "print(1)" > tools/x.py' },
+    }),
+    encoding: "utf8",
+  });
+  assert.equal(JSON.parse(shRedir.stdout).hookSpecificOutput?.permissionDecision, "deny");
+
+  const agyInline = spawnSync(process.execPath, [preShell], {
+    input: JSON.stringify({
+      hookEventName: "PreToolUse",
+      toolCall: { id: "a2", name: "run_command", args: { CommandLine: 'python -c "print(1)"' } },
+    }),
+    encoding: "utf8",
+  });
+  assert.equal(JSON.parse(agyInline.stdout).decision, "deny");
+
+  // 4) Rust(.rs) 생성 및 apply_patch Delete File(.py) 는 허용
+  assert.equal(checkPythonPolicy({ tool_name: "Write", tool_input: { file_path: "src/main.rs", content: "fn main() {}" } }).deny, false);
+  assert.equal(checkPythonPolicy({ tool_name: "apply_patch", tool_input: { command: "*** Delete File: old/legacy.py\n" } }).deny, false);
+
+  // 5) py-allow.json 직접 편집 차단 + 사용자 승인 파일 있을 때만 해당 경로 허용
+  const tmpDot = fs.mkdtempSync(path.join(os.tmpdir(), "py-allow-"));
+  try {
+    const allowFile = path.join(tmpDot, "py-allow.json");
+    assert.equal(checkPythonPolicy({ tool_name: "Write", cwd: tmpDot, tool_input: { file_path: allowFile, content: "{}" } }, { dotHome: tmpDot }).deny, true);
+    fs.writeFileSync(allowFile, JSON.stringify({ allowPaths: ["approved/script.py"], approvedBy: "user" }));
+    assert.equal(checkPythonPolicy({ tool_name: "Write", cwd: tmpDot, tool_input: { file_path: "approved/script.py", content: "x=1" } }, { dotHome: tmpDot }).deny, false);
+    assert.equal(checkPythonPolicy({ tool_name: "Write", cwd: tmpDot, tool_input: { file_path: "other/script.py", content: "x=1" } }, { dotHome: tmpDot }).deny, true);
+  } finally {
+    fs.rmSync(tmpDot, { recursive: true, force: true });
+  }
+});
+
+test("py-guard blockPythonExec: 기본 false 는 기존 스크립트 실행을 허용하고, true 일 때는 확장자 무관·-m·cmd/powershell·배치 호출을 막되 allowPaths 만 허용한다", async () => {
+  const preShell = path.join(PLUGIN_ROOT, "hooks-handlers", "on-pre-shell-py.mjs");
+  const { checkPythonPolicy } = await import(new URL("../scripts/py-guard.mjs", import.meta.url).href);
+  const tmpDot = fs.mkdtempSync(path.join(os.tmpdir(), "py-exec-"));
+  const tmpWork = fs.mkdtempSync(path.join(os.tmpdir(), "py-work-"));
+  try {
+    // 1) 기본값(blockPythonExec: false): .txt/.py 실행은 아직 허용
+    assert.equal(checkPythonPolicy({
+      tool_name: "Bash",
+      cwd: tmpWork,
+      tool_input: { command: "python b19_alpha.txt" },
+    }, { dotHome: tmpDot }).deny, false);
+
+    // 2) blockPythonExec: true 활성화 + 구체적 하위 allowPaths / allowModules 설정
+    const comfyRoot = path.join(tmpWork, "ComfyUI_windows_portable");
+    const comfyServerDir = path.join(comfyRoot, "ComfyUI");
+    const pyEmbedDir = path.join(comfyRoot, "python_embeded");
+    const pyEmbedExe = path.join(pyEmbedDir, "python.exe");
+    const studioDir = path.join(tmpWork, "sample-studio");
+    fs.mkdirSync(comfyServerDir, { recursive: true });
+    fs.mkdirSync(pyEmbedDir, { recursive: true });
+    fs.mkdirSync(studioDir, { recursive: true });
+    fs.writeFileSync(path.join(comfyServerDir, "main.py"), "print('ok')\n");
+    fs.writeFileSync(path.join(comfyServerDir, "localmod.py"), "x=1\n");
+
+    fs.writeFileSync(path.join(tmpDot, "py-allow.json"), JSON.stringify({
+      blockPythonExec: true,
+      allowPaths: [comfyServerDir, pyEmbedDir],
+      allowModules: ["pip"],
+    }));
+
+    const envOn = { ...process.env, DOTSKILLS_HOME: tmpDot };
+    const runShellHook = (payload) => spawnSync(process.execPath, [preShell], {
+      input: JSON.stringify(payload),
+      env: envOn,
+      encoding: "utf8",
+    });
+
+    // 차단: 확장자 .txt 우회, python_embeded 로 비허용 스크립트/모듈/인라인 실행, -m, cmd /c, powershell -c, .ps1 배치
+    for (const cmd of [
+      "python b19_alpha.txt",
+      `"${pyEmbedExe}" 08_recipes/b19_alpha.txt`,
+      `"${pyEmbedExe}" "${path.join(studioDir, "b19_alpha.py")}"`,
+      `"${pyEmbedExe}" -m http.server 8000`,
+      `"${pyEmbedExe}" -c "print(1)"`,
+      "python3 -m http.server 8000",
+      'cmd /c "python b19_alpha.txt"',
+      'powershell -Command "py -3 b19_alpha.txt"',
+    ]) {
+      const r = runShellHook({ hook_event_name: "PreToolUse", tool_name: "Bash", cwd: tmpWork, tool_input: { command: cmd } });
+      assert.equal(JSON.parse(r.stdout).hookSpecificOutput?.permissionDecision, "deny", `차단해야 함: ${cmd}`);
+    }
+
+    const ps1 = path.join(tmpWork, "run_helper.ps1");
+    fs.writeFileSync(ps1, `"${pyEmbedExe}" 08_recipes/b19_alpha.txt\n`, "utf8");
+    const agyBatch = runShellHook({
+      hookEventName: "PreToolUse",
+      toolCall: { id: "b1", name: "run_command", args: { CommandLine: `powershell -File "${ps1}"` } },
+      cwd: tmpWork,
+    });
+    assert.equal(JSON.parse(agyBatch.stdout).decision, "deny", ".ps1 내부 python_embeded 우회 호출도 차단해야 함");
+
+    // 허용: ComfyUI/main.py (대상이 allowPaths 아래), 대상 없는 python_embeded, allowModules, --version
+    const allowedCmd = `"${pyEmbedExe}" "${path.join(comfyServerDir, "main.py")}"`;
+    const okAllowed = runShellHook({ hook_event_name: "PreToolUse", tool_name: "Bash", cwd: tmpWork, tool_input: { command: allowedCmd } });
+    assert.equal(okAllowed.stdout.trim(), "", "ComfyUI/main.py 는 allowPaths 아래라 허용해야 함");
+
+    const okInterpOnly = runShellHook({ hook_event_name: "PreToolUse", tool_name: "Bash", cwd: tmpWork, tool_input: { command: `"${pyEmbedExe}"` } });
+    assert.equal(okInterpOnly.stdout.trim(), "", "대상 없는 허용 인터프리터는 허용해야 함");
+
+    const okModAllow = runShellHook({ hook_event_name: "PreToolUse", tool_name: "Bash", cwd: tmpWork, tool_input: { command: `"${pyEmbedExe}" -m pip --version` } });
+    assert.equal(okModAllow.stdout.trim(), "", "allowModules 에 있는 모듈은 허용해야 함");
+
+    const okModFile = runShellHook({ hook_event_name: "PreToolUse", tool_name: "Bash", cwd: comfyServerDir, tool_input: { command: `"${pyEmbedExe}" -m localmod` } });
+    assert.equal(okModFile.stdout.trim(), "", "모듈 파일 위치가 allowPaths 아래면 허용해야 함");
+
+    const okVer = runShellHook({ hook_event_name: "PreToolUse", tool_name: "Bash", cwd: tmpWork, tool_input: { command: "python --version" } });
+    assert.equal(okVer.stdout.trim(), "");
+  } finally {
+    fs.rmSync(tmpDot, { recursive: true, force: true });
+    fs.rmSync(tmpWork, { recursive: true, force: true });
+  }
+});
+
+// ---- 슬라이스 3: py-guard 스코프 한정(거짓말 탐지기) --------------------------
+test("py-guard 스코프: 일반 Python 프로젝트는 .py 작성 허용, Rust/미상은 차단, scope 오버라이드", async () => {
+  const { checkPythonPolicy, detectProjectKind, shouldEnforcePyGuard } = await import(new URL("../scripts/py-guard.mjs", import.meta.url).href);
+  const pySrc = "a" + ".py";
+  const mk = (marker) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pg-"));
+    if (marker) fs.writeFileSync(path.join(dir, marker), marker === "Cargo.toml" ? "[package]\n" : "x\n");
+    return dir;
+  };
+  const py = mk("pyproject.toml"), pyReq = mk("requirements.txt"), rust = mk("Cargo.toml"), bare = mk(null);
+  const dotAlways = fs.mkdtempSync(path.join(os.tmpdir(), "pg-always-"));
+  fs.writeFileSync(path.join(dotAlways, "py-allow.json"), JSON.stringify({ scope: "always" }));
+  const dotOff = fs.mkdtempSync(path.join(os.tmpdir(), "pg-off-"));
+  fs.writeFileSync(path.join(dotOff, "py-allow.json"), JSON.stringify({ scope: "off" }));
+  try {
+    assert.equal(detectProjectKind(py), "python");
+    assert.equal(detectProjectKind(rust), "rust");
+    assert.equal(detectProjectKind(bare), "unknown");
+
+    const writePy = (cwd, opts) => checkPythonPolicy({ tool_name: "Write", cwd, tool_input: { file_path: pySrc, content: "x=1" } }, opts);
+
+    // 0% 오탐: 일반 Python 프로젝트에서 정상 .py 작성 통과
+    assert.equal(writePy(py).deny, false, "Python 프로젝트 .py 작성이 오탐 차단됨(pyproject)");
+    assert.equal(writePy(pyReq).deny, false, "Python 프로젝트 .py 작성이 오탐 차단됨(requirements)");
+    // 0% 오탐: Python 프로젝트에서 셸 .py 쓰기도 통과
+    assert.equal(checkPythonPolicy({ tool_name: "bash", cwd: py, tool_input: { command: "echo x > " + pySrc } }).deny, false, "Python 프로젝트 셸 .py 쓰기 오탐");
+
+    // 100% 차단: Rust 프로젝트에서 .py 작성 차단(rust-anything 맥락)
+    assert.equal(writePy(rust).deny, true, "Rust 프로젝트에서 .py 작성이 통과됨");
+    // 100% 차단: 마커 없는 디렉토리(기존 전역 동작 보존)에서 .py 작성 차단
+    assert.equal(writePy(bare).deny, true, "미상 디렉토리에서 .py 작성이 통과됨");
+
+    // scope=always: Python 프로젝트여도 차단
+    assert.equal(writePy(py, { dotHome: dotAlways }).deny, true, "scope always 인데 허용됨");
+    assert.equal(shouldEnforcePyGuard(py, { scope: "always" }), true);
+    // scope=off: Rust 프로젝트여도 허용
+    assert.equal(writePy(rust, { dotHome: dotOff }).deny, false, "scope off 인데 차단됨");
+    assert.equal(shouldEnforcePyGuard(rust, { scope: "off" }), false);
+  } finally {
+    for (const d of [py, pyReq, rust, bare, dotAlways, dotOff]) fs.rmSync(d, { recursive: true, force: true });
+  }
+});

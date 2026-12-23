@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dotskills config v1",
+  "description": "Portable user settings (~/.dotskills/config.json). Absolute paths and credentials are rejected; machine facts live in state/machine.json and state/local.json. Patterns avoid look-around so the Rust engine and the JS hooks can evaluate the same file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "name": { "type": "string" }, "branding": { "type": "string" } }
+    },
+    "language": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "messages": { "enum": ["auto", "en", "ko"], "default": "auto" },
+        "replies": { "type": "string", "default": "auto" }
+      }
+    },
+    "hosts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "claude": { "$ref": "#/$defs/switch" },
+        "codex": { "$ref": "#/$defs/switch" },
+        "antigravity": { "$ref": "#/$defs/switch" },
+        "opencode": { "$ref": "#/$defs/switch" }
+      }
+    },
+    "enabledPlugins": { "type": "object", "additionalProperties": { "$ref": "#/$defs/switch" } },
+    "localPlugins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "source"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^local/[a-z0-9][a-z0-9-]*$" },
+          "source": { "enum": ["git", "folder"] },
+          "repo": { "type": "string" },
+          "ref": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+        },
+        "if": { "properties": { "source": { "const": "git" } } },
+        "then": { "required": ["repo", "ref"] }
+      }
+    },
+    "protectedPaths": { "type": "array", "items": { "$ref": "#/$defs/locator" } },
+    "tmpClean": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "days": { "type": "integer", "minimum": 1, "default": 3 },
+        "extraRoots": { "type": "array", "items": { "$ref": "#/$defs/locator" } }
+      }
+    },
+    "worktreeCleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "integrationBranches": { "type": "array", "items": { "$ref": "#/$defs/name" } },
+        "temporaryNamePatterns": { "type": "array", "items": { "$ref": "#/$defs/name" } }
+      }
+    },
+    "hooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "languageGate": { "$ref": "#/$defs/gate" },
+        "decisionReminder": { "$ref": "#/$defs/gate" },
+        "onError": { "enum": ["allow", "block"], "default": "allow" }
+      }
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tiers": {
+          "type": "object",
+          "additionalProperties": { "type": "object", "additionalProperties": { "type": "string" } }
+        }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "denyTerms": { "type": "array", "items": { "$ref": "#/$defs/name" } },
+        "allowEmails": { "type": "array", "items": { "$ref": "#/$defs/name" } }
+      }
+    }
+  },
+  "$defs": {
+    "switch": { "enum": [true, false, "auto"] },
+    "gate": { "enum": ["off", "warn", "block"], "default": "off" },
+    "name": { "type": "string", "minLength": 1 },
+    "portablePath": {
+      "type": "string",
+      "pattern": "^\\$\\{(HOME|TEMP|DOTSKILLS_HOME|env:[A-Z][A-Z0-9_]*)\\}(/([^/\\\\.][^/\\\\]*|\\.[^/\\\\.][^/\\\\]*|\\.\\.[^/\\\\]+))*$"
+    },
+    "locator": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "$ref": "#/$defs/portablePath" },
+        "gitRootCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "relative": { "type": "string", "pattern": "^[^/\\\\:][^\\\\:]*$" },
+        "signature": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/entryName" } },
+        "prefixes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/name" } }
+      },
+      "oneOf": [
+        { "required": ["path"] },
+        { "required": ["gitRootCommit"] },
+        { "required": ["signature"] }
+      ]
+    },
+    "entryName": { "type": "string", "pattern": "^([^/\\\\:.][^/\\\\:]*|\\.[^/\\\\:.][^/\\\\:]*)$" }
+  }
+}

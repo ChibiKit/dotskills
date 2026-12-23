@@ -1,0 +1,9 @@
+{
+  "name": "maintenance",
+  "version": "1.0.0",
+  "description": "Runs `dotskills tmp-clean --auto` in the background at session start.",
+  "author": {
+    "name": "ChibiKit",
+    "email": "norong.lee@chibikit.com"
+  }
+}

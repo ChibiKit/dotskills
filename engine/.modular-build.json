@@ -1,0 +1,8 @@
+{
+  "ignore": [
+    "tests/**"
+  ],
+  "skipDirs": ["node_modules", ".git", "__pycache__", "dist", "build", "out", ".next", ".astro",
+               ".venv", "venv", "coverage", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+               "target", "logs", "backups"]
+}

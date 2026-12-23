@@ -1,0 +1,5 @@
+{
+  "name": "verify-harness",
+  "tier": "core",
+  "default": "on"
+}

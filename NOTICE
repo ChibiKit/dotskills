@@ -1,0 +1,42 @@
+dotskills
+Copyright (c) 2026 ChibiKit
+
+dotskills is licensed under the MIT License (see LICENSE), except for the
+third-party material listed below, which keeps its own license.
+
+------------------------------------------------------------------------
+skills/humanizer-ko/  (MIT License)
+
+  Based on humanizer-ko 1.5.1 by IsaacEryn, a Korean redesign of
+  blader/humanizer by Siqi Chen.
+  https://github.com/IsaacEryn/humanizer-ko
+  https://github.com/blader/humanizer
+  Copyright (c) 2025 Siqi Chen
+  Copyright (c) 2026 IsaacEryn
+  Changes: split into two on-demand modes. The prose patterns and the genre
+  references are carried over; the game-translation mode is new. Full license:
+  skills/humanizer-ko/LICENSE. Details: skills/humanizer-ko/SOURCE.md.
+
+------------------------------------------------------------------------
+skills/task-observer/  (Creative Commons Attribution 4.0 International)
+
+  Adapted from the task-observer skill (v3.15.4) by Eoghan Henn /
+  rebelytics.com.
+  https://github.com/rebelytics/one-skill-to-rule-them-all
+  Copyright (c) 2026 Eoghan Henn / rebelytics.com
+  Changes: rewritten as a lightweight, on-demand skill. It is not a copy of the
+  original, and the original author does not endorse it. This directory is
+  available under CC BY 4.0, not MIT. Full license: skills/task-observer/LICENSE.
+  Details: skills/task-observer/SOURCE.md.
+
+------------------------------------------------------------------------
+Korean writing rules  (MIT License)
+
+  Some rules for spotting machine-written Korean are derived from the
+  quick-rules of im-not-ai.
+  https://github.com/epoko77-ai/im-not-ai
+  Copyright (c) epoko77-ai
+
+------------------------------------------------------------------------
+Rust crates used by engine/ are fetched by Cargo and keep their own licenses.
+engine/Cargo.lock lists the exact versions.

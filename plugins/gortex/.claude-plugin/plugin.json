@@ -1,0 +1,21 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "gortex",
+  "version": "1.0.1",
+  "description": "Gortex 그래프 코드 인텔리전스 연동. 세션 시작 시 저장소를 비차단 추적하고, 대용량 소스 통읽기를 선택적으로 제어하며, Claude·Codex·Antigravity MCP/훅을 자동 설치합니다.",
+  "author": {
+    "name": "ChibiKit",
+    "email": "norong.lee@chibikit.com"
+  },
+  "keywords": [
+    "gortex",
+    "code-graph",
+    "ast",
+    "mcp",
+    "hooks",
+    "코드그래프"
+  ],
+  "skills": [
+    "./"
+  ]
+}

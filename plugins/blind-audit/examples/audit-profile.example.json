@@ -1,0 +1,32 @@
+{
+  "active": true,
+  "blindWorktreePattern": "secreview*",
+  "requiredSuites": [
+    { "name": "unit", "cmd": "npm test" },
+    { "name": "contract", "cmd": "npm run test:contract" }
+  ],
+  "freezeMode": "critical-high-only",
+  "forbiddenNewPatterns": [
+    {
+      "name": "arbitrary-cap",
+      "pattern": "\\bMAX_(?:ITEMS|RETRIES|LIMIT)_HARDCODED\\b",
+      "message": "임의 상한 하드코딩 추가 금지"
+    }
+  ],
+  "requiredSpecSections": [
+    "확정 불변 원칙",
+    "미활성/범위 외 기능"
+  ],
+  "convergence": {
+    "maxStagnantRounds": 2,
+    "maxRepeatFileRounds": 2
+  },
+  "handoffReview": {
+    "enabled": true,
+    "effort": "high",
+    "maxConsecutiveRevises": 3,
+    "requiredHandoffSections": ["상태\\s*전이.*(?:점검|표)|엣지\\s*케이스"],
+    "policyDocs": ["docs/INVARIANTS.md"],
+    "inactiveFeatures": ["legacy-experimental-mode"]
+  }
+}

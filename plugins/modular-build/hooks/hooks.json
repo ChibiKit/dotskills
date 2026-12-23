@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-write.mjs\"",
+            "timeout": 10,
+            "statusMessage": "모듈 경계 확인"
+          }
+        ]
+      }
+    ]
+  }
+}

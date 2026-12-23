@@ -1,0 +1,5 @@
+{
+  "name": "master-prompt",
+  "tier": "optional",
+  "default": "off"
+}

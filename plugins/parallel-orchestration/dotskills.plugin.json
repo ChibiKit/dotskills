@@ -1,0 +1,5 @@
+{
+  "name": "parallel-orchestration",
+  "tier": "optional",
+  "default": "off"
+}

@@ -1,0 +1,14 @@
+{
+  "name": "gortex",
+  "tier": "optional",
+  "default": "off",
+  "codexPlugin": true,
+  "requires": {
+    "anyBin": [
+      "gortex"
+    ]
+  },
+  "network": [
+    "github.com"
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "name": "maintenance",
+  "tier": "core",
+  "default": "on",
+  "codexPlugin": true
+}

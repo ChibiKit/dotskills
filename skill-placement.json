@@ -1,0 +1,54 @@
+{
+  "gortex": {
+    "hosts": {
+      "claude": "active",
+      "codex": "active"
+    },
+    "required": true
+  },
+  "jev": {
+    "hosts": {
+      "claude": "active"
+    },
+    "required": false
+  },
+  "korean-reply": {
+    "hosts": {
+      "claude": "active",
+      "codex": "active"
+    },
+    "required": true
+  },
+  "maintenance": {
+    "hosts": {
+      "claude": "active"
+    },
+    "required": false
+  },
+  "modular-build": {
+    "hosts": {
+      "claude": "active"
+    },
+    "required": false
+  },
+  "parallel-orchestration": {
+    "hosts": {
+      "claude": "active",
+      "codex": "active"
+    },
+    "required": true
+  },
+  "project-journal": {
+    "hosts": {
+      "claude": "active"
+    },
+    "required": false
+  },
+  "verify-harness": {
+    "hosts": {
+      "claude": "active",
+      "codex": "active"
+    },
+    "required": true
+  }
+}

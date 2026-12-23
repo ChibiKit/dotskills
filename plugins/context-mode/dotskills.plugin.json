@@ -1,0 +1,11 @@
+{
+  "name": "context-mode",
+  "tier": "core",
+  "default": "on",
+  "requires": {
+    "engine": true
+  },
+  "commands": [
+    "context"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "readOnlySubagents": [
+    "Explore",
+    "Plan",
+    "claude-code-guide",
+    "web-fetch",
+    "research",
+    "statusline-setup"
+  ],
+  "exemptHosts": [
+    "opencode"
+  ],
+  "ttlHours": 12
+}

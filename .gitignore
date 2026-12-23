@@ -1,0 +1,13 @@
+# 상태 파일은 기기별이라 백업 대상이 아니다.
+.skill-index.json
+.skill-sync.json
+.devops-security-manifest.json
+.sync-manifest.json
+*.bak
+*.bak.*
+node_modules/
+*.bak-*
+__pycache__/
+*.pyc
+# dual-track 과제 기록(이 PC 작업 기록, 저장소에 넣지 않음)
+.dualtrack/

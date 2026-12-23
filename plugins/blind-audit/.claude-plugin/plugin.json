@@ -1,0 +1,22 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "blind-audit",
+  "version": "1.3.8",
+  "description": "3모델 백지 보안·품질 교차 검수 파이프라인 및 5대 강제 훅(계약 회귀 스탬프·수렴 게이트·범위 동결·워크트리 위생·정책 배선 검증) + 백지 워커 자동 격리.",
+  "author": {
+    "name": "ChibiKit",
+    "email": "norong.lee@chibikit.com"
+  },
+  "keywords": [
+    "blind-audit",
+    "security-audit",
+    "qa",
+    "cross-review",
+    "guard",
+    "백지검수",
+    "보안검수"
+  ],
+  "skills": [
+    "./"
+  ]
+}

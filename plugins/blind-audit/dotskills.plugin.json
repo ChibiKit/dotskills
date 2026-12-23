@@ -1,0 +1,5 @@
+{
+  "name": "blind-audit",
+  "tier": "core",
+  "default": "on"
+}

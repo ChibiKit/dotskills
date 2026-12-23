@@ -1,0 +1,14 @@
+{
+  "name": "jev",
+  "tier": "optional",
+  "default": "off",
+  "requires": {
+    "anyEnv": [
+      "TYPESAFE_API_KEY",
+      "OPENAI_API_KEY"
+    ]
+  },
+  "network": [
+    "api.typesafe.ai", "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com"
+  ]
+}

@@ -1,0 +1,288 @@
+{
+  "title": "CHECKLIST — kind 읽기 샘플 (2026-11-09)",
+  "goal": "kind 읽기 규칙을 Rust 와 Node 가 똑같이 읽는지 고정한다",
+  "updated": "2026-11-09 09:00",
+  "bom": false,
+  "eol": "\n",
+  "items": [
+    {
+      "index": 6,
+      "id": "Z01",
+      "status": "todo",
+      "title": "섹션 밖 항목",
+      "section": null,
+      "kind": "qa",
+      "warning": null
+    },
+    {
+      "index": 9,
+      "id": "F01",
+      "status": "doing",
+      "title": "랜딩 화면 만들기",
+      "section": "기능 (진행 중 여러 개)",
+      "kind": "feature",
+      "warning": null
+    },
+    {
+      "index": 10,
+      "id": "F02",
+      "status": "todo",
+      "title": "카피 다듬기",
+      "section": "기능 (진행 중 여러 개)",
+      "kind": "copy",
+      "warning": null
+    },
+    {
+      "index": 11,
+      "id": "F03",
+      "status": "done",
+      "title": "끝난 QA",
+      "section": "기능 (진행 중 여러 개)",
+      "kind": "qa",
+      "warning": null
+    },
+    {
+      "index": 12,
+      "id": "F04",
+      "status": "blocked",
+      "title": "막힌 릴리스",
+      "section": "기능 (진행 중 여러 개)",
+      "kind": "release",
+      "warning": null
+    },
+    {
+      "index": 13,
+      "id": "F05",
+      "status": "doing",
+      "title": "데스크톱 조작",
+      "section": "기능 (진행 중 여러 개)",
+      "kind": "desktop",
+      "warning": null
+    },
+    {
+      "index": 14,
+      "id": "F06",
+      "status": "doing",
+      "title": "러스트 엔진",
+      "section": "기능 (진행 중 여러 개)",
+      "kind": "rust",
+      "warning": null
+    },
+    {
+      "index": 15,
+      "id": "F07",
+      "status": "todo",
+      "title": "인프라 정리",
+      "section": "기능 (진행 중 여러 개)",
+      "kind": "infra",
+      "warning": null
+    },
+    {
+      "index": 16,
+      "id": "F08",
+      "status": "todo",
+      "title": "작은 일",
+      "section": "기능 (진행 중 여러 개)",
+      "kind": "small",
+      "warning": null
+    },
+    {
+      "index": 19,
+      "id": "O01",
+      "status": "todo",
+      "title": "kind 없는 옛 항목",
+      "section": "옛 항목과 이상한 값",
+      "kind": "small",
+      "warning": "kind-missing"
+    },
+    {
+      "index": 20,
+      "id": "O02",
+      "status": "doing",
+      "title": "속성이 아예 없는 옛 항목",
+      "section": "옛 항목과 이상한 값",
+      "kind": "small",
+      "warning": "kind-missing"
+    },
+    {
+      "index": 21,
+      "id": "O03",
+      "status": "todo",
+      "title": "철자 틀림",
+      "section": "옛 항목과 이상한 값",
+      "kind": "small",
+      "warning": "kind-invalid"
+    },
+    {
+      "index": 22,
+      "id": "O04",
+      "status": "todo",
+      "title": "빈 값",
+      "section": "옛 항목과 이상한 값",
+      "kind": "small",
+      "warning": "kind-invalid"
+    },
+    {
+      "index": 23,
+      "id": "O05",
+      "status": "todo",
+      "title": "대문자",
+      "section": "옛 항목과 이상한 값",
+      "kind": "feature",
+      "warning": null
+    },
+    {
+      "index": 24,
+      "id": "O06",
+      "status": "todo",
+      "title": "앞뒤 공백",
+      "section": "옛 항목과 이상한 값",
+      "kind": "copy",
+      "warning": null
+    },
+    {
+      "index": 25,
+      "id": "O07",
+      "status": "todo",
+      "title": "같은 키 두 번",
+      "section": "옛 항목과 이상한 값",
+      "kind": "desktop",
+      "warning": null
+    },
+    {
+      "index": 26,
+      "id": "O08",
+      "status": "todo",
+      "title": "제목에 구분자 — 안에",
+      "section": "옛 항목과 이상한 값",
+      "kind": "feature",
+      "warning": null
+    },
+    {
+      "index": 27,
+      "id": "O09",
+      "status": "todo",
+      "title": "여러 값",
+      "section": "옛 항목과 이상한 값",
+      "kind": "small",
+      "warning": "kind-invalid"
+    },
+    {
+      "index": 28,
+      "id": "O10",
+      "status": "todo",
+      "title": "한글 값",
+      "section": "옛 항목과 이상한 값",
+      "kind": "small",
+      "warning": "kind-invalid"
+    },
+    {
+      "index": 29,
+      "id": "O11",
+      "status": "todo",
+      "title": "쉼표 값",
+      "section": "옛 항목과 이상한 값",
+      "kind": "feature",
+      "warning": null
+    },
+    {
+      "index": 32,
+      "id": "B01",
+      "status": "todo",
+      "title": "🚀 이모지와 한글 제목 ✓",
+      "section": "경계",
+      "kind": "copy",
+      "warning": null
+    },
+    {
+      "index": 33,
+      "id": "B02",
+      "status": "todo",
+      "title": "가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사",
+      "section": "경계",
+      "kind": "feature",
+      "warning": null
+    },
+    {
+      "index": 34,
+      "id": "B03",
+      "status": "todo",
+      "title": "중복 ID 첫째",
+      "section": "경계",
+      "kind": "qa",
+      "warning": null
+    },
+    {
+      "index": 35,
+      "id": "B03",
+      "status": "todo",
+      "title": "중복 ID 둘째",
+      "section": "경계",
+      "kind": "small",
+      "warning": null
+    },
+    {
+      "index": 41,
+      "id": "B04",
+      "status": "todo",
+      "title": "울타리 뒤 항목",
+      "section": "경계",
+      "kind": "desktop",
+      "warning": null
+    },
+    {
+      "index": 45,
+      "id": "B05",
+      "status": "todo",
+      "title": "마지막 항목",
+      "section": "경계",
+      "kind": "release",
+      "warning": null
+    },
+    {
+      "index": 50,
+      "id": "A1B2",
+      "status": "todo",
+      "title": "숫자 섞인 ID",
+      "section": "경계",
+      "kind": "copy",
+      "warning": null
+    },
+    {
+      "index": 51,
+      "id": "E10",
+      "status": "todo",
+      "title": "제목 뒤 공백이 남는다  ",
+      "section": "경계",
+      "kind": "small",
+      "warning": "kind-missing"
+    },
+    {
+      "index": 52,
+      "id": "E11",
+      "status": "todo",
+      "title": "붙은 구분자 —kind: qa",
+      "section": "경계",
+      "kind": "small",
+      "warning": "kind-missing"
+    },
+    {
+      "index": 53,
+      "id": "E12",
+      "status": "todo",
+      "title": "속성 값에 쉼표",
+      "section": "경계",
+      "kind": "qa",
+      "warning": null
+    },
+    {
+      "index": 54,
+      "id": "E13",
+      "status": "todo",
+      "title": "키 모양이 아닌 조각",
+      "section": "경계",
+      "kind": "small",
+      "warning": "kind-invalid"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "verify-harness",
+  "version": "1.0.0",
+  "description": "역방향 신뢰 피라미드 3~5단계 보완: 릴리즈 후 1회 실행·검증·문서 정합성 점검, 프로젝트별 런타임 검증 스킬 생성·유지, 증거 기반 완료 계약.",
+  "author": {
+    "name": "ChibiKit",
+    "email": "norong.lee@chibikit.com"
+  }
+}

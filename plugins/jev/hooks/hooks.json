@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-pre-dispatch.mjs\"",
+            "timeout": 5,
+            "statusMessage": "난이도 산정 기록 확인"
+          }
+        ]
+      }
+    ]
+  }
+}

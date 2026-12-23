@@ -1,0 +1,70 @@
+{
+  "name": "dotskills",
+  "description": "Portable skills, hooks and local memory for coding agents.",
+  "owner": {
+    "name": "ChibiKit",
+    "email": "norong.lee@chibikit.com"
+  },
+  "plugins": [
+    {
+      "name": "korean-reply",
+      "source": "./korean-reply",
+      "version": "1.4.0",
+      "description": "사용자에게 보이는 답변에 한국어 존댓말을 적용합니다."
+    },
+    {
+      "name": "modular-build",
+      "version": "1.0.6",
+      "source": "./plugins/modular-build",
+      "description": "프로젝트 강제 모듈화 규율 + MODULE_MAP.md 드리프트 기계 검사. 쓰기 훅이 임계 초과와 지도 누락을 잡는다."
+    },
+    {
+      "name": "project-journal",
+      "version": "1.1.0",
+      "source": "./plugins/project-journal",
+      "description": "세션이 끊겨도 남는 프로젝트 기록. 흔적은 훅이 기계적으로 쌓고, 완료 항목은 이관되며, 기록이 뒤처지면 종료를 막는다."
+    },
+    {
+      "name": "jev",
+      "version": "1.3.25",
+      "source": "./plugins/jev",
+      "description": "TypeSafe 판단 전용 모델 Jev 를 Claude Code 와 Codex 가 같은 CLI 로 부른다. choice·score·noul 과 confidence 를 받는다."
+    },
+    {
+      "name": "parallel-orchestration",
+      "version": "1.0.1",
+      "source": "./plugins/parallel-orchestration",
+      "description": "비충돌 작업을 PC 자원·타 세션 점검 하에 자동 병행 배치한다. Orca orchestration 스킬과 일반 멀티에이전트·워크트리 병행을 통합한다."
+    },
+    {
+      "name": "gortex",
+      "version": "1.0.1",
+      "source": "./plugins/gortex",
+      "description": "Gortex 그래프 코드 인텔리전스 연동. 세션 시작 시 비차단 추적, 대용량 소스 통읽기 선택 차단, Claude·Codex·Antigravity MCP/훅 자동 등록."
+    },
+    {
+      "name": "verify-harness",
+      "version": "1.0.0",
+      "source": "./plugins/verify-harness",
+      "description": "역방향 신뢰 피라미드 3~5단계 보완: 릴리즈 후 1회 실행·검증·문서 정합성 점검, 프로젝트별 런타임 검증 스킬 생성·유지, 증거 기반 완료 계약."
+    },
+    {
+      "name": "blind-audit",
+      "version": "1.3.8",
+      "source": "./plugins/blind-audit",
+      "description": "3모델 백지 보안·품질 교차 검수 파이프라인 및 5대 강제 훅(계약 회귀 스탬프·수렴 게이트·범위 동결·워크트리 위생·정책 배선 검증) + 백지 워커 자동 격리."
+    },
+    {
+      "name": "context-mode",
+      "version": "1.0.2",
+      "source": "./plugins/context-mode",
+      "description": "대형 명령 출력·테스트 로그·웹 페치를 로컬 SQLite FTS5/BM25에 저장하고 요약만 컨텍스트에 반환하는 경량 컨텍스트 압축 훅."
+    },
+    {
+      "name": "maintenance",
+      "version": "1.0.0",
+      "source": "./plugins/maintenance",
+      "description": "Removes stale temporary folders and merged worktrees. Keeps anything it cannot prove safe."
+    }
+  ]
+}

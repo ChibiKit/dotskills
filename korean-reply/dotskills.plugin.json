@@ -1,0 +1,6 @@
+{
+  "name": "korean-reply",
+  "tier": "optional",
+  "default": "off",
+  "codexPlugin": true
+}

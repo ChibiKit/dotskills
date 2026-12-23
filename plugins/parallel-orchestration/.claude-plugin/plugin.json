@@ -1,0 +1,20 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "parallel-orchestration",
+  "version": "1.0.1",
+  "description": "비충돌 작업을 PC 자원·타 세션 점검 하에 자동 병행 배치한다. Orca orchestration 스킬과 일반 멀티에이전트·워크트리 병행을 통합한다.",
+  "author": {
+    "name": "ChibiKit",
+    "email": "norong.lee@chibikit.com"
+  },
+  "keywords": [
+    "parallel",
+    "orchestration",
+    "multi-agent",
+    "worktree",
+    "병행작업"
+  ],
+  "skills": [
+    "./"
+  ]
+}

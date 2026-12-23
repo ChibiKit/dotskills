@@ -1,0 +1,20 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "modular-build",
+  "version": "1.0.6",
+  "description": "프로젝트 강제 모듈화 규율 + MODULE_MAP.md 드리프트 기계 검사. 큰 파일을 통째로 읽느라 새는 토큰을 줄이고, 지도가 낡아 같은 조사를 반복하는 것을 차단한다.",
+  "author": {
+    "name": "ChibiKit",
+    "email": "norong.lee@chibikit.com"
+  },
+  "keywords": [
+    "modularization",
+    "architecture",
+    "token-efficiency",
+    "module-map",
+    "모듈화"
+  ],
+  "skills": [
+    "./"
+  ]
+}

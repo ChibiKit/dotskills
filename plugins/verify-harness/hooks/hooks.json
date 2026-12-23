@@ -1,0 +1,40 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-session-start.mjs\"",
+            "timeout": 15,
+            "statusMessage": "호환성 점검 확인"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-pre-write.mjs\"",
+            "timeout": 5,
+            "statusMessage": "Python 구현 및 하드코딩 검사"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell|shell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-pre-shell-py.mjs\"",
+            "timeout": 5,
+            "statusMessage": "셸 Python 구현 검사"
+          }
+        ]
+      }
+    ]
+  }
+}
