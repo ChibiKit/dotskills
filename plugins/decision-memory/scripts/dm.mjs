@@ -11,13 +11,13 @@ function parse(args) {
   const values = {};
   const positional = [];
   let enforceDetail;
-  const valueOptions = new Set(['db', 'project', 'text', 'quote', 'scope', 'ref', 'agent', 'command', 'pid', 'notify', 'job', 'limit', 'kind', 'old', 'cwd', 'max-bytes', ...enforceOptions]);
+  const valueOptions = new Set(['db', 'project', 'text', 'quote', 'scope', 'ref', 'agent', 'command', 'pid', 'notify', 'job', 'limit', 'kind', 'old', 'cwd', 'max-bytes', 'replaces', 'by', ...enforceOptions]);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (!arg.startsWith('--')) { positional.push(arg); continue; }
     const key = arg.slice(2);
     if (Object.hasOwn(values, key)) throw new Error('같은 옵션을 여러 번 지정할 수 없습니다.');
-    if (key === 'all') { values[key] = true; continue; }
+    if (key === 'all' || key === 'json') { values[key] = true; continue; }
     if (!valueOptions.has(key) || i + 1 >= args.length || args[i + 1].startsWith('--')) throw new Error('옵션 또는 옵션 값이 올바르지 않습니다.');
     values[key] = args[++i];
     if (key === 'enforce' && ['doc', 'none'].includes(values[key]) && i + 1 < args.length && !args[i + 1].startsWith('--')) {
@@ -28,16 +28,18 @@ function parse(args) {
 }
 
 try {
-  const { resolveDbPath, openStore, validateSearch } = await import('../lib/store.mjs');
+  const { parseTarget, resolveDbPath, openStore, validateSearch } = await import('../lib/store.mjs');
   const { values: v, positional: p, enforceDetail } = parse(process.argv.slice(2));
   const command = p[0];
   const correction = command === 'add' && p[1] === 'correction';
+  const replaceable = correction || (command === 'add' && p[1] === 'decision');
   const options = {
-    add: ['db', 'project', 'cwd', 'text', 'quote', 'scope', 'ref', 'agent', 'command', 'pid', 'notify', 'job', ...(correction ? enforceOptions : [])],
+    add: ['db', 'project', 'cwd', 'text', 'quote', 'scope', 'ref', 'agent', 'command', 'pid', 'notify', 'job', ...(replaceable ? ['replaces'] : []), ...(correction ? enforceOptions : [])],
     search: ['db', 'project', 'cwd', 'limit', 'kind', 'all'],
     'list-pending': ['db', 'project', 'cwd'],
     close: ['db', 'project', 'cwd'],
-    supersede: ['db', 'project', 'cwd', 'old', 'text', 'quote', 'scope'],
+    supersede: ['db', 'project', 'cwd', 'old', 'by', 'text', 'quote', 'scope'],
+    check: ['db', 'project', 'cwd', 'json'],
     brief: ['db', 'project', 'cwd', 'max-bytes'],
     project: ['cwd'],
   };
@@ -51,9 +53,33 @@ try {
     process.stdout.write(`${projectId(v.cwd ?? process.cwd())}\n`);
     process.exit(0);
   }
+  /** 기록 직후 한 번 보여 줄 확인거리: 겹치는 활성 결정과, 번호 없이 같은 일을 다루는 체크리스트 항목. */
+  const followUp = async (store, { kind, id }) => {
+    const similar = store.similarDecisions(v.text, { except: kind === 'decision' ? [id] : [] });
+    const { relatedItems } = await import('../lib/conflicts.mjs');
+    let checklist = [];
+    try { checklist = kind === 'decision' ? relatedItems(v.text, v.cwd ?? process.cwd()) : []; } catch { /* 체크리스트를 못 읽어도 기록은 남았다. */ }
+    const by = kind === 'decision' ? id : `${kind}:${id}`;
+    return {
+      ...(similar.length && { similar, hint: `바뀐 옛 결정이 있으면 dm supersede --old <번호> --by ${by} 로 잇습니다.` }),
+      ...(checklist.length && { checklist }),
+    };
+  };
   const project = resolveProject({ project: v.project, cwd: v.cwd });
   const dbPath = resolveDbPath({ env: process.env, project, db: v.db });
-  if (command === 'brief') {
+  if (command === 'check') {
+    if (fs.existsSync(dbPath)) {
+      const { checkDecisions, renderConflicts } = await import('../lib/conflicts.mjs');
+      const store = openStore(dbPath, { readOnly: true });
+      try {
+        const result = checkDecisions(store, v.cwd ?? process.cwd());
+        const devices = result.missingDevices.map(({ correction: id, file }) => `- 정정 #${id}: 연결한 파일이 없음 ${file}`);
+        const text = [renderConflicts(result), devices.length ? ['## 없어진 장치', ...devices].join('\n') : ''].filter(Boolean).join('\n\n');
+        if (v.json) process.stdout.write(`${JSON.stringify(result)}\n`);
+        else if (text) process.stdout.write(`${text}\n`);
+      } finally { store.close(); }
+    } else if (v.json) process.stdout.write('{"conflicts":[],"invalid":[],"missingDevices":[]}\n');
+  } else if (command === 'brief') {
     const maxBytes = v['max-bytes'] == null ? 2048 : Number(v['max-bytes']);
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 200) throw new Error('max-bytes must be an integer of at least 200');
     if (fs.existsSync(dbPath)) {
@@ -75,11 +101,18 @@ try {
     if (!readOnly || fs.existsSync(dbPath)) {
       const store = openStore(dbPath, { readOnly });
       try {
-        if (command === 'add') output = store.add(p[1], { text: v.text, quote: v.quote, scope: v.scope, ref, source_agent: v.agent, project, command: v.command, pid: v.pid, notify: v.notify, job_id: v.job });
+        if (command === 'add') {
+          const replaces = v.replaces === undefined ? undefined : parseTarget(v.replaces, '--replaces');
+          output = store.add(p[1], { text: v.text, quote: v.quote, scope: v.scope, ref, source_agent: v.agent, project, command: v.command, pid: v.pid, notify: v.notify, job_id: v.job, replaces });
+          if (replaceable) output = { ...output, ...await followUp(store, output) };
+        }
         else if (command === 'search') output = store.search(p[1], searchOptions);
         else if (command === 'list-pending') output = store.listPending();
         else if (command === 'close') output = store.closePending(p[1]);
-        else output = store.supersede(v.old, { text: v.text, quote: v.quote, scope: v.scope });
+        else if (v.by !== undefined) {
+          if (['text', 'quote', 'scope'].some(key => v[key] !== undefined)) throw new Error('--by는 이미 있는 기록을 가리키므로 새 내용과 함께 쓸 수 없습니다.');
+          output = store.link(parseTarget(v.old, '--old'), parseTarget(v.by, '--by'));
+        } else output = store.supersede(parseTarget(v.old, '--old'), { text: v.text, quote: v.quote, scope: v.scope });
       } finally { store.close(); }
     }
     process.stdout.write(`${JSON.stringify(output)}\n`);

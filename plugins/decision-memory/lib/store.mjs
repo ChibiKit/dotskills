@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { mostOverlapping } from './overlap.mjs';
+import { columnsOf, prepareSchema } from './schema.mjs';
 import { redact } from './secrets.mjs';
 
 const tables = { decision: 'decisions', correction: 'corrections', verification: 'verifications', failure: 'failures', pending: 'pending' };
@@ -56,6 +58,13 @@ function positive(value, label) {
   return n;
 }
 
+/** "17"·"#17"·"decision:17" 은 결정, "correction:10" 은 정정을 가리킨다. */
+export function parseTarget(value, label = '대체할 기록') {
+  const match = /^(?:(decision|correction):)?#?(\d+)$/.exec(String(value ?? '').trim());
+  if (!match) throw new Error(`${label}은 결정 번호나 correction:<번호>로 지정해 주세요.`);
+  return { kind: match[1] ?? 'decision', id: positive(match[2], label) };
+}
+
 export function validateSearch(query, { limit, kind } = {}) {
   required(query, '검색어');
   const count = limit == null ? 20 : positive(limit, '검색 개수');
@@ -67,29 +76,17 @@ export function openStore(dbPath, { readOnly = false } = {}) {
   const target = validPath(dbPath);
   if (!readOnly) fs.mkdirSync(path.dirname(target), { recursive: true });
   const db = new DatabaseSync(target, { readOnly });
+  let correctionStatus;
   try {
     db.exec(`PRAGMA busy_timeout=${readOnly ? 3000 : 10000}`);
     if (!readOnly) {
-    db.exec(`PRAGMA journal_mode=WAL;
-      CREATE TABLE IF NOT EXISTS decisions (
-        id INTEGER PRIMARY KEY, ts TEXT NOT NULL, text TEXT NOT NULL, quote TEXT, scope TEXT,
-        project TEXT, source_agent TEXT CHECK(source_agent IN ('claude','codex','opencode')),
-        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','superseded')),
-        supersedes_id INTEGER, superseded_by INTEGER
-      );
-      CREATE TABLE IF NOT EXISTS corrections (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, text TEXT NOT NULL, quote TEXT, ref TEXT, project TEXT, source_agent TEXT CHECK(source_agent IN ('claude','codex','opencode')));
-      CREATE TABLE IF NOT EXISTS verifications (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, text TEXT NOT NULL, quote TEXT, ref TEXT, project TEXT, source_agent TEXT CHECK(source_agent IN ('claude','codex','opencode')));
-      CREATE TABLE IF NOT EXISTS failures (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, text TEXT NOT NULL, quote TEXT, ref TEXT, project TEXT, source_agent TEXT CHECK(source_agent IN ('claude','codex','opencode')));
-      CREATE TABLE IF NOT EXISTS pending (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, job_id TEXT, command TEXT NOT NULL, pid INTEGER, notify TEXT, text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','closed')), opened_at TEXT NOT NULL, closed_at TEXT);
-      CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(kind UNINDEXED, record_id UNINDEXED, text, quote, scope, ref, tokenize='trigram');`);
-      if (!db.prepare('PRAGMA table_info(decisions)').all().some(column => column.name === 'ref')) {
-        try { db.exec('ALTER TABLE decisions ADD COLUMN ref TEXT'); }
-        catch (error) {
-          if (!db.prepare('PRAGMA table_info(decisions)').all().some(column => column.name === 'ref')) throw error;
-        }
-      }
+      db.exec('PRAGMA journal_mode=WAL');
+      prepareSchema(db, target);
     }
+    // 읽기만 할 때는 열을 더하지 않는다. 옛 DB 의 정정은 모두 활성이다.
+    correctionStatus = columnsOf(db, 'corrections').has('status');
   } catch (error) { db.close(); throw error; }
+  const activeCorrections = correctionStatus ? "WHERE status = 'active'" : '';
 
   const transaction = (fn) => {
     db.exec('BEGIN IMMEDIATE');
@@ -106,13 +103,16 @@ export function openStore(dbPath, { readOnly = false } = {}) {
     const ts = data.ts ?? new Date().toISOString();
     let result;
     if (kind === 'decision') {
-      result = db.prepare('INSERT INTO decisions(ts,text,quote,scope,ref,project,source_agent,supersedes_id) VALUES(?,?,?,?,?,?,?,?)')
-        .run(ts, data.text, data.quote ?? null, data.scope ?? null, data.ref ?? null, data.project ?? null, data.source_agent ?? null, data.supersedes_id ?? null);
+      result = db.prepare('INSERT INTO decisions(ts,text,quote,scope,ref,project,source_agent,supersedes_id,supersedes_kind) VALUES(?,?,?,?,?,?,?,?,?)')
+        .run(ts, data.text, data.quote ?? null, data.scope ?? null, data.ref ?? null, data.project ?? null, data.source_agent ?? null, data.replaces?.id ?? null, data.replaces?.kind ?? null);
     } else if (kind === 'pending') {
       required(data.command, '명령');
       const pid = data.pid == null ? null : positive(data.pid, 'PID');
       result = db.prepare('INSERT INTO pending(ts,job_id,command,pid,notify,text,opened_at) VALUES(?,?,?,?,?,?,?)')
         .run(ts, data.job_id ?? null, data.command, pid, data.notify ?? null, data.text, ts);
+    } else if (kind === 'correction') {
+      result = db.prepare('INSERT INTO corrections(ts,text,quote,ref,project,source_agent,supersedes_id,supersedes_kind) VALUES(?,?,?,?,?,?,?,?)')
+        .run(ts, data.text, data.quote ?? null, data.ref ?? null, data.project ?? null, data.source_agent ?? null, data.replaces?.id ?? null, data.replaces?.kind ?? null);
     } else {
       result = db.prepare(`INSERT INTO ${tables[kind]}(ts,text,quote,ref,project,source_agent) VALUES(?,?,?,?,?,?)`)
         .run(ts, data.text, data.quote ?? null, data.ref ?? null, data.project ?? null, data.source_agent ?? null);
@@ -122,6 +122,15 @@ export function openStore(dbPath, { readOnly = false } = {}) {
       .run(kind, id, data.text, kind === 'pending' ? null : data.quote ?? null, kind === 'decision' ? data.scope ?? null : null, kind === 'pending' ? null : data.ref ?? null);
     return { id, kind, ...(sanitized.kinds.length ? { redacted: sanitized.kinds } : {}) };
   }
+
+  const labels = { decision: '결정', correction: '정정' };
+  const row = ({ kind, id }) => db.prepare(`SELECT * FROM ${tables[kind]} WHERE id=?`).get(id);
+  function activeRow(target, role) {
+    const found = row(target);
+    if (found?.status !== 'active') throw new Error(`${role} 활성 ${labels[target.kind]}이 없습니다.`);
+    return found;
+  }
+  const retire = (old, by) => db.prepare(`UPDATE ${tables[old.kind]} SET status='superseded', superseded_by=?, superseded_by_kind=? WHERE id=?`).run(by.id, by.kind, old.id);
 
   function search(query, options = {}) {
     const limit = validateSearch(query, options);
@@ -140,23 +149,61 @@ export function openStore(dbPath, { readOnly = false } = {}) {
     const hits = [];
     for (const match of matches) {
       if (options.kind && options.kind !== match.kind) continue;
+      if (options.kinds && !options.kinds.includes(match.kind)) continue;
       const row = db.prepare(`SELECT * FROM ${tables[match.kind]} WHERE id = ?`).get(match.record_id);
       if (!row || (!options.all && (row.status === 'superseded' || row.status === 'closed'))) continue;
       const haystack = [row.text, row.quote, row.scope, row.ref].filter(Boolean).join(' ').toLowerCase();
       const count = words.filter(w => haystack.includes(w)).length;
       const relevance = Math.max(0, -match.rank);
       const score = count + 0.5 * relevance / (1 + relevance);
-      hits.push({ kind: match.kind, id: row.id, text: row.text, quote: row.quote ?? null, scope: row.scope ?? null, ref: row.ref ?? null, ts: row.ts, status: row.status ?? null, source_agent: row.source_agent ?? null, supersedes_id: row.supersedes_id ?? null, superseded_by: row.superseded_by ?? null, score });
+      hits.push({ kind: match.kind, id: row.id, text: row.text, quote: row.quote ?? null, scope: row.scope ?? null, ref: row.ref ?? null, ts: row.ts, status: row.status ?? null, source_agent: row.source_agent ?? null, supersedes_id: row.supersedes_id ?? null, superseded_by: row.superseded_by ?? null, ...(row.superseded_by_kind === 'correction' && { superseded_by_kind: 'correction' }), score });
     }
-    return hits.sort((a, b) => b.score - a.score || b.id - a.id).slice(0, limit);
+    // 점수 차이가 작으면 관련도가 같다고 보고 최신 기록을 앞에 둔다.
+    const rank = hit => Math.round(hit.score * 4);
+    return hits.sort((a, b) => rank(b) - rank(a) || String(b.ts).localeCompare(String(a.ts)) || b.id - a.id).slice(0, limit);
   }
 
   return {
-    add: (kind, data) => transaction(() => insert(kind, data)),
+    /** replaces 를 주면 그 기록을 같은 트랜잭션에서 비활성화한다. */
+    add: (kind, data) => transaction(() => {
+      const { replaces } = data;
+      if (replaces) {
+        if (!Object.hasOwn(labels, kind)) throw new Error('결정과 정정만 다른 기록을 대체할 수 있습니다.');
+        activeRow(replaces, '대체할');
+      }
+      const result = insert(kind, data);
+      if (replaces) retire(replaces, result);
+      return replaces ? { ...result, replaces } : result;
+    }),
+    /** 이미 있는 두 기록을 잇는다: old 를 by 가 대체한다. */
+    link: (old, by) => transaction(() => {
+      if (old.kind === by.kind && old.id === by.id) throw new Error('같은 기록으로 대체할 수 없습니다.');
+      activeRow(old, '대체할');
+      if (activeRow(by, '대체한').supersedes_id == null) db.prepare(`UPDATE ${tables[by.kind]} SET supersedes_id=?, supersedes_kind=? WHERE id=?`).run(old.id, old.kind, by.id);
+      retire(old, by);
+      return { ...by, replaces: old };
+    }),
+    /** 대체 사슬의 끝. 없는 번호면 null. */
+    latest(target) {
+      const seen = new Set();
+      for (let at = target; ;) {
+        const found = row(at), key = `${at.kind}:${at.id}`;
+        if (!found) return null;
+        if (found.status !== 'superseded' || !found.superseded_by || seen.has(key)) return at;
+        seen.add(key);
+        at = { kind: found.superseded_by_kind ?? 'decision', id: found.superseded_by };
+      }
+    },
+    /** 같은 일을 말하는 듯한 다른 활성 결정. 자동으로 대체하지 않고 보여 주기만 한다. */
+    similarDecisions(text, { except = [], limit = 3 } = {}) {
+      const active = db.prepare("SELECT id, ts, text FROM decisions WHERE status='active' ORDER BY ts DESC, id DESC").all().filter(item => !except.includes(item.id));
+      return mostOverlapping(text, active, item => item.text, limit);
+    },
+    lastIds: () => Object.fromEntries(Object.keys(labels).map(kind => [kind, db.prepare(`SELECT coalesce(max(id), 0) AS id FROM ${tables[kind]}`).get().id])),
     search,
     enforcementRecords() {
-      return db.prepare(`SELECT 'correction' AS kind, id, ts, text FROM corrections
-        UNION ALL SELECT 'decision' AS kind, id, ts, text FROM decisions WHERE status = 'active'
+      return db.prepare(`SELECT 'correction' AS kind, id, ts, text, ref FROM corrections ${activeCorrections}
+        UNION ALL SELECT 'decision' AS kind, id, ts, text, NULL AS ref FROM decisions WHERE status = 'active'
         ORDER BY kind, ts DESC, id DESC`).all();
     },
     recentDecisions({ limit } = {}) {
@@ -170,15 +217,10 @@ export function openStore(dbPath, { readOnly = false } = {}) {
       if (!result.changes) throw new Error('열린 대기 항목이 없습니다.');
       return { id, status: 'closed' };
     },
-    supersede(id, data) {
-      id = positive(id, '결정 ID');
-      return transaction(() => {
-        const old = db.prepare("SELECT * FROM decisions WHERE id=? AND status='active'").get(id);
-        if (!old) throw new Error('대체할 활성 결정이 없습니다.');
-        const result = insert('decision', { ...data, project: old.project, source_agent: old.source_agent, supersedes_id: id });
-        db.prepare("UPDATE decisions SET status='superseded', superseded_by=? WHERE id=?").run(result.id, id);
-        return result;
-      });
+    supersede(old, data) {
+      const target = typeof old === 'object' ? old : parseTarget(old);
+      const { project, source_agent } = activeRow(target, '대체할');
+      return this.add('decision', { ...data, project, source_agent, replaces: target });
     },
     close: () => db.close(),
   };
