@@ -16,8 +16,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { decisionBrief } from "../lib/decision-cli.mjs";
 
 const quiet = () => { try { process.stdout.write(JSON.stringify({ suppressOutput: true })); } catch {} process.exit(0); };
 process.on("uncaughtException", quiet);
@@ -29,18 +29,6 @@ let inp = {};
 try { inp = JSON.parse(raw) || {}; } catch { inp = {}; }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-
-function decisionBrief(cwd) {
-  try {
-    const cli = process.env.DM_CLI || path.resolve(here, '..', '..', 'decision-memory', 'scripts', 'dm.mjs');
-    if (!fs.statSync(cli).isFile()) return null;
-    const result = spawnSync(process.execPath, [cli, 'brief', '--cwd', cwd, '--max-bytes', '2048'], {
-      encoding: 'utf8', timeout: 2000, maxBuffer: 65536, windowsHide: true,
-    });
-    if (result.error || result.status !== 0 || !result.stdout.startsWith('## 결정 기억') || Buffer.byteLength(result.stdout, 'utf8') > 2048) return null;
-    return result.stdout;
-  } catch { return null; }
-}
 
 let mod;
 try { mod = await import(pathToFileURL(path.join(here, "..", "scripts", "journal.mjs")).href); } catch { quiet(); }

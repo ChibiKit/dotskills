@@ -13,10 +13,9 @@
  */
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { decisionBrief, startDecisionBackup } from "../lib/decision-cli.mjs";
 
 const quiet = () => { try { process.stdout.write(JSON.stringify({ suppressOutput: true })); } catch {} process.exit(0); };
 process.on("uncaughtException", quiet);
@@ -29,38 +28,7 @@ try { inp = JSON.parse(raw) || {}; } catch { inp = {}; }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-function startDecisionBackup() {
-  try {
-    if (inp.hook_event_name !== 'SessionStart' || process.env.DUALTRACK_CODEX === '1') return;
-    // 백업할 DB 가 하나라도 있을 때만 띄운다: DM_DB 파일, 아니면 <DOTSKILLS_HOME|~/.dotskills>/decision-memory 안의 *.db(프로젝트별 DB 전부).
-    // 어느 DB 를 백업할지는 dm-maintain 이 정한다(C: 위치도 막지 않는다).
-    if (process.env.DM_DB) { if (!fs.statSync(process.env.DM_DB).isFile()) return; }
-    else {
-      const dir = path.join(process.env.DOTSKILLS_HOME || path.join(os.homedir(), '.dotskills'), 'decision-memory');
-      if (!fs.readdirSync(dir).some(name => /\.db$/i.test(name))) return;
-    }
-    const cli = process.env.DM_CLI || path.resolve(here, '..', '..', 'decision-memory', 'scripts', 'dm.mjs');
-    const maintain = path.join(path.dirname(cli), 'dm-maintain.mjs');
-    if (!fs.statSync(maintain).isFile()) return;
-    const child = spawn(process.execPath, [maintain, 'backup'], { detached: true, stdio: 'ignore', windowsHide: true });
-    child.on('error', () => {});
-    child.unref();
-  } catch { /* 백업은 세션 시작을 방해하지 않는다 */ }
-}
-
-function decisionBrief(cwd) {
-  try {
-    const cli = process.env.DM_CLI || path.resolve(here, '..', '..', 'decision-memory', 'scripts', 'dm.mjs');
-    if (!fs.statSync(cli).isFile()) return null;
-    const result = spawnSync(process.execPath, [cli, 'brief', '--cwd', cwd, '--max-bytes', '2048'], {
-      encoding: 'utf8', timeout: 2000, maxBuffer: 65536, windowsHide: true,
-    });
-    if (result.error || result.status !== 0 || !result.stdout.startsWith('## 결정 기억') || Buffer.byteLength(result.stdout, 'utf8') > 2048) return null;
-    return result.stdout;
-  } catch { return null; }
-}
-
-startDecisionBackup();
+if (inp.hook_event_name === "SessionStart" && process.env.DUALTRACK_CODEX !== "1") startDecisionBackup();
 // 각 에이전트(Claude·Codex·Agy·OpenCode)의 내장 메모리가 켜져 있으면 조용히 끈다.
 try {
   const wl = await import(pathToFileURL(path.join(here, "..", "scripts", "worklog.mjs")).href);
