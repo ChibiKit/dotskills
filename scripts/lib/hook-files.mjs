@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { pathKey } from "../dotskills-config.mjs";
+import { dotskillsHome, pathKey } from "../dotskills-config.mjs";
 
 // 워크트리 정리 훅이 상대 경로로 불러오는 파일. 설정 스키마는 설치본에서 같은 폴더에 놓인다(dotskills-config.mjs 가 찾는 이름).
 export const SHARED_HOOK_FILES = [
@@ -45,6 +45,16 @@ export function syncFile(src, dst, dry) {
   return true;
 }
 
+/** 우리가 놓지 않은 파일을 치우거나 덮기 전에 옮겨 둘 폴더. 부를 때마다 새 시각이다. */
+export const disabledDir = (options) => path.join(dotskillsHome(options), "state", "disabled", new Date().toISOString().replace(/[:.]/g, "-"));
+
+/** file 을 base 아래의 홈 기준 같은 자리에 복사한다. 홈 밖의 파일은 드라이브 글자부터 적는다. */
+export function copyAside(file, base, home) {
+  const rel = path.relative(home, file), target = path.join(base, rel.startsWith("..") || path.isAbsolute(rel) ? file.replace(/^[A-Za-z]:/, (drive) => drive[0]) : rel);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.copyFileSync(file, target);
+}
+
 /** 명령이 names 가운데 어느 훅 파일을 실행하는지. 아니면 null. 이름은 폴더를 붙여 좁힐 수 있다(jev/hooks-handlers/x.mjs). */
 export function hookNameIn(names) {
   const rules = names.map((name) => [name, new RegExp(`(?:^|[/"'\\s])${name.replaceAll(".", "\\.")}(?=$|["'\\s])`)]);
@@ -52,15 +62,15 @@ export function hookNameIn(names) {
 }
 
 /**
- * 훅 목록에서 우리 훅을 wanted 로 바꾼다. nameOf(command) 는 우리 훅이면 이름, 아니면 null.
+ * 훅 목록에서 우리 훅을 wanted 로 바꾼다. nameOf(command, 그 훅이 든 묶음) 는 우리 훅이면 이름, 아니면 null.
  * Codex 는 훅 신뢰를 목록 안의 자리 번호로 기억하므로, 이미 있는 묶음은 그 자리에서 바꾸고 없던 것만 뒤에 더한다.
  * 한 묶음에 섞인 다른 훅은 남기고, wanted 에 없거나 겹친 우리 훅은 뺀다.
  */
 export function placeHooks(list, wanted, nameOf) {
   const hooksOf = (entry) => (Array.isArray(entry?.hooks) ? entry.hooks : [entry]);
-  const waiting = new Map(wanted.map((entry) => [nameOf(hooksOf(entry)[0].command), entry]));
+  const waiting = new Map(wanted.map((entry) => [nameOf(hooksOf(entry)[0].command, entry), entry]));
   const placed = (Array.isArray(list) ? list : []).flatMap((entry) => {
-    const names = hooksOf(entry).map((hook) => nameOf(hook?.command));
+    const names = hooksOf(entry).map((hook) => nameOf(hook?.command, entry));
     if (names.every((name) => name === null)) return [entry];
     if (names.includes(null)) return [{ ...entry, hooks: entry.hooks.filter((_, i) => names[i] === null) }];
     return names.flatMap((name) => {

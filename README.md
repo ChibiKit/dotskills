@@ -339,6 +339,11 @@ a small bridge translates the format for Antigravity and OpenCode:
 | `Stop` | As written | Runs | Runs, up to twice in a row |
 | Other events | As written | Not run | Not run |
 
+Only `command` hooks run outside Claude Code. The installer skips other types, such as
+`prompt`, for the other three hosts and tells you which ones. It records the commands
+it registers, so running `install` again never adds them twice. If you had already
+registered the same command yourself, it stays yours.
+
 The bridge passes `last_assistant_message` to `Stop` hooks but no
 `transcript_path`. Hooks are ordinary programs that run with your permissions, so
 only add plugins you trust. For the hooks of a listed plugin, the installer records
@@ -346,7 +351,9 @@ Codex's hook trust for you.
 
 Run `install` again after you edit the folder. If you remove the entry from
 `localPlugins`, the next `install` removes the copies and hook registrations and
-keeps your original folder.
+keeps your original folder. If a host already has a skill with the same name, the
+installer saves your version of each file it replaces in
+`~/.dotskills/state/disabled/<time>/` first. It does not put them back for you.
 
 ## Multilingual / Reply Language Guide
 

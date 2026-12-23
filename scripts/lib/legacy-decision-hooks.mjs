@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { dotskillsHome } from "../dotskills-config.mjs";
 import { codexHomes, uniqueDirs } from "./codex-homes.mjs";
+import { disabledDir } from "./hook-files.mjs";
 import { hostSkillRoots } from "./registry.mjs";
 
 const NAMES = ["session-workflow", "korean-reply"];
@@ -31,7 +32,7 @@ function stubOf(text) {
 }
 
 export function retireLegacyDecisionHooks({ home, env, hosts, dry = false }) {
-  const notes = [], backup = path.join(dotskillsHome({ home, env }), "state", "disabled", new Date().toISOString().replace(/[:.]/g, "-"));
+  const notes = [], backup = disabledDir({ home, env });
   let ok = true;
   for (const [index, dir] of copies({ home, env, hosts }).entries()) {
     const changed = [];

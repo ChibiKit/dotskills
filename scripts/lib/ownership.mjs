@@ -3,6 +3,7 @@
  *
  * 여러 홈이 DOTSKILLS_HOME 하나를 함께 쓸 수 있어 항목마다 어느 홈에 설치했는지(home) 적고, 지금 홈의 것만 다룬다.
  * 함께 쓰는 파일(엔진·결정 기록 CLI)은 마지막 홈이 제거할 때 지운다. 홈마다 경로 표기(대소문자·링크)가 다를 수 있어 언제나 keyOf 로 견준다.
+ * 훅 등록은 명령 글만으로는 누구 것인지 알 수 없어, 플러그인마다 어느 파일의 어느 이벤트에 무슨 명령을 적었는지(hooks) 함께 적는다.
  * 설치 전부터 있던 파일은 내용이 원본과 같아도 우리 것이 아니므로 지우지 않는다. 플러그인을 끌 때(disablePlugins)는 그런 파일도 훅으로 돌기 때문에 지우는 대신 state/disabled/ 로 옮긴다. 그 파일을 부르는 훅 등록은 설치기가 쓴 것이라 뺀다. 설치 뒤 사용자가 고친 파일은 해시가 달라 남긴다. 훅·MCP 등록은 우리 파일을 가리키는 항목만 빼므로 다른 도구의 등록은 그대로다.
  */
 import fs from "node:fs";
@@ -11,10 +12,10 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { dotskillsHome, pathKey, writeJsonAtomic } from "../dotskills-config.mjs";
 import { codexHomes, disableCodexPlugins } from "./codex-homes.mjs";
-import { discoverAgyConfigDirs, openCodePluginKey, SHARED_HOOK_FILES } from "./hook-files.mjs";
+import { copyAside, disabledDir, discoverAgyConfigDirs, openCodePluginKey, SHARED_HOOK_FILES } from "./hook-files.mjs";
 import { collectMap, OPENCODE_PLUGINS } from "./install-map.mjs";
 import { removeCommonBlocks, globalInstructionFiles } from "./master-prompt-install.mjs";
-import { bridgeFile, openCodeFolder } from "./plugin-hooks-install.mjs";
+import { bridgeFile, hookKey, openCodeFolder } from "./plugin-hooks-install.mjs";
 import { hostSkillRoots, loadRegistry } from "./registry.mjs";
 
 const manifestFile = (options) => path.join(dotskillsHome(options), "state", "install-manifest.json");
@@ -95,6 +96,9 @@ export function snapshotForeign({ root, sources, home = os.homedir(), env = proc
   return foreign;
 }
 
+/** 원래 있던 것을 보관하고 우리 것으로 덮어쓴 파일은 이제 우리 것이다. foreign 에서 뺀다. */
+export const claimReplaced = (foreign, files) => files.forEach((file) => foreign.delete(keyOf(file)));
+
 /**
  * 지금 놓여 있는 파일 가운데 내용이 원본과 같은 것.
  * files 는 설치기가 놓은 것이고, preexisting 은 설치 전부터 있던(foreign) 것이라 제거할 때 등록만 뺀다.
@@ -119,13 +123,13 @@ function isFrom(home) {
 /** 모든 홈의 항목. */
 function readAll({ home, env }) {
   const file = manifestFile({ home, env });
-  return fs.existsSync(file) ? { preexisting: [], ...JSON.parse(fs.readFileSync(file, "utf8")) } : null;
+  return fs.existsSync(file) ? { preexisting: [], hooks: [], ...JSON.parse(fs.readFileSync(file, "utf8")) } : null;
 }
 
 /** 지금 홈의 항목. 목록 파일이 없으면 null 이다. */
 export function readManifest({ home = os.homedir(), env = process.env } = {}) {
   const all = readAll({ home, env }), mine = isFrom(home);
-  return all && { ...all, files: all.files.filter(mine), preexisting: all.preexisting.filter(mine) };
+  return all && { ...all, files: all.files.filter(mine), preexisting: all.preexisting.filter(mine), hooks: all.hooks.filter(mine) };
 }
 
 /** 같은 DOTSKILLS_HOME 을 쓰는 다른 홈들. 이미 있던 파일을 인수하기만 한(preexisting) 홈도 센다. */
@@ -141,9 +145,16 @@ export function ownedChecker({ home = os.homedir(), env = process.env } = {}) {
   return (file) => recorded.has(keyOf(file)) && isFile(file) && sha256(file) === recorded.get(keyOf(file));
 }
 
+/** 이 홈의 훅 등록 기록을 바꿔 적는다. 등록한 직후에 불러, 설치가 그 뒤에 멈춰도 우리 훅을 알아보게 한다. */
+export function writeHookRecords(hooks, { home = os.homedir(), env = process.env } = {}) {
+  const all = readAll({ home, env }) ?? { version: 1, files: [], preexisting: [], hooks: [] }, mine = isFrom(home);
+  if (!hooks.length && !all.hooks.some(mine)) return;
+  writeJsonAtomic(manifestFile({ home, env }), { ...all, hooks: [...hooks.map((item) => ({ ...item, home: path.resolve(home) })), ...all.hooks.filter((item) => !mine(item))] });
+}
+
 /** 이번에 놓은 것에, 전에 놓았고 아직 그대로인 것을 더해 적는다. 다른 홈의 항목은 남긴다. */
 export function writeManifest({ files, preexisting }, { home = os.homedir(), env = process.env } = {}) {
-  const now = new Set([...files, ...preexisting].map((item) => keyOf(item.path))), all = readAll({ home, env }) ?? { files: [], preexisting: [] };
+  const now = new Set([...files, ...preexisting].map((item) => keyOf(item.path))), all = readAll({ home, env }) ?? { files: [], preexisting: [], hooks: [] };
   const mine = isFrom(home), stamp = (item) => ({ ...item, home: path.resolve(home) });
   const still = (item) => mine(item) && !now.has(keyOf(item.path)) && isFile(item.path), theirs = (item) => !mine(item);
   // 함께 쓰는 파일을 이번에 새 판으로 바꿨으면 다른 홈의 항목에도 새 해시를 적는다. 옛 해시로 두면 사용자가 고친 파일로 보인다.
@@ -153,17 +164,19 @@ export function writeManifest({ files, preexisting }, { home = os.homedir(), env
     files: [...files.map(stamp), ...all.files.filter((item) => still(item) && sha256(item.path) === item.sha256),
       ...all.files.filter(theirs).map((item) => ({ ...item, sha256: hashes.get(keyOf(item.path)) ?? item.sha256 }))],
     preexisting: [...preexisting.map(stamp), ...all.preexisting.filter(still), ...all.preexisting.filter(theirs)],
+    hooks: all.hooks,
   });
 }
 
-const slashes = (value) => String(value).replaceAll("\\", "/").toLowerCase();
+// 따옴표는 "<폴더>"/파일 처럼 경로 중간에서 닫힐 수 있어 빼고 견준다.
+const slashes = (value) => String(value).replaceAll("\\", "/").replaceAll('"', "").toLowerCase();
 
-/** 훅 묶음 배열에서 mine 에 맞는 명령만 뺀다. 비게 된 묶음은 없앤다. */
+/** 훅 묶음 배열에서 mine(명령, 묶음) 에 맞는 명령만 뺀다. 비게 된 묶음은 없앤다. */
 function dropCommands(list, mine) {
   return list.flatMap((entry) => {
-    if (mine(entry?.command)) return [];
-    if (!Array.isArray(entry?.hooks) || !entry.hooks.some((hook) => mine(hook?.command))) return [entry];
-    const hooks = entry.hooks.filter((hook) => !mine(hook?.command));
+    if (mine(entry?.command, entry)) return [];
+    if (!Array.isArray(entry?.hooks) || !entry.hooks.some((hook) => mine(hook?.command, entry))) return [entry];
+    const hooks = entry.hooks.filter((hook) => !mine(hook?.command, entry));
     return hooks.length ? [{ ...entry, hooks }] : [];
   });
 }
@@ -172,7 +185,7 @@ function dropCommands(list, mine) {
 function dropFromEvents(events, mine) {
   for (const [event, list] of Object.entries(events)) {
     if (!Array.isArray(list)) continue;
-    const next = dropCommands(list, mine);
+    const next = dropCommands(list, (command, entry) => mine(command, entry, event));
     if (next.length) events[event] = next;
     else if (list.length) delete events[event];
   }
@@ -210,34 +223,42 @@ function openCodeFolders(name, { home, env }) {
 
 /**
  * 우리 등록을 뺀 뒤의 설정 파일 내용들. 바뀌지 않는 파일은 넣지 않는다.
- * undo 는 다시 켤 때 설치기가 스스로 되살리지 못하는 등록이다.
+ * hooks 는 설치 목록에 적어 둔 등록이다. 우리 파일의 경로가 들지 않은 명령도 이것으로 찾는다.
+ * undo 는 다시 켤 때 설치기가 스스로 되살리지 못하는 등록이고, failed 는 고치지 못한 파일이다.
  */
-function unregister({ home, env, owned: files, plugins }) {
+function unregister({ home, env, owned: files, hooks, plugins }) {
   const owned = spellings(files, { home, env });
   const edits = [], problems = [], undo = [], folders = [...owned, ...[...plugins ?? []].flatMap((name) => hookPlaces(name, { home, env }))].map(slashes);
   const mine = (command) => typeof command === "string" && folders.some((folder) => slashes(command).includes(folder));
+  /** 그 파일에서 우리 훅인지 답하는 함수. */
+  const mineIn = (file) => {
+    const keys = new Set(hooks.filter((item) => keyOf(item.file) === keyOf(file)).map(hookKey));
+    return (command, entry, event) => mine(command) || keys.has(hookKey({ event, matcher: entry?.matcher, command }));
+  };
+  const failed = new Set();
   const edit = (file, change) => {
     if (!isFile(file)) return;
     const before = fs.readFileSync(file, "utf8");
     try {
       const after = change(before);
       if (after !== null && after !== before) edits.push({ file, before, after });
-    } catch (error) { problems.push(`${file}: ${error.message}`); }
+    } catch (error) { failed.add(keyOf(file)); problems.push(`${file}: ${error.message}`); }
   };
   const editJson = (file, change) => edit(file, (before) => {
     const value = JSON.parse(before.replace(/^\uFEFF/, "")), original = JSON.stringify(value);
     change(value);
     return JSON.stringify(value) === original ? null : `${JSON.stringify(value, null, 2)}\n`;
   });
-  const nested = (value) => { if (value.hooks && typeof value.hooks === "object") dropFromEvents(value.hooks, mine); };
+  const nested = (file) => (value) => { if (value.hooks && typeof value.hooks === "object") dropFromEvents(value.hooks, mineIn(file)); };
   const dropGortexServer = (value) => {
     if (plugins && !plugins.has("gortex")) return;
     const server = value.mcpServers?.gortex;
     if (server && isOurGortex(server.command, server.args)) delete value.mcpServers.gortex;
   };
   const isOurGortex = (command, args) => mine(command) || JSON.stringify(args) === '["mcp","--tools","compact"]';
-  editJson(path.join(claudeDir({ home, env }), "settings.json"), (value) => {
-    nested(value);
+  const settings = path.join(claudeDir({ home, env }), "settings.json");
+  editJson(settings, (value) => {
+    nested(settings)(value);
     // 마켓플레이스로 깐 같은 이름의 플러그인은 스킬 폴더의 사본보다 우선하므로 함께 끈다.
     for (const name of plugins ?? []) if (value.enabledPlugins?.[`${name}@dotskills`] === true) {
       value.enabledPlugins[`${name}@dotskills`] = false;
@@ -245,15 +266,16 @@ function unregister({ home, env, owned: files, plugins }) {
     }
   });
   const codexDirs = codexHomes({ home, env });
-  for (const dir of codexDirs) editJson(path.join(dir, "hooks.json"), nested);
+  for (const file of codexDirs.map((dir) => path.join(dir, "hooks.json"))) editJson(file, nested(file));
   editJson(path.join(home, ".claude.json"), dropGortexServer);
   for (const dir of discoverAgyConfigDirs({ home, env })) {
     editJson(path.join(dir, "mcp_config.json"), dropGortexServer);
-    editJson(path.join(dir, "hooks.json"), (value) => {
+    const file = path.join(dir, "hooks.json"), isMine = mineIn(file);
+    editJson(file, (value) => {
       for (const [name, events] of Object.entries(value)) {
         if (!events || typeof events !== "object" || Array.isArray(events)) continue;
         const had = Object.keys(events).length;
-        if (had && !Object.keys(dropFromEvents(events, mine)).length) delete value[name];
+        if (had && !Object.keys(dropFromEvents(events, isMine)).length) delete value[name];
       }
     });
   }
@@ -278,7 +300,7 @@ function unregister({ home, env, owned: files, plugins }) {
     return plugins ? disableCodexPlugins(rest, plugins) : rest;
   });
   if (!plugins || plugins.has("master-prompt")) for (const [, file] of globalInstructionFiles(home)) edit(file, removeCommonBlocks);
-  return { edits, problems, undo };
+  return { edits, problems, undo, failed };
 }
 
 function pruneEmpty(dir, stop) {
@@ -323,18 +345,16 @@ export function disablePlugins({ root, home = os.homedir(), env = process.env, p
   const present = installedPluginFiles({ root, plugins, recorded, home, env });
   const result = removeOwned({ home, env, plugins, dry });
   const removed = new Set(result.removed.map(keyOf)), moving = present.filter((file) => !removed.has(keyOf(file)));
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-"), base = path.join(dotskillsHome({ home, env }), "state", "disabled", stamp);
+  const base = disabledDir({ home, env });
   result.moved = moving;
   result.movedDir = moving.length ? base : null;
   const movedKeys = new Set(moving.map(keyOf));
   result.kept = result.kept.filter((file) => !movedKeys.has(keyOf(file)));
   if (dry) return result;
   for (const file of moving) {
-    const rel = path.relative(home, file), target = path.join(base, rel.startsWith("..") || path.isAbsolute(rel) ? file.replace(/^[A-Za-z]:/, (drive) => drive[0]) : rel);
     try {
-      fs.mkdirSync(path.dirname(target), { recursive: true });
       // 데이터 폴더가 다른 드라이브에 있을 수 있어 이름 바꾸기 대신 복사한 뒤 지운다.
-      fs.copyFileSync(file, target);
+      copyAside(file, base, home);
       fs.rmSync(file);
       pruneEmpty(path.dirname(file), home);
     } catch (error) { result.problems.push(`${file}: ${error.message}`); }
@@ -376,7 +396,7 @@ export function restoreRegistrations(name, { home = os.homedir(), env = process.
  * @returns {{removed:string[], kept:string[], edited:string[], problems:string[], undo:object[], backupDir:string|null}}
  */
 export function removeOwned({ home = os.homedir(), env = process.env, plugins = null, dry = false }) {
-  const dotHome = dotskillsHome({ home, env }), recorded = readAll({ home, env }), all = recorded ?? { files: [], preexisting: [] };
+  const dotHome = dotskillsHome({ home, env }), recorded = readAll({ home, env }), all = recorded ?? { files: [], preexisting: [], hooks: [] };
   if (!recorded && !plugins) return { removed: [], kept: [], edited: [], problems: ["설치 목록(state/install-manifest.json)이 없습니다. install 을 한 번 실행하면 만들어집니다"], undo: [], backupDir: null };
   const mine = isFrom(home), wanted = (item) => mine(item) && (!plugins || plugins.has(item.plugin));
   const chosen = all.files.filter(wanted);
@@ -389,8 +409,8 @@ export function removeOwned({ home = os.homedir(), env = process.env, plugins = 
   const heirs = new Map(chosen.map((item) => [item, heirOf(item)]).filter(([, heir]) => heir));
   const present = chosen.filter((item) => !heirs.has(item) && isFile(item.path));
   const unchanged = present.filter((item) => sha256(item.path) === item.sha256);
-  const { edits, problems, undo } = unregister({
-    home, env, plugins,
+  const { edits, problems, undo, failed: unread } = unregister({
+    home, env, plugins, hooks: all.hooks.filter(wanted),
     owned: [...chosen, ...all.preexisting.filter(wanted)].map((item) => item.path),
   });
   const result = { removed: unchanged.map((item) => item.path), kept: present.filter((item) => !unchanged.includes(item)).map((item) => item.path), edited: edits.map((item) => item.file), problems, undo, backupDir: null };
@@ -420,6 +440,8 @@ export function removeOwned({ home = os.homedir(), env = process.env, plugins = 
       return heir && keyOf(heir.path) !== keyOf(item.path) ? [{ ...item, home: heir.home }] : [];
     }),
     preexisting: all.preexisting.filter((item) => !wanted(item)),
+    // 고치지 못한 파일의 기록은 남겨 다음번에 다시 뺀다.
+    hooks: all.hooks.filter((item) => !wanted(item) || unread.has(keyOf(item.file))),
   });
   return result;
 }

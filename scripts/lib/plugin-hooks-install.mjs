@@ -4,11 +4,14 @@
  * 결정 기억은 <DOTSKILLS_HOME>/decision-memory 의 사본 하나를 네 호스트가 함께 부른다.
  * 로컬 플러그인은 호스트마다 놓인 스킬 폴더의 사본을 부른다. Claude 는 그 폴더의 훅을 스스로 읽으므로 등록하지 않는다.
  * Antigravity 와 OpenCode 는 형식이 달라 hook-bridge.mjs 를 거친다.
+ *
+ * 명령 글만으로는 누가 적은 훅인지 알 수 없으므로, 적은 명령을 records 로 돌려주고 다음 설치에서 recorded 로 받아 그 자리만 바꾸거나 뺀다.
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { dotskillsHome } from "../dotskills-config.mjs";
+import { dotskillsHome, pathKey } from "../dotskills-config.mjs";
+import { commandGroups, timeoutOf } from "../hook-bridge.mjs";
 import { codexHomes, disableCodexPlugins, hasCodexPlugin } from "./codex-homes.mjs";
 import { discoverAgyConfigDirs, openCodePluginKey, placeHooks, readJsonOrEmpty, syncFile, withOpenCodePlugin, writeJsonIfChanged } from "./hook-files.mjs";
 import { ALL_HOSTS } from "./machine.mjs";
@@ -21,16 +24,26 @@ export const bridgeFile = (dotHome) => path.join(dotHome, "hooks", "hook-bridge.
 /** OpenCode plugins/ 에 만드는 폴더 이름. 사용자가 손으로 만든 같은 이름의 플러그인과 겹치지 않게 앞에 붙인다. */
 export const openCodeFolder = (name) => `dotskills-${name}`;
 
-const readHooks = (dir) => {
+/** 설치 목록에 적는 훅 하나를 견줄 때 쓰는 글. */
+export const hookKey = ({ event, matcher, command }) => JSON.stringify([event, matcher ?? "", command]);
+
+/** 그 플러그인의 훅 가운데 옮길 수 있는 것(이벤트 → 묶음들)과 못 옮기는 이유. hooks.json 이 없으면 declared 가 false 다. */
+function readHooks(dir) {
   const file = path.join(dir, "hooks", "hooks.json");
-  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")).hooks ?? {} : null;
-};
+  if (!fs.existsSync(file)) return { declared: false, hooks: {}, skipped: [] };
+  const read = Object.entries(JSON.parse(fs.readFileSync(file, "utf8")).hooks ?? {}).map(([event, value]) => [event, commandGroups(value)]);
+  return {
+    declared: true,
+    hooks: Object.fromEntries(read.filter(([, { groups }]) => groups.length).map(([event, { groups }]) => [event, groups])),
+    skipped: read.flatMap(([event, { skipped }]) => [...new Set(skipped)].map((why) => `${event}(${why})`)),
+  };
+}
 
 /** 이벤트 → 훅 하나씩만 든 묶음들. 같은 명령이 matcher 만 달리 여러 번 나오면 하나로 합친다. */
 function entriesFor(hooks, root, argsFor = () => "") {
   return Object.fromEntries(Object.entries(hooks).map(([event, groups]) => {
     const byCommand = new Map();
-    for (const { matcher, hooks: list = [] } of groups) for (const hook of list) {
+    for (const { matcher, hooks: list } of groups) for (const hook of list) {
       const command = hook.command.replaceAll("${CLAUDE_PLUGIN_ROOT}", slash(root)) + argsFor(event), same = byCommand.get(command);
       byCommand.set(command, { matcher: !same ? matcher : same.matcher && matcher ? `${same.matcher}|${matcher}` : undefined, hook: { ...hook, command } });
     }
@@ -38,56 +51,88 @@ function entriesFor(hooks, root, argsFor = () => "") {
   }));
 }
 
-/** hooks 객체에서 root 의 훅을 wanted 로 맞춘다. 전에 등록했지만 이제 없는 이벤트의 것은 뺀다. */
-function place(target, wanted, root) {
-  const prefix = `${slash(root)}/`.toLowerCase();
-  const nameOf = (command) => {
-    const text = slash(String(command ?? "")), at = text.toLowerCase().indexOf(prefix);
-    return at < 0 ? null : text.slice(at + prefix.length).replace(/ --journal "[^"]*"$/, "");
+/**
+ * hooks 객체에서 우리 훅을 wanted 로 맞추고, 우리가 적은 것으로 남길 { event, matcher, command } 들을 돌려준다.
+ * 우리 훅은 전에 적었다고 기록된 것(recorded)과, 우리 폴더의 파일을 부르는 것이다. 뒤의 것은 기록이 없던 판의 등록을 찾는다.
+ * 사용자가 이미 같은 명령을 적어 두었으면 더하지 않고 우리 것으로 세지도 않는다.
+ */
+function place(target, wanted, root, recorded) {
+  const prefix = `${slash(root)}/`.toLowerCase(), known = new Set(recorded.map(hookKey)), records = [];
+  const tailOf = (command) => {
+    const text = slash(String(command ?? "")).replace(/ --journal "[^"]*"$/, "").replaceAll('"', ""), at = text.toLowerCase().indexOf(prefix);
+    return at < 0 ? null : text.slice(at + prefix.length);
   };
   for (const event of new Set([...Object.keys(target), ...Object.keys(wanted)])) {
     if (event in target && !Array.isArray(target[event])) continue;
-    const next = placeHooks(target[event], wanted[event] ?? [], nameOf);
+    const keyOf = (command, entry) => hookKey({ event, matcher: entry?.matcher, command });
+    const present = new Set((target[event] ?? []).flatMap((entry) => (Array.isArray(entry?.hooks) ? entry.hooks : [entry]).map((hook) => keyOf(hook?.command, entry))));
+    const keyed = (wanted[event] ?? []).map((entry) => ({ entry, command: entry.hooks[0].command, key: keyOf(entry.hooks[0].command, entry) }))
+      .filter(({ command, key }) => tailOf(command) !== null || known.has(key) || !present.has(key));
+    const wantedKeys = new Set(keyed.map(({ key }) => key));
+    // 같은 파일을 부르는데 인자나 따옴표만 달라진 훅은 옛것의 자리를 물려받는다.
+    const heirs = new Map(keyed.filter(({ command, key }) => tailOf(command) !== null && !present.has(key)).map(({ command, key }) => [tailOf(command), key]));
+    const next = placeHooks(target[event], keyed.map(({ entry }) => entry), (command, entry) => {
+      const key = keyOf(command, entry), tail = tailOf(command);
+      if (wantedKeys.has(key)) return key;
+      if (tail !== null) return heirs.get(tail) ?? "stale";
+      return known.has(key) ? "stale" : null;
+    });
     if (next.length) target[event] = next;
     else if (target[event]?.length) delete target[event];
+    records.push(...keyed.map(({ entry, command }) => ({ event, ...(entry.matcher && { matcher: entry.matcher }), command })));
   }
+  return records;
 }
 
 /**
  * @param plugins [{ name, local }] decision-memory 와, 설정에 적힌 로컬 플러그인
- * @returns {{ok:boolean, notes:string[], codexCommands:string[]}} codexCommands 는 codex-trust 가 신뢰할 명령
+ * @param recorded 전 설치의 records
+ * @returns {{ok:boolean, notes:string[], codexCommands:string[], records:object[]}} codexCommands 는 codex-trust 가 신뢰할 명령, records 는 설치 목록에 적을 등록 { plugin, local, file, event, matcher, command }
  */
-export function installPluginHooks({ root, home = os.homedir(), env = process.env, dry = false, hosts = ALL_HOSTS, plugins }) {
+export function installPluginHooks({ root, home = os.homedir(), env = process.env, dry = false, hosts = ALL_HOSTS, plugins, recorded = [] }) {
   const dotHome = dotskillsHome({ home, env }), bridge = bridgeFile(dotHome);
   const notes = [], codexCommands = [];
-  let ok = true;
+  let ok = true, records = recorded;
   const update = (label, file, change) => {
     try {
       const value = readJsonOrEmpty(file);
       if (!value) throw new Error("JSON 파싱 실패");
-      change(value);
-      if (writeJsonIfChanged(file, value, dry)) notes.push(`${label}: ${file}`);
-    } catch (error) { ok = false; notes.push(`오류: ${label} 실패(${file}): ${error.message}`); }
+      const before = JSON.stringify(value), result = change(value);
+      if (JSON.stringify(value) !== before && writeJsonIfChanged(file, value, dry)) notes.push(`${label}: ${file}`);
+      return result;
+    } catch (error) { ok = false; notes.push(`오류: ${label} 실패(${file}): ${error.message}`); return null; }
   };
-  const nested = (wanted, dir) => (value) => {
-    if (!value.hooks || typeof value.hooks !== "object") value.hooks = {};
-    place(value.hooks, wanted, dir);
+  /** 훅 파일 하나를 고치고 그 파일의 기록을 바꾼다. 고치지 못했으면 옛 기록을 둔다. 적은 명령들을 돌려준다. */
+  const register = ({ name, local }, label, file, change) => {
+    const its = (item) => item.plugin === name && pathKey(item.file) === pathKey(file);
+    const placed = update(label, file, (value) => change(value, records.filter(its)));
+    if (placed) records = [...records.filter((item) => !its(item)), ...placed.map((item) => ({ plugin: name, ...(local && { local }), file, ...item }))];
+    return (placed ?? []).map((item) => item.command);
+  };
+  const nested = (wanted, dir) => (value, known) => {
+    if (!value.hooks || typeof value.hooks !== "object") {
+      if (!Object.keys(wanted).length) return [];
+      value.hooks = {};
+    }
+    return place(value.hooks, wanted, dir, known);
   };
   const claudeDir = env.CLAUDE_HOME ? path.resolve(env.CLAUDE_HOME) : path.join(home, ".claude"), settings = path.join(claudeDir, "settings.json");
   const openCodeDir = env.OPENCODE_CONFIG_DIR ? path.resolve(env.OPENCODE_CONFIG_DIR) : path.join(home, ".config", "opencode"), openCodeConfig = path.join(openCodeDir, "opencode.json");
 
-  for (const { name, dir: source, local = false } of plugins) {
-    let hooks;
-    try { hooks = readHooks(source); } catch (error) { ok = false; notes.push(`오류: ${name} 의 hooks.json 을 읽지 못했습니다: ${error.message}`); continue; }
-    if (!hooks) continue;
+  const installOne = ({ name, dir: source, local = false }) => {
+    let declared, hooks, skipped;
+    try { ({ declared, hooks, skipped } = readHooks(source)); } catch (error) { ok = false; notes.push(`오류: ${name} 의 hooks.json 을 읽지 못했습니다: ${error.message}`); return; }
+    if (skipped.length) notes.push(`알림: ${name} 의 훅 가운데 명령이 아닌 것은 Codex·Antigravity·OpenCode 에 옮기지 않습니다: ${skipped.join(", ")}`);
+    // 옮길 훅이 없어도 끝까지 간다. 전에 등록한 것을 빼야 한다.
+    const any = Object.keys(hooks).length > 0, plugin = { name, local };
     const at = (skills) => (local ? path.join(skills, name) : path.join(dotHome, DECISIONS));
     /** 같은 호스트의 project-journal 이 결정 요약을 넣으면 그 자리를 알려 요약이 두 번 실리지 않게 한다. */
     const journal = (dir) => (event) => (!local && dir && ["SessionStart", "PostCompact"].includes(event) ? ` --journal "${slash(dir)}"` : "");
 
     if (hosts.includes("claude")) {
       const skill = at(path.join(home, ".claude", "skills"));
-      if (!local) update(`Claude ${name} 훅 등록`, settings, nested(entriesFor(hooks, skill, journal(path.join(home, ".claude", "skills", "project-journal"))), skill));
-      else {
+      if (!local) register(plugin, `Claude ${name} 훅 등록`, settings, nested(entriesFor(hooks, skill, journal(path.join(home, ".claude", "skills", "project-journal"))), skill));
+      else if (declared) {
         if (!fs.existsSync(path.join(source, ".claude-plugin", "plugin.json"))) notes.push(`알림: ${name} 에 .claude-plugin/plugin.json 이 없어 Claude Code 가 훅을 읽지 않습니다`);
         // 마켓플레이스로 깐 같은 이름의 옛 사본은 스킬 폴더의 사본보다 우선한다.
         if (fs.existsSync(settings)) update(`Claude ${name}@dotskills 끔`, settings, (value) => { if (value.enabledPlugins?.[`${name}@dotskills`] === true) value.enabledPlugins[`${name}@dotskills`] = false; });
@@ -96,7 +141,7 @@ export function installPluginHooks({ root, home = os.homedir(), env = process.en
 
     for (const dir of hosts.includes("codex") ? codexHomes({ home, env }).filter((item) => fs.existsSync(item)) : []) {
       const config = path.join(dir, "config.toml");
-      if (local && fs.existsSync(config)) {
+      if (local && declared && fs.existsSync(config)) {
         const before = fs.readFileSync(config, "utf8"), after = disableCodexPlugins(before, new Set([name]));
         if (after !== before) {
           if (!dry) fs.writeFileSync(config, after);
@@ -104,35 +149,48 @@ export function installPluginHooks({ root, home = os.homedir(), env = process.en
         }
       }
       const skill = at(path.join(home, ".codex", "skills")), journalDir = hasCodexPlugin(dir, "project-journal") ? path.join(dir, "plugins", "cache", "dotskills", "project-journal") : null;
-      const wanted = entriesFor(hooks, skill, journal(journalDir));
-      update(`Codex ${name} 훅 등록`, path.join(dir, "hooks.json"), nested(wanted, skill));
-      codexCommands.push(...Object.values(wanted).flat().map((entry) => entry.hooks[0].command));
+      codexCommands.push(...register(plugin, `Codex ${name} 훅 등록`, path.join(dir, "hooks.json"), nested(entriesFor(hooks, skill, journal(journalDir)), skill)));
     }
 
-    const needsBridge = hosts.includes("antigravity") || hosts.includes("opencode");
+    const needsBridge = any && (hosts.includes("antigravity") || hosts.includes("opencode"));
     try { if (needsBridge && syncFile(path.join(root, "scripts", "hook-bridge.mjs"), bridge, dry)) notes.push(`훅 다리 갱신: ${bridge}`); }
-    catch (error) { ok = false; notes.push(`오류: 훅 다리를 놓지 못했습니다(${bridge}): ${error.message}`); continue; }
+    catch (error) { ok = false; notes.push(`오류: 훅 다리를 놓지 못했습니다(${bridge}): ${error.message}`); return; }
 
     for (const dir of hosts.includes("antigravity") ? discoverAgyConfigDirs({ home, env }) : []) {
       if (!fs.existsSync(dir) && !fs.existsSync(path.dirname(dir))) continue;
       const file = slash(path.join(at(path.join(dir, "skills")), "hooks", "hooks.json"));
       // 안쪽 훅의 시간 상한보다 조금 길게 잡아, 다리가 먼저 끊기지 않게 한다.
-      const handler = (event, from) => ({ type: "command", command: `node "${slash(bridge)}" antigravity ${event} "${file}"`, timeout: 5 + Math.max(...hooks[from].flatMap((group) => group.hooks ?? []).map((hook) => hook.timeout ?? 30)) });
+      const handler = (event, from) => ({ type: "command", command: `node "${slash(bridge)}" antigravity ${event} "${file}"`, timeout: 5 + Math.max(...hooks[from].flatMap((group) => group.hooks).map(timeoutOf)) });
       const events = {
         ...(hooks.SessionStart && { SessionStart: [handler("SessionStart", "SessionStart")] }),
         ...(hooks.UserPromptSubmit && { PreInvocation: [handler("PreInvocation", "UserPromptSubmit")] }),
         ...(hooks.PreToolUse && { PreToolUse: [{ matcher: local ? "*" : AGY_GATED, hooks: [handler("PreToolUse", "PreToolUse")] }] }),
         ...(hooks.Stop && { Stop: [handler("Stop", "Stop")] }),
       };
-      update(`Antigravity ${name} 훅 등록`, path.join(dir, "hooks.json"), (value) => {
+      register(plugin, `Antigravity ${name} 훅 등록`, path.join(dir, "hooks.json"), (value) => {
         // 사용자가 enabled: false 로 꺼 두었으면 그대로 둔다.
-        const { enabled } = value[openCodeFolder(name)] ?? {};
-        value[openCodeFolder(name)] = { ...(enabled !== undefined && { enabled }), ...events };
+        const { enabled } = value[openCodeFolder(name)] ?? {}, block = { ...(enabled !== undefined && { enabled }), ...events };
+        if (Object.keys(block).length) value[openCodeFolder(name)] = block;
+        else delete value[openCodeFolder(name)];
+        return Object.entries(events).flatMap(([event, list]) => list.map((entry) => ({ event, ...(entry.matcher && { matcher: entry.matcher }), command: (entry.hooks?.[0] ?? entry).command })));
       });
     }
 
     if (hosts.includes("opencode") && fs.existsSync(openCodeConfig)) {
       const folder = path.join(openCodeDir, "plugins", openCodeFolder(name)), hooksFile = slash(path.join(at(path.join(openCodeDir, "skills")), "hooks", "hooks.json"));
+      if (!any) {
+        const index = path.join(folder, "index.js");
+        // 다리를 부르는 index.js 만 설치기가 만든 것이다.
+        if (!fs.existsSync(index) || !fs.readFileSync(index, "utf8").includes(path.basename(bridge))) return;
+        const removed = update(`OpenCode ${name} 플러그인 해제`, openCodeConfig, (value) => {
+          if (Array.isArray(value.plugins)) value.plugins = value.plugins.filter((item) => openCodePluginKey(item) !== openCodePluginKey(folder));
+          return true;
+        });
+        if (!removed || dry) return;
+        for (const file of ["index.js", "package.json"]) fs.rmSync(path.join(folder, file), { force: true });
+        if (!fs.readdirSync(folder).length) fs.rmdirSync(folder);
+        return;
+      }
       const files = {
         "index.js": `// dotskills 설치기가 만든 파일입니다. 고쳐도 다음 설치에서 되돌아갑니다.\nimport { pathToFileURL } from "node:url";\n\nconst { openCodePlugin } = await import(pathToFileURL(${JSON.stringify(slash(bridge))}).href);\nexport default openCodePlugin(${JSON.stringify({ id: `dotskills.${name}`, hooksFile })});\n`,
         "package.json": `${JSON.stringify({ name: openCodeFolder(name), type: "module", private: true, main: "./index.js" }, null, 2)}\n`,
@@ -146,11 +204,15 @@ export function installPluginHooks({ root, home = os.homedir(), env = process.en
           if (!dry) { fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(target, text); }
         }
         if (changed) notes.push(`OpenCode ${name} 플러그인 갱신: ${folder}`);
-      } catch (error) { ok = false; notes.push(`오류: OpenCode 플러그인 쓰기 실패(${folder}): ${error.message}`); continue; }
+      } catch (error) { ok = false; notes.push(`오류: OpenCode 플러그인 쓰기 실패(${folder}): ${error.message}`); return; }
       // 옛 판이 <DOTSKILLS_HOME>/opencode/<이름> 으로 등록한 같은 플러그인은 뺀다. 함께 두면 두 번 돈다.
       const old = openCodePluginKey(path.join(dotHome, "opencode", name));
       update(`OpenCode ${name} 플러그인 등록`, openCodeConfig, (value) => { value.plugins = withOpenCodePlugin((value.plugins ?? []).filter((item) => openCodePluginKey(item) !== old), folder); });
     }
+  };
+  for (const plugin of plugins) {
+    // 하나가 잘못돼도 다음 플러그인과 남은 설치 단계는 계속한다.
+    try { installOne(plugin); } catch (error) { ok = false; notes.push(`오류: ${plugin.name} 의 훅을 등록하지 못했습니다: ${error.message}`); }
   }
-  return { ok, notes, codexCommands: [...new Set(codexCommands)] };
+  return { ok, notes, codexCommands: [...new Set(codexCommands)], records };
 }

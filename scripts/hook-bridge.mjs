@@ -17,14 +17,35 @@ const DEFAULT_TIMEOUT_SEC = 30;
 const NODE_COMMAND = /^\s*node\s+"([^"]+)"((?:\s+(?:"[^"]*"|[^\s"&|<>^;]+))*)\s*$/;
 const words = (text) => [...text.matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, bare]) => quoted ?? bare);
 
-function runCommand({ command, timeout = DEFAULT_TIMEOUT_SEC }, root, payload, node) {
+export const timeoutOf = ({ timeout }) => (Number.isFinite(timeout) && timeout > 0 ? timeout : DEFAULT_TIMEOUT_SEC);
+
+/**
+ * 한 이벤트의 묶음에서 명령을 돌리는 훅만 남긴다. prompt·http 훅과 형식이 다른 값은 Claude 밖에서 돌릴 수 없어 skipped 에 이유를 적는다.
+ * @returns {{groups:{matcher?:string, hooks:object[]}[], skipped:string[]}}
+ */
+export function commandGroups(value) {
+  if (!Array.isArray(value)) return { groups: [], skipped: ["배열이 아님"] };
+  const skipped = [];
+  const groups = value.flatMap((group) => {
+    if (!Array.isArray(group?.hooks) || (group.matcher != null && typeof group.matcher !== "string")) { skipped.push("묶음 형식이 다름"); return []; }
+    const hooks = group.hooks.filter((hook) => {
+      const ours = (hook?.type ?? "command") === "command" && typeof hook?.command === "string" && hook.command.trim() !== "";
+      if (!ours) skipped.push(hook?.type && hook.type !== "command" ? `type: ${hook.type}` : "command 가 없음");
+      return ours;
+    });
+    return hooks.length ? [{ ...(group.matcher && { matcher: group.matcher }), hooks }] : [];
+  });
+  return { groups, skipped };
+}
+
+function runCommand({ command, ...hook }, root, payload, node) {
   return new Promise((resolve) => {
     const line = command.replaceAll("${CLAUDE_PLUGIN_ROOT}", root), direct = NODE_COMMAND.exec(line);
     const options = { stdio: "pipe", windowsHide: true, env: { ...process.env, CLAUDE_PLUGIN_ROOT: root } };
     // 셸을 거치면 시간이 지나 끊을 때 셸만 죽고 훅은 남는다. node 한 줄이면 바로 띄운다.
     const child = direct ? spawn(node, [direct[1], ...words(direct[2])], options) : spawn(line, { ...options, shell: true });
     let stdout = "", stderr = "";
-    const timer = setTimeout(() => { child.kill(); resolve({}); }, timeout * 1000);
+    const timer = setTimeout(() => { child.kill(); resolve({}); }, timeoutOf(hook) * 1000);
     const finish = (result) => { clearTimeout(timer); resolve(result); };
     child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
     child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
@@ -56,9 +77,9 @@ const matches = (matcher, tool) => {
 /** 그 이벤트의 훅을 모두 돌려 { context, block } 하나로 합친다. 읽지 못하거나 실패하면 빈 글이다. */
 export async function runHooks(hooksFile, event, input, { node = process.execPath } = {}) {
   let groups;
-  try { groups = JSON.parse(fs.readFileSync(hooksFile, "utf8")).hooks?.[event] ?? []; } catch { return { context: "", block: "" }; }
+  try { ({ groups } = commandGroups(JSON.parse(fs.readFileSync(hooksFile, "utf8")).hooks?.[event] ?? [])); } catch { return { context: "", block: "" }; }
   const root = path.dirname(path.dirname(hooksFile)), payload = { ...input, hook_event_name: event };
-  const hooks = groups.filter((group) => matches(group.matcher, input.tool_name)).flatMap((group) => group.hooks ?? []).filter((hook) => typeof hook.command === "string");
+  const hooks = groups.filter((group) => matches(group.matcher, input.tool_name)).flatMap((group) => group.hooks);
   const results = (await Promise.all(hooks.map((hook) => runCommand(hook, root, payload, node)))).map(interpret);
   const join = (key) => results.map((result) => result[key]).filter((text) => typeof text === "string" && text.trim()).join("\n\n");
   return { context: join("context"), block: join("block") };
