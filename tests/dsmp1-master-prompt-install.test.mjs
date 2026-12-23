@@ -248,14 +248,13 @@ test("거짓말 탐지기 — 흡수할 제목을 넘겼을 때만 프로젝트 
   assert.doesNotMatch(upsertCommonBlocks(base, "claude", { pruneHeadings: ["# 육안검수 보고 게이트 규율"] }), /# 육안검수 보고 게이트 규율/);
 });
 
-test("한국어 규칙은 전역 블록으로 넣지 않는다(단일 원천 RULE.md 가 매 턴 주입)", () => {
+test("답변 언어 규칙은 전역 블록으로 넣지 않는다(사용자마다 다르므로 각자의 지시 파일이나 로컬 플러그인에 둔다)", () => {
   const home = freshHome("ko");
   run(home);
   for (const file of Object.values(globalFiles(home))) {
     const text = fs.readFileSync(file, "utf8");
     assert.doesNotMatch(text, /dotskills-korean|한국어 답변 상시 규칙|한국어 출력 상시 규칙/, `전역에 한국어 블록이 생겼다: ${file}`);
   }
-  assert.ok(fs.existsSync(path.join(ROOT, "korean-reply", "RULE.md")), "korean-reply/RULE.md 단일 원천이 없다");
 });
 
 test("공통 블록 멱등: upsertCommonBlocks 재적용은 같은 문자열", () => {

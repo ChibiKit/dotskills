@@ -83,7 +83,7 @@ test("Orca 환경 홈: 기존 orca-status 훅과 기존 MCP·Codex 훅 신뢰 �
       "[mcp_servers.chrome-devtools]",
       'command = "node"',
       "",
-      '[hooks.state."korean-reply@dotskills:hooks/hooks.json:stop:0:0"]',
+      '[hooks.state."project-journal@dotskills:hooks/hooks.json:stop:0:0"]',
       "allowed = true",
       "",
     ].join("\n"));
@@ -110,7 +110,7 @@ test("Orca 환경 홈: 기존 orca-status 훅과 기존 MCP·Codex 훅 신뢰 �
 
     const codexToml = fs.readFileSync(path.join(home, ".codex", "config.toml"), "utf8");
     assert.match(codexToml, /\[mcp_servers\.chrome-devtools\]/);
-    assert.match(codexToml, /korean-reply@dotskills/);
+    assert.match(codexToml, /project-journal@dotskills/);
     assert.equal((codexToml.match(/\[mcp_servers\.gortex\]/g) || []).length, 1);
 
     const updatedToml = upsertCodexTomlMcp(codexToml, "D:/tools/gortex.exe");

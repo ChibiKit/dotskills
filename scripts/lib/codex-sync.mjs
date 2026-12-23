@@ -1,5 +1,5 @@
 // Codex 쪽 dotskills 갱신 (2026-11-07): install 이 Codex 마켓플레이스 사본을 최신으로 올리고 설치된 dotskills 플러그인을
-// 다시 깐다. 이전에는 "codex plugin add …" 를 출력만 해서 Codex 가 korean-reply 1.0.0 등 옛 버전에 멈춰 있었다.
+// 다시 깐다. 이전에는 "codex plugin add …" 를 출력만 해서 Codex 가 옛 버전에 멈춰 있었다.
 // 마켓플레이스 갱신은 ~\.codex\.tmp\marketplaces\ 아래에서 checkout 하므로 Windows 경로 한도를 넘을 수 있다 → 이 실행에만 git core.longpaths=true 를 환경 변수로 넣는다(전역 설정은 바꾸지 않음).
 
 /** GIT_CONFIG_COUNT 방식으로 core.longpaths=true 를 더한 환경. 기존 GIT_CONFIG_* 항목은 그대로 둔다. */
@@ -28,7 +28,7 @@ export function installedPlugins(listOutput, marketplace = "dotskills") {
  * run(argv, env) → { status, stdout, stderr } 를 주입받는다(시험용). 던지지 않고 결과를 돌려준다.
  * dry 면 upgrade·add 를 실행하지 않고 계획만 돌려준다(list 는 읽기라 실행한다).
  */
-export function syncCodexPlugins({ run, marketplace = "dotskills", always = ["korean-reply"], exclude = new Set(), dry = false, env = process.env }) {
+export function syncCodexPlugins({ run, marketplace = "dotskills", always = [], exclude = new Set(), dry = false, env = process.env }) {
   const steps = [], warnings = [];
   const genv = longPathEnv(env);
   const exec = argv => {

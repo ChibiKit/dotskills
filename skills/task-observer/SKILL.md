@@ -20,7 +20,7 @@ metadata:
 ## 원본과 다른 점 (설계 확정 사항)
 
 - **상시 감시를 하지 않는다.** 원본의 세션 시작 스캔·3턴마다 체크포인트·전용 관찰
-  로그(`skill-observations/`)·`SessionStart` 훅은 쓰지 않는다. `korean-reply`·`dm`·
+  로그(`skill-observations/`)·`SessionStart` 훅은 쓰지 않는다. `decision-memory`·
   `project-journal`·`gortex`·`modular-build` 가 이미 매 턴 동작하므로 프롬프트 비대화와
   토큰 낭비를 피하려고 상시 활성화 블록을 넣지 않는다.
 - **새 저장소를 만들지 않는다.** 이미 쌓인 기록만 읽는다(아래 "읽는 기록").
@@ -49,8 +49,7 @@ metadata:
    그리고 `JOURNAL.md` 의 "확정/폐기" 근거.
 3. **결정 기억(decision-memory)** — 읽기 전용 명령만 쓴다:
    `node <dm.mjs> search "<검색어>" --kind decision` 과 `... list-pending`.
-   (`dm.mjs` 위치는 설치 호스트에 따라 다르다. Claude Code 는
-   `~/.claude/skills/korean-reply` 훅이 `~/.dotskills/decision-memory` 를 쓴다.)
+   (`dm.mjs` 는 어느 호스트에서나 `~/.dotskills/decision-memory/scripts/dm.mjs` 다.)
    `add`·`close` 같은 **쓰기 명령은 쓰지 않는다**.
 4. **레거시 스킬 리뷰 상태** — `~/.dotskills/state/skill-review-*.json`(있으면).
    `attention.review`·`attention.spector` 의 `state`(`stale` 등)·`detail` 을 신호로만

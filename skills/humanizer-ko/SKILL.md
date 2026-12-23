@@ -20,7 +20,7 @@ metadata:
 ## 원본과 다른 점 (설계 확정 사항)
 
 - **상시 감시를 하지 않는다.** `SessionStart` 훅·매 턴 프롬프트 주입·상시 활성화 블록을
-  쓰지 않는다. `korean-reply`·`dm`·`project-journal`·`gortex`·`modular-build` 가 이미 매 턴
+  쓰지 않는다. `decision-memory`·`project-journal`·`gortex`·`modular-build` 가 이미 매 턴
   동작하므로 프롬프트 비대화·토큰 낭비를 피한다. 이 스킬은 요청이 있을 때만 로드된다.
 - **2모드 구성.** 원본의 산문 교정(모드 A)은 `references/prose-patterns.md` 로 그대로
   옮기고, **게임 번역·UI/대사 맞춤 교정(모드 B)** 을 새로 더했다. 프로젝트 전용 규칙은

@@ -14,6 +14,7 @@ import { codexHomes, disableCodexPlugins } from "./codex-homes.mjs";
 import { discoverAgyConfigDirs, openCodePluginKey, SHARED_HOOK_FILES } from "./hook-files.mjs";
 import { collectMap, OPENCODE_PLUGINS } from "./install-map.mjs";
 import { removeCommonBlocks, globalInstructionFiles } from "./master-prompt-install.mjs";
+import { bridgeFile, openCodeFolder } from "./plugin-hooks-install.mjs";
 import { hostSkillRoots, loadRegistry } from "./registry.mjs";
 
 const manifestFile = (options) => path.join(dotskillsHome(options), "state", "install-manifest.json");
@@ -47,7 +48,8 @@ const engineFiles = (dotHome) => ["", ".prev"].map((suffix) => path.join(dotHome
 /** 설치기가 파일을 놓는 자리 가운데 지금 파일이 있는 곳. ours 는 그 파일이 우리가 놓은 내용인지다. */
 function placedFiles({ root, sources, home, env }) {
   const dotHome = dotskillsHome({ home, env }), placed = new Map();
-  const add = (file, plugin, ours = true) => { if (isFile(file)) placed.set(keyOf(file), { path: file, plugin, ours }); };
+  const locals = new Set(sources.filter((source) => source.local).map(({ name }) => name));
+  const add = (file, plugin, ours = true) => { if (isFile(file)) placed.set(keyOf(file), { path: file, plugin, ours, ...(locals.has(plugin) && { local: true }) }); };
   const addCopy = (from, to, plugin) => add(to, plugin, sameText(from, to));
   const addTree = (from, to, plugin) => { for (const rel of filesUnder(from)) addCopy(path.join(from, rel), path.join(to, rel), plugin); };
   const parents = [...Object.values(hostSkillRoots({ home, env })).flat(),
@@ -66,11 +68,13 @@ function placedFiles({ root, sources, home, env }) {
     else addTree(from, dest, owner);
   }
   // 설치기가 만들어 쓰는 OpenCode 플러그인 폴더. 같은 이름의 남의 폴더를 세지 않도록 내용으로 우리 것인지 본다.
-  for (const [folder, mark, plugin] of OPENCODE_PLUGINS) {
+  for (const [folder, mark, plugin] of [...OPENCODE_PLUGINS, ...[...locals].map((name) => [openCodeFolder(name), path.basename(bridgeFile(dotHome)), name])]) {
     const dir = path.join(openCodeDir({ home, env }), "plugins", folder), index = path.join(dir, "index.js");
     const ours = isFile(index) && text(index).includes(mark);
     for (const name of ["index.js", "package.json"]) add(path.join(dir, name), plugin, ours);
   }
+  // 여러 플러그인이 함께 쓰므로 하나를 꺼도 지우지 않는다.
+  add(bridgeFile(dotHome), "hook-bridge");
   for (const file of engineFiles(dotHome)) add(file, "engine");
   for (const rel of filesUnder(path.join(dotHome, "gortex", "bin"))) add(path.join(dotHome, "gortex", "bin", rel), "gortex");
   add(path.join(home, ".dotskills", "hooks", "context-mode-post-tool.mjs"), "context-mode");
@@ -98,8 +102,8 @@ export function snapshotForeign({ root, sources, home = os.homedir(), env = proc
 export function collectOwned({ root, sources, foreign, home = os.homedir(), env = process.env }) {
   const placed = placedFiles({ root, sources, home, env }).filter((item) => item.ours).sort((a, b) => (a.path < b.path ? -1 : 1));
   return {
-    files: placed.filter((item) => !foreign.has(keyOf(item.path))).map(({ path: file, plugin }) => ({ path: file, plugin, sha256: sha256(file) })),
-    preexisting: placed.filter((item) => foreign.has(keyOf(item.path))).map(({ path: file, plugin }) => ({ path: file, plugin })),
+    files: placed.filter((item) => !foreign.has(keyOf(item.path))).map(({ ours, ...item }) => ({ ...item, sha256: sha256(item.path) })),
+    preexisting: placed.filter((item) => foreign.has(keyOf(item.path))).map(({ ours, ...item }) => item),
   };
 }
 
@@ -190,7 +194,7 @@ function hookPlaces(name, { home, env }) {
   return [
     ...[...Object.values(hostSkillRoots({ home, env })).flat(), ...codexHomes({ home, env }).map((dir) => path.join(dir, "skills"))].map((dir) => path.join(dir, name) + path.sep),
     ...({
-      "korean-reply": [path.join(path.sep, "korean-reply-guard.js")], // 플러그인이 되기 전에 손으로 등록하던 훅
+      "decision-memory": [path.join(dotskillsHome({ home, env }), "decision-memory") + path.sep],
       "maintenance": ["push-worktree-cleanup.mjs", "secreview-worktree-cleanup.mjs"].map((file) => path.join(claudeHooks, file)),
       "context-mode": [path.join(home, ".dotskills", "hooks", "context-mode-post-tool.mjs")],
     }[name] ?? []),
@@ -200,7 +204,7 @@ function hookPlaces(name, { home, env }) {
 /** OpenCode 플러그인 폴더 가운데 그 이름의 dotskills 것. 남이 만든 같은 이름의 폴더는 세지 않는다. */
 function openCodeFolders(name, { home, env }) {
   const plugins = path.join(openCodeDir({ home, env }), "plugins");
-  const folders = [path.join(dotskillsHome({ home, env }), "opencode", name), path.join(plugins, name), ...OPENCODE_PLUGINS.filter(([, , owner]) => owner === name).map(([folder]) => path.join(plugins, folder))];
+  const folders = [path.join(dotskillsHome({ home, env }), "opencode", name), path.join(plugins, name), path.join(plugins, openCodeFolder(name)), ...OPENCODE_PLUGINS.filter(([, , owner]) => owner === name).map(([folder]) => path.join(plugins, folder))];
   return folders.filter((dir) => ["package.json", "index.js", path.join("opencode", "index.js")].map((file) => path.join(dir, file)).some((file) => isFile(file) && /dotskills/i.test(text(file))));
 }
 

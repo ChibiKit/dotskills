@@ -9,16 +9,17 @@ import { confineHostEnv } from "./lib/hostless-env.mjs";
 confineHostEnv();
 
 function options(args) {
-  const result = { marketplace: "dotskills", timeout: 60000, dry: false, exclude: new Set() };
+  const result = { marketplace: "dotskills", timeout: 60000, dry: false, exclude: new Set(), commands: new Set() };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--dry-run") { result.dry = true; continue; }
-    if (!["--codex-home", "--marketplace", "--codex-bin", "--timeout-ms", "--exclude-plugin"].includes(arg) || !args[i + 1] || args[i + 1].startsWith("--")) throw new Error("옵션이 올바르지 않습니다");
+    if (!["--codex-home", "--marketplace", "--codex-bin", "--timeout-ms", "--exclude-plugin", "--trust-command"].includes(arg) || !args[i + 1] || args[i + 1].startsWith("--")) throw new Error("옵션이 올바르지 않습니다");
     const value = args[++i];
     if (arg === "--codex-home") result.home = value;
     if (arg === "--marketplace") result.marketplace = value;
     if (arg === "--codex-bin") result.bin = value;
     if (arg === "--exclude-plugin") result.exclude.add(value.toLowerCase());
+    if (arg === "--trust-command") result.commands.add(value);
     if (arg === "--timeout-ms") {
       if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 2147483647) throw new Error("시간 상한이 올바르지 않습니다");
       result.timeout = Number(value);
@@ -148,7 +149,7 @@ async function main() {
     const targets = hooks.filter(h => h.isManaged === false &&
       (h.trustStatus === "untrusted" || h.trustStatus === "modified") && (
         (h.source === "plugin" && typeof h.pluginId === "string" && h.pluginId.endsWith(`@${opts.marketplace}`) && !opts.exclude.has(h.pluginId.toLowerCase())) ||
-        (h.source === "user" && typeof h.command === "string" && /on-pre-(?:dispatch|write|shell-py)\.mjs/.test(h.command))
+        (h.source === "user" && typeof h.command === "string" && (opts.commands.has(h.command) || /on-pre-(?:dispatch|write|shell-py)\.mjs/.test(h.command)))
       ));
     for (const h of targets) console.log(h.key);
     if (!targets.length || opts.dry) return 0;

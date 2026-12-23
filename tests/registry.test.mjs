@@ -20,18 +20,18 @@ const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t
 test("아무 설정이 없으면 코어만 켜지고 선택 플러그인은 꺼진다", () => withHome((home) => {
   const resolved = resolvePlugins({ registry, config: config(), home, env: {} });
   for (const [name, { enabled, plugin }] of resolved) assert.equal(enabled, plugin.default === "on", name);
-  assert.equal(resolved.get("korean-reply").enabled, false);
+  assert.equal(resolved.get("jev").enabled, false);
   assert.equal(resolved.get("maintenance").enabled, true);
 }));
 
 test("순서: --without > --with > 설정 > 이미 설치됨 > 기본값", () => withHome((home) => {
   const on = (name, options = {}) => resolvePlugins({ registry, config: config(options.config), home, env: {}, ...options.cli }).get(name).enabled;
-  fs.mkdirSync(path.join(home, ".claude", "skills", "korean-reply"), { recursive: true });
-  assert.equal(on("korean-reply"), true, "이미 깔려 있으면 유지한다");
-  assert.equal(on("korean-reply", { config: { enabledPlugins: { "korean-reply": false } } }), false);
-  assert.equal(on("korean-reply", { config: { enabledPlugins: { "korean-reply": false } }, cli: { withNames: ["korean-reply"] } }), true);
-  assert.equal(on("korean-reply", { cli: { withNames: ["korean-reply"], withoutNames: ["korean-reply"] } }), false);
-  assert.throws(() => on("korean-reply", { cli: { withNames: ["no-such"] } }), /no-such/);
+  fs.mkdirSync(path.join(home, ".claude", "skills", "jev"), { recursive: true });
+  assert.equal(on("jev"), true, "이미 깔려 있으면 유지한다");
+  assert.equal(on("jev", { config: { enabledPlugins: { "jev": false } } }), false);
+  assert.equal(on("jev", { config: { enabledPlugins: { "jev": false } }, cli: { withNames: ["jev"] } }), true);
+  assert.equal(on("jev", { cli: { withNames: ["jev"], withoutNames: ["jev"] } }), false);
+  assert.throws(() => on("jev", { cli: { withNames: ["no-such"] } }), /no-such/);
 }));
 
 test("auto 는 필요한 실행 파일이나 키가 있을 때만 켠다", () => withHome((home) => {

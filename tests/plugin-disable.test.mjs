@@ -52,7 +52,7 @@ function sandbox(run) {
 
 /** 그 플러그인이 아직 도는 자리. 비어 있어야 정말 꺼진 것이다. */
 function active(name, { home, codex, account }) {
-  const found = [], marks = [`/skills/${name}/`, `plugins/${name}`, `opencode/${name}`, ...(name === "maintenance" ? ["push-worktree-cleanup", "secreview-worktree-cleanup"] : []), ...(name === "gortex" ? ["mcp_servers.gortex", '"gortex":'] : []), ...(name === "korean-reply" ? ["korean-reply-guard.js"] : [])];
+  const found = [], marks = [`/skills/${name}/`, `plugins/${name}`, `opencode/${name}`, ...(name === "maintenance" ? ["push-worktree-cleanup", "secreview-worktree-cleanup"] : []), ...(name === "gortex" ? ["mcp_servers.gortex", '"gortex":'] : [])];
   const configs = [[".claude", "settings.json"], [".claude.json"], [".gemini", "config", "hooks.json"], [".gemini", "config", "mcp_config.json"], [".config", "opencode", "opencode.json"]].map((parts) => path.join(home, ...parts));
   for (const file of [...configs, ...[codex, account].flatMap((dir) => [path.join(dir, "hooks.json"), path.join(dir, "config.toml")])]) for (const mark of marks) if (read(file).replaceAll("\\\\", "/").includes(mark)) found.push(`${file} ${mark}`);
   for (const dir of [codex, account]) if (enabledCodexPlugins(dir).includes(name)) found.push(`${dir} plugin`);
@@ -63,24 +63,24 @@ function active(name, { home, codex, account }) {
 /** 시험용 엔진은 실행되지 않아 doctor 의 종료 코드는 보지 않는다. */
 const doctor = (cli) => JSON.parse(cli.any("doctor", "--json")).checks;
 
-const NAMES = ["korean-reply", "jev", "gortex", "maintenance"];
-/** 설치 목록이 없던 옛 판으로 깔린 PC. 옛 korean-reply 에는 지금 원본에 없는 훅과 사용자의 메모가 있다. */
+const NAMES = ["project-journal", "jev", "gortex", "maintenance"];
+/** 설치 목록이 없던 옛 판으로 깔린 PC. 옛 project-journal 에는 지금 원본에 없는 훅과 사용자의 메모가 있다. */
 function legacyInstall({ home, codex, account, cli, dot }) {
-  cli("install", "--with", "korean-reply,jev,gortex", "--skip-gortex-download");
+  cli("install", "--with", "jev,gortex", "--skip-gortex-download");
   fs.rmSync(path.join(dot, "state", "install-manifest.json"));
-  const skill = path.join(home, ".claude", "skills", "korean-reply");
+  const skill = path.join(home, ".claude", "skills", "project-journal");
   write(path.join(skill, "hooks", "hooks.json"), JSON.stringify({ hooks: { SessionStart: [], Stop: [{ hooks: [{ type: "command", command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-stop.mjs"' }] }] } }));
   write(path.join(skill, "lib", "old.mjs"), "export {};\n");
   write(path.join(skill, "my-notes.txt"), "mine");
   for (const file of files(skill)) fs.utimesSync(path.join(skill, file), new Date(2020, 0, 1), new Date(2020, 0, 1));
   const settings = path.join(home, ".claude", "settings.json"), value = JSON.parse(read(settings));
   value.enabledPlugins = { "jev@dotskills": true, "jev@another": true };
-  value.hooks.Stop.push({ hooks: [{ type: "command", command: "node /opt/other-tool/hook.mjs" }, { type: "command", command: 'node "/old/korean-reply-guard.js"' }] });
+  value.hooks.Stop.push({ hooks: [{ type: "command", command: "node /opt/other-tool/hook.mjs" }] });
   write(settings, JSON.stringify(value));
   // 다른 표기(계정 홈)로 적힌 jev·gortex 훅.
   for (const dir of [codex, account]) write(path.join(dir, "hooks.json"), JSON.stringify({ hooks: { PreToolUse: ["jev", "gortex"].map((name) => ({ matcher: "Bash", hooks: [{ type: "command", command: `node "${path.join(account, "skills", name, "hooks-handlers", "x.mjs").replaceAll("\\", "/")}"` }] })) } }));
-  const legacy = path.join(dot, "opencode", "korean-reply"), openCode = path.join(home, ".config", "opencode", "opencode.json");
-  write(path.join(legacy, "package.json"), '{"name":"dotskills-korean-reply"}');
+  const legacy = path.join(dot, "opencode", "project-journal"), openCode = path.join(home, ".config", "opencode", "opencode.json");
+  write(path.join(legacy, "package.json"), '{"name":"dotskills-project-journal"}');
   const plugins = JSON.parse(read(openCode));
   plugins.plugins = [...plugins.plugins, pathToFileURL(legacy).href, "file:///opt/other-tool"];
   write(openCode, JSON.stringify(plugins));
@@ -91,7 +91,7 @@ test("설치 목록이 없던 판 위에서도 disable 하면 모든 호스트�
   const { home, cli, dot, codex, account } = box, openCode = path.join(home, ".config", "opencode", "opencode.json");
   fs.appendFileSync(path.join(account, "config.toml"), '\n[plugins."modular-build@dotskills"]\nenabled = true\n');
   const running = Object.fromEntries(NAMES.map((name) => [name, active(name, box).length]));
-  for (const name of NAMES) assert.ok(running[name] >= 5, `${name}: ${active(name, box).join("\n")}`);
+  for (const name of NAMES) assert.ok(running[name] >= 4, `${name}: ${active(name, box).join("\n")}`);
   for (const name of NAMES) {
     const out = cli("disable", name);
     assert.deepEqual(active(name, box), [], `${name} 이 아직 돈다\n${out}`);
@@ -114,25 +114,25 @@ test("설치 목록이 없던 판 위에서도 disable 하면 모든 호스트�
   assert.equal(settings.enabledPlugins["jev@another"], true);
   assert.match(JSON.stringify(settings.hooks), /other-tool/);
   assert.ok(JSON.parse(read(openCode)).plugins.includes("file:///opt/other-tool"));
-  assert.equal(read(path.join(home, ".claude", "skills", "korean-reply", "my-notes.txt")), "mine");
-  assert.ok(files(path.join(dot, "state", "disabled")).some((file) => file.endsWith(path.join(".claude", "skills", "korean-reply", "hooks", "hooks.json"))));
+  assert.equal(read(path.join(home, ".claude", "skills", "project-journal", "my-notes.txt")), "mine");
+  assert.ok(files(path.join(dot, "state", "disabled")).some((file) => file.endsWith(path.join(".claude", "skills", "project-journal", "hooks", "hooks.json"))));
   // 다른 플러그인은 그대로 돈다.
   for (const dir of [codex, account]) assert.ok(enabledCodexPlugins(dir).includes("modular-build"));
 
   for (const name of NAMES) cli("enable", name);
   cli("install", "--skip-gortex-download");
-  for (const name of NAMES) assert.ok(active(name, box).length >= 5, `${name} 이 돌아오지 않았다: ${active(name, box).join("\n")}`);
+  for (const name of NAMES) assert.ok(active(name, box).length >= 4, `${name} 이 돌아오지 않았다: ${active(name, box).join("\n")}`);
   assert.equal(JSON.parse(read(path.join(home, ".claude", "settings.json"))).enabledPlugins["jev@dotskills"], true);
-  assert.ok(JSON.parse(read(openCode)).plugins.some((item) => item.endsWith("/opencode/korean-reply")));
+  assert.ok(JSON.parse(read(openCode)).plugins.some((item) => item.endsWith("/opencode/project-journal")));
 }));
 
 test("새 판을 설치하기 전에 config.json 에서 꺼 두어도 옛 판의 훅이 남지 않고, 남아 있으면 doctor 가 알린다", () => sandbox((box) => {
   legacyInstall(box);
   const { dot, cli } = box;
   write(path.join(dot, "config.json"), JSON.stringify({ version: 1, enabledPlugins: Object.fromEntries(NAMES.map((name) => [name, false])) }));
-  assert.equal(doctor(cli).find((item) => item.name === "disabled korean-reply").status, "warn");
+  assert.equal(doctor(cli).find((item) => item.name === "disabled project-journal").status, "warn");
   cli("install", "--dry-run");
-  assert.ok(active("korean-reply", box).length > 0, "--dry-run 은 아무것도 끄지 않는다");
+  assert.ok(active("project-journal", box).length > 0, "--dry-run 은 아무것도 끄지 않는다");
   cli("install");
   for (const name of NAMES) assert.deepEqual(active(name, box), [], name);
 }));
@@ -151,7 +151,7 @@ test("Codex 홈이 둘이면 설치 한 번으로 둘 다 플러그인과 훅 �
   fs.appendFileSync(path.join(codex, "config.toml"), '\n[plugins."jev@dotskills"]\nenabled = true\n');
   env.CODEX_HOME = account;
   // session-workflow 는 공개판에 들어 있지 않다.
-  const want = ["jev", "korean-reply", "maintenance", "session-workflow"].filter((name) => name === "korean-reply" || fs.existsSync(path.join(ROOT, "plugins", name)));
+  const want = ["jev", "maintenance", "session-workflow"].filter((name) => fs.existsSync(path.join(ROOT, "plugins", name)));
   const state = (dir) => {
     const toml = read(path.join(dir, "config.toml")), hooks = read(path.join(dir, "hooks.json"));
     return {
@@ -161,7 +161,7 @@ test("Codex 홈이 둘이면 설치 한 번으로 둘 다 플러그인과 훅 �
       hooks: [...hooks.matchAll(/([\w-]+\.mjs)/g)].map((match) => match[1]).sort(),
     };
   };
-  const out = cli("install", "--with", "korean-reply");
+  const out = cli("install");
   const first = [codex, account].map(state);
   assert.deepEqual(first[0], first[1], out);
   assert.deepEqual([first[0].plugins, first[0].trusted], [want, want], out);

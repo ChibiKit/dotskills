@@ -30,7 +30,7 @@ test("설치하고 제거하면 우리 것만 사라지고 결정 기록·업무
   const installed = cli("install");
   assert.equal(installed.code, 0, installed.out);
   assert.ok(fs.existsSync(path.join(home, ".claude", "skills", "maintenance", "SKILL.md")));
-  assert.equal(fs.existsSync(path.join(home, ".claude", "skills", "korean-reply")), false, "선택 플러그인은 켜야 설치된다");
+  assert.equal(fs.existsSync(path.join(home, ".claude", "skills", "parallel-orchestration")), false, "선택 플러그인은 켜야 설치된다");
   const healthy = JSON.parse(cli("doctor", "--json").stdout);
   assert.equal(healthy.checks.find((item) => item.name === "install").status, "ok", JSON.stringify(healthy));
 
@@ -54,14 +54,14 @@ test("설치하고 제거하면 우리 것만 사라지고 결정 기록·업무
 
 test("enable 은 설정에 적고, disable 은 그 플러그인만 지운다", () => sandbox(({ home, dot, cli }) => {
   const skill = (name) => fs.existsSync(path.join(home, ".claude", "skills", name));
-  assert.equal(cli("enable", "korean-reply").code, 0);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(dot, "config.json"), "utf8")).enabledPlugins["korean-reply"], true);
+  assert.equal(cli("enable", "parallel-orchestration").code, 0);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dot, "config.json"), "utf8")).enabledPlugins["parallel-orchestration"], true);
   assert.equal(cli("install").code, 0);
-  assert.equal(skill("korean-reply"), true);
-  assert.equal(cli("disable", "korean-reply").code, 0);
-  assert.deepEqual([skill("korean-reply"), skill("maintenance")], [false, true]);
+  assert.equal(skill("parallel-orchestration"), true);
+  assert.equal(cli("disable", "parallel-orchestration").code, 0);
+  assert.deepEqual([skill("parallel-orchestration"), skill("maintenance")], [false, true]);
   const again = cli("install");
-  assert.equal(skill("korean-reply"), false, again.out);
+  assert.equal(skill("parallel-orchestration"), false, again.out);
   assert.equal(cli("enable", "no-such-plugin").code, 2);
 }));
 
@@ -177,13 +177,13 @@ test("프로젝트가 끈 플러그인은 그 프로젝트에서 설치하지 �
   const skill = (name) => fs.existsSync(path.join(home, ".claude", "skills", name, "SKILL.md"));
   const project = path.join(base, "work", ".dotskills", "config.json");
   fs.mkdirSync(path.dirname(project), { recursive: true });
-  fs.writeFileSync(project, JSON.stringify({ version: 1, enabledPlugins: { "project-journal": false, "korean-reply": true } }));
+  fs.writeFileSync(project, JSON.stringify({ version: 1, enabledPlugins: { "project-journal": false, "parallel-orchestration": true } }));
   const state = () => JSON.parse(cli("doctor", "--json").stdout).checks.find((item) => item.name === "plugin project-journal").status;
   assert.equal(state(), "off");
   const off = cli("install");
   assert.equal(off.code, 0, off.out);
-  assert.deepEqual([skill("project-journal"), skill("maintenance"), skill("korean-reply")], [false, true, false], off.out);
-  assert.match(off.out, /enabledPlugins\.korean-reply/, "프로젝트가 켜려 한 것은 무시했다고 알린다");
+  assert.deepEqual([skill("project-journal"), skill("maintenance"), skill("parallel-orchestration")], [false, true, false], off.out);
+  assert.match(off.out, /enabledPlugins\.parallel-orchestration/, "프로젝트가 켜려 한 것은 무시했다고 알린다");
 
   fs.rmSync(project);
   assert.equal(cli("install").code, 0);

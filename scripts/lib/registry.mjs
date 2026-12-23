@@ -22,10 +22,10 @@ const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8").replace(/^\u
 /** 이름 → 선언. dir 은 저장소 기준 상대 경로다. */
 export function loadRegistry(root) {
   const plugins = new Map();
-  const candidates = ["korean-reply", ...["plugins", "skills"].flatMap((parent) => {
+  const candidates = ["plugins", "skills"].flatMap((parent) => {
     const dir = path.join(root, parent);
     return fs.existsSync(dir) ? fs.readdirSync(dir).sort().map((name) => `${parent}/${name}`) : [];
-  })];
+  });
   for (const dir of candidates) {
     const file = path.join(root, dir, DECLARATION);
     if (!fs.existsSync(file)) continue;
@@ -116,7 +116,7 @@ export function loadLocalPlugins({ registry, config, home = os.homedir(), env = 
       const clash = commands.filter((command) => taken.has(command));
       if (clash.length) { reject(`이미 있는 명령을 덮으려 합니다: ${clash.join(", ")}`); continue; }
       commands.forEach((command) => taken.add(command));
-      plugins.push({ name, dir, commands });
+      plugins.push({ name, dir, commands, local: true });
     } catch (error) { reject(error.message); }
   }
   return { plugins, errors };

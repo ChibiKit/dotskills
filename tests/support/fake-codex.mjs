@@ -34,7 +34,7 @@ if (args[0] === "app-server") {
 } else if (args.slice(0, 3).join(" ") === "plugin marketplace upgrade") process.exitCode = read().includes(`[marketplaces.${args[3]}]`) ? 0 : 1;
 else if (args.join(" ") === "plugin list") for (const { name, on } of plugins()) console.log(`${name}@dotskills  installed, ${on ? "enabled" : "disabled"}  1`);
 else if (args.slice(0, 2).join(" ") === "plugin add") {
-  const name = args[2].split("@")[0], source = path.join(ROOT, name === "korean-reply" ? name : `plugins/${name}`, "hooks");
+  const name = args[2].split("@")[0], source = path.join(ROOT, "plugins", name, "hooks");
   if (fs.existsSync(source)) fs.cpSync(source, path.join(cache(name), "1", "hooks"), { recursive: true });
   else fs.mkdirSync(cache(name), { recursive: true });
   const section = `[plugins."${name}@dotskills"]\nenabled = `, text = read();

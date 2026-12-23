@@ -1,9 +1,0 @@
-{
-  "name": "korean-reply",
-  "version": "1.4.0",
-  "description": "사용자에게 보이는 답변에 한국어 존댓말을 적용합니다.",
-  "author": {
-    "name": "ChibiKit",
-    "email": "norong.lee@chibikit.com"
-  }
-}

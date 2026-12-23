@@ -12,13 +12,6 @@
     },
     "required": false
   },
-  "korean-reply": {
-    "hosts": {
-      "claude": "active",
-      "codex": "active"
-    },
-    "required": true
-  },
   "maintenance": {
     "hosts": {
       "claude": "active"

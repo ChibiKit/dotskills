@@ -26,11 +26,12 @@ import { copyPlugins } from "./lib/copy-plugins.mjs";
 import { installEngine, restorePrevEngine } from "./lib/engine.mjs";
 import { installGortex } from "./lib/gortex-install.mjs";
 import { confineHostEnv } from "./lib/hostless-env.mjs";
-import { removeLegacyStopHook } from "./lib/legacy-stop-hook.mjs";
+import { retireLegacyDecisionHooks } from "./lib/legacy-decision-hooks.mjs";
 import { seedLocalState } from "./lib/local-defaults.mjs";
 import { detectMachine, writeMachine } from "./lib/machine.mjs";
 import { installMasterPrompt } from "./lib/master-prompt-install.mjs";
-import { collectOwned, disablePlugins, ownedChecker, snapshotForeign, writeManifest } from "./lib/ownership.mjs";
+import { collectOwned, disablePlugins, ownedChecker, readManifest, removeOwned, snapshotForeign, writeManifest } from "./lib/ownership.mjs";
+import { installPluginHooks } from "./lib/plugin-hooks-install.mjs";
 import { syncTmpcleanProtect } from "./lib/protect-discover.mjs";
 import { installPushCleanupHooks } from "./lib/push-cleanup-install.mjs";
 import { loadLocalPlugins, loadRegistry, missingRequirements, resolveHosts, resolvePlugins } from "./lib/registry.mjs";
@@ -119,8 +120,19 @@ if (turnedOff.size) {
   for (const line of [...gone.kept.map((file) => `고친 파일이라 남김: ${file}`), ...gone.problems]) say(`  ${line}`);
 }
 
-const retiredPlugins = new Set(["skill-finder", "swarm", "dsctx", "codemap", "skill-reviewer", "skillspector", "skill-sync", "dual-track", "inbox", "subagent-tier"]);
+const retiredPlugins = new Set(["skill-finder", "swarm", "dsctx", "codemap", "skill-reviewer", "skillspector", "skill-sync", "dual-track", "inbox", "subagent-tier", "korean-reply"]);
 const local = loadLocalPlugins({ registry, config, home, env, fetch: !dry });
+// 설정에서 뺀 로컬 플러그인은 놓았던 사본과 훅 등록을 치운다. 원본(local-plugins/)은 사용자의 것이라 두고, 설정에 있지만 읽지 못한 것도 둔다.
+const recorded = readManifest({ home, env }), recordedItems = [...recorded?.files ?? [], ...recorded?.preexisting ?? []];
+const listed = new Set(config.localPlugins.map((entry) => entry.name.slice("local/".length)));
+const dropped = new Set(recordedItems.filter((item) => item.local && !listed.has(item.plugin)).map((item) => item.plugin));
+if (dropped.size) {
+  const gone = removeOwned({ home, env, plugins: dropped, dry });
+  say(`설정에서 뺀 로컬 플러그인 정리(${[...dropped].join(", ")}): 파일 ${gone.removed.length}개, 설정 ${gone.edited.length}곳`);
+  for (const line of [...gone.kept.map((file) => `고친 파일이라 남김: ${file}`), ...gone.problems]) say(`  ${line}`);
+}
+for (const name of new Set(recordedItems.map((item) => item.plugin))) if (retiredPlugins.has(name) && !listed.has(name)) console.log(`알림: ${name} 은(는) 이제 이 저장소에 없습니다. 설치본은 그대로 두었습니다. 계속 쓰려면 ~/.dotskills/local-plugins/${name} 에 원본을 두고 localPlugins 에 적으십시오.`);
+
 const ownership = { root: ROOT, home, env, sources: [
   ...[...registry.values()].filter((plugin) => isEnabled(plugin.name)).map((plugin) => ({ name: plugin.name, dir: path.join(ROOT, plugin.dir) })),
   ...local.plugins,
@@ -131,7 +143,6 @@ const isOwned = common.isOwned = ownedChecker({ home, env });
 
 const copied = copyPlugins({ root: ROOT, home, dotHome, hosts, isEnabled, retiredPlugins, dry, force, isOwned });
 if (!copied.ok) failed();
-if (hosts.includes("claude")) removeLegacyStopHook({ home, dry });
 
 for (const plugin of local.plugins) step(installStandaloneSkill({ ...common, skillName: plugin.name, source: plugin.dir }));
 for (const line of local.errors) console.error(`로컬 플러그인을 건너뜁니다: ${line}`);
@@ -146,7 +157,7 @@ if (flags.has("--env")) (await privateModule("env-restore.mjs"))?.restoreEnv({ r
 
 const codex = hosts.includes("codex") ? findCodex() : null;
 const codexDirs = hosts.includes("codex") ? codexHomes({ home, env }) : [];
-const codexExcluded = new Set([...retiredPlugins, ...disabledBy(config)]);
+const codexExcluded = new Set([...retiredPlugins, ...disabledBy(config), ...local.plugins.map((plugin) => plugin.name)]);
 if (!codex) console.log("Codex 를 찾지 못해 Codex 플러그인 갱신과 훅 신뢰를 건너뜁니다.");
 else {
   const run = (argv, childEnv) => {
@@ -181,6 +192,11 @@ if (isEnabled("context-mode")) step(installContextModeHooks(common));
 for (const name of ["task-observer", "humanizer-ko"]) if (isEnabled(name)) step(installStandaloneSkill({ ...common, skillName: name }));
 if (isEnabled("master-prompt")) step(installMasterPrompt({ ...common, pruneProjectRules: flags.has("--prune-project-rules") }));
 
+// 결정 훅과 로컬 플러그인의 훅. 옛 사본의 결정 훅을 먼저 멈춰, 두 벌이 함께 도는 순간이 없게 한다.
+if (isEnabled("decision-memory")) step(retireLegacyDecisionHooks(common));
+const pluginHooks = installPluginHooks({ ...common, plugins: [...(isEnabled("decision-memory") ? [{ name: "decision-memory", dir: path.join(ROOT, "plugins", "decision-memory") }] : []), ...local.plugins] });
+step(pluginHooks);
+
 // 공유 훅 파일이 maintenance 의 것이라, 그것을 불러오는 개인 정리 훅도 함께 켜고 끈다.
 const secreview = isEnabled("maintenance") ? await privateModule("secreview-cleanup-install.mjs") : null;
 if (secreview) step(secreview.installSecreviewCleanupHooks(common));
@@ -193,7 +209,7 @@ if (openCode) {
 // 훅 등록이 모두 끝난 뒤에 신뢰한다. 신뢰는 hooks.json 안의 순서까지 보므로 먼저 하면 이번에 더한 훅이 빠진다.
 if (codex) {
   for (const codexHome of codexDirs) {
-    const trustArgs = [path.join(ROOT, "scripts", "codex-trust.mjs"), "--codex-bin", codex, ...[...codexExcluded].flatMap((name) => ["--exclude-plugin", `${name}@dotskills`]), ...(dry ? ["--dry-run"] : [])];
+    const trustArgs = [path.join(ROOT, "scripts", "codex-trust.mjs"), "--codex-bin", codex, ...[...codexExcluded].flatMap((name) => ["--exclude-plugin", `${name}@dotskills`]), ...pluginHooks.codexCommands.flatMap((command) => ["--trust-command", command]), ...(dry ? ["--dry-run"] : [])];
     const result = spawnSync(process.execPath, trustArgs, { env: { ...env, CODEX_HOME: codexHome }, encoding: "utf8", windowsHide: true });
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);

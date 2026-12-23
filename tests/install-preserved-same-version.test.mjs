@@ -1,6 +1,6 @@
 // dsfix2 계약(검수 92d): 같은 버전인데 로컬 수정본이 보존된 목적지는 설치 미완료다.
 // 지금(9c4fab6)은 설치 뒤 판정이 plugin.json 버전 차이만 보고 target.preserved 는 보지 않아, 원본·설치본 버전이 같고
-// 로컬 judge.mjs 만 더 새것으로 고쳐 두면 원본과 다른 코드가 남은 채 종료 0·빈 stderr 로 성공한다.
+// 로컬 py-guard.mjs 만 더 새것으로 고쳐 두면 원본과 다른 코드가 남은 채 종료 0·빈 stderr 로 성공한다.
 // 확정한 보고 형식(stderr, 종료 코드 1):
 //   설치 미완료: 로컬 수정본을 보존한 목적지가 있어 원본과 다릅니다(N곳). 원본으로 되돌리려면 --force 로 다시 설치하십시오:
 //     <목적지 경로>: 로컬 수정본 보존 (<저장소 안 원본 경로>)
@@ -17,7 +17,7 @@ import { hostlessEnv } from "../scripts/lib/hostless-env.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TMP = process.env.DOTSKILLS_TEST_TMP || process.env.ACCEPT_TMP || os.tmpdir();
-const SRC = path.join(ROOT, "korean-reply");
+const SRC = path.join(ROOT, "plugins", "verify-harness");
 const HEADER = /설치 미완료: 로컬 수정본을 보존한 목적지가 있어 원본과 다릅니다\((\d+)곳\)\. 원본으로 되돌리려면 --force 로 다시 설치하십시오:/;
 const norm = p => fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n").replace(/\s+$/, "");
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -32,16 +32,16 @@ function installedHome(name) {
   const home = path.join(TMP, `home-preserved-${name}-${process.pid}`);
   fs.rmSync(home, { recursive: true, force: true });
   for (const host of [".claude", ".codex"]) fs.mkdirSync(path.join(home, host), { recursive: true });
-  const first = install(home, ["--with", "korean-reply"]);
+  const first = install(home);
   assert.equal(first.status, 0, first.stdout + first.stderr);
   return home;
 }
-const claudeDir = home => path.join(home, ".claude", "skills", "korean-reply");
-const codexDir = home => path.join(home, ".codex", "skills", "korean-reply");
+const claudeDir = home => path.join(home, ".claude", "skills", "verify-harness");
+const codexDir = home => path.join(home, ".codex", "skills", "verify-harness");
 const hour = () => new Date(Date.now() + 3600e3);
-/** 버전은 그대로 두고 judge.mjs 의 내용과 수정 시각만 바꾼다(검수 92d 재현). */
+/** 버전은 그대로 두고 py-guard.mjs 의 내용과 수정 시각만 바꾼다(검수 92d 재현). */
 function localEdit(dir, body = "// 이 기기에서 고친 판정 코드\n") {
-  const file = path.join(dir, "lib", "judge.mjs");
+  const file = path.join(dir, "scripts", "py-guard.mjs");
   fs.writeFileSync(file, body);
   fs.utimesSync(file, hour(), hour());
   return file;
@@ -57,7 +57,7 @@ test("(a) 버전이 같아도 로컬 수정본을 보존한 목적지가 있으�
   const r = install(home);
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stderr, HEADER);
-  assert.match(r.stderr, new RegExp(`${esc(dir)}: 로컬 수정본 보존 \\(korean-reply\\)`));
+  assert.match(r.stderr, new RegExp(`${esc(dir)}: 로컬 수정본 보존 \\(plugins/verify-harness\\)`));
   assert.ok(!new RegExp(`${esc(codexDir(home))}: 로컬 수정본 보존`).test(r.stderr), "보존하지 않은 목적지는 나열하지 않는다");
   assert.ok(!/설치본 버전 대조: .* 모두 원본과 같음/.test(r.stdout), "실패인데 성공 문구를 내면 안 된다");
   assert.ok(!/설치본 버전이 원본과 다릅니다/.test(r.stderr), "버전은 같으므로 버전 불일치 보고는 아니다");
@@ -78,15 +78,15 @@ test("(c) 버전이 다르면서 보존된 경우는 기존 동작(버전 불일
   const home = installedHome("c");
   const dir = claudeDir(home);
   const pj = path.join(dir, ".claude-plugin", "plugin.json");
-  fs.writeFileSync(pj, JSON.stringify({ name: "korean-reply", version: "99.0.0" }));
+  fs.writeFileSync(pj, JSON.stringify({ name: "verify-harness", version: "99.0.0" }));
   fs.utimesSync(pj, hour(), hour());
   const edited = localEdit(dir);
   const r = install(home);
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stderr, /설치본 버전이 원본과 다릅니다[\s\S]*\.claude[\\/]skills[\\/]korean-reply: 원본 [\d.]+ ≠ 설치본 99\.0\.0/);
-  assert.ok(!/\.codex[\\/]skills[\\/]korean-reply: 원본/.test(r.stderr));
+  assert.match(r.stderr, /설치본 버전이 원본과 다릅니다[\s\S]*\.claude[\\/]skills[\\/]verify-harness: 원본 [\d.]+ ≠ 설치본 99\.0\.0/);
+  assert.ok(!/\.codex[\\/]skills[\\/]verify-harness: 원본/.test(r.stderr));
   assert.equal(fs.readFileSync(edited, "utf8"), "// 이 기기에서 고친 판정 코드\n");
-  assert.equal(norm(path.join(codexDir(home), "lib", "judge.mjs")), norm(path.join(SRC, "lib", "judge.mjs")));
+  assert.equal(norm(path.join(codexDir(home), "scripts", "py-guard.mjs")), norm(path.join(SRC, "scripts", "py-guard.mjs")));
 });
 
 test("(d) 보존이 없고 버전이 같으면 종료 0, stderr 는 비어 있다(정상 경로 불변)", () => {
@@ -116,8 +116,8 @@ test("(e) 같은 입력으로 두 번 실행해도 결과가 같고, 보존된 �
 
 test("(f) 로컬이 원본과 바이트 동일하고 수정 시각만 더 새것이면 보존이 아니므로 성공이다", () => {
   const home = installedHome("f");
-  const file = path.join(claudeDir(home), "lib", "judge.mjs");
-  assert.ok(fs.readFileSync(file).equals(fs.readFileSync(path.join(SRC, "lib", "judge.mjs"))), "시험 전제: 바이트 동일");
+  const file = path.join(claudeDir(home), "scripts", "py-guard.mjs");
+  assert.ok(fs.readFileSync(file).equals(fs.readFileSync(path.join(SRC, "scripts", "py-guard.mjs"))), "시험 전제: 바이트 동일");
   fs.utimesSync(file, hour(), hour());
   const r = install(home);
   assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -143,7 +143,7 @@ test("(h) --force 로 다시 설치하면 보존이 풀려 원본으로 되돌�
   const r = install(home, ["--force"]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(r.stderr, "");
-  assert.equal(norm(path.join(claudeDir(home), "lib", "judge.mjs")), norm(path.join(SRC, "lib", "judge.mjs")));
+  assert.equal(norm(path.join(claudeDir(home), "scripts", "py-guard.mjs")), norm(path.join(SRC, "scripts", "py-guard.mjs")));
   const again = install(home);
   assert.equal(again.status, 0, again.stdout + again.stderr);
 });

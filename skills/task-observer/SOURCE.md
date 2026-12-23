@@ -18,7 +18,7 @@ frontmatter·본문, 이 파일, 저장소 `NOTICE` 에 표기한다.
 
 - **상시 감시 제거**: 원본의 세션 시작 스캔, 3턴마다 체크포인트, 전용 관찰 로그
   디렉터리(`skill-observations/`), `SessionStart` 훅, 매 턴 활성화 블록을 모두 뺐다.
-  (dotskills 는 `korean-reply`·`dm`·`project-journal`·`gortex`·`modular-build` 가 이미
+  (dotskills 는 `decision-memory`·`project-journal`·`gortex`·`modular-build` 가 이미
   매 턴 동작하므로 프롬프트 비대화·토큰 낭비를 피한다.)
 - **저장소 재사용**: 원본이 새로 만드는 관찰 로그 대신, 이미 쌓인 기록만 읽는다 —
   `~/.dotskills/worklog/*.md`, 프로젝트 `JOURNAL.md`·`CHECKLIST.md`, decision-memory

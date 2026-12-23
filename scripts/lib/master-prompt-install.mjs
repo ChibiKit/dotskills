@@ -38,8 +38,7 @@ const END = "<!-- END dotskills-master-principles -->";
 // 절대어("예외 없음")는 보안·비밀·하드코딩 방지에만 둔다. 일반 규칙은 근거가 있으면
 // 기록 후 예외를 허용한다(master-prompt 원칙: hard rule 하나마다 모델이 둔해진다).
 //
-// 한국어 존댓말 규칙은 이미 단일 원천 `korean-reply/RULE.md` 가 매 턴 주입하므로 여기서
-// 전역 블록으로 또 넣지 않는다(3중 중복을 재생산하지 않는다).
+// 답변 언어 규칙은 넣지 않는다. 사용자마다 다르므로 각자의 전역 지시 파일이나 로컬 플러그인에 둔다.
 const SEC_BEGIN = "<!-- BEGIN dotskills-security -->";
 const SEC_END = "<!-- END dotskills-security -->";
 const SECURITY_BODY = [

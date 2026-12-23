@@ -16,7 +16,7 @@ const SHELL_MATCHER = "Bash|PowerShell|shell|shell_command|exec_command|run_comm
 // 빌드 산출물이 큰 워크트리는 삭제가 오래 걸린다. 도중에 끊기지 않게 넉넉히 준다(푸시가 아니면 즉시 끝난다).
 const POST_TIMEOUT_SEC = 300;
 const STOP_TIMEOUT_SEC = 60;
-// OpenCode 에서 한 세션에 연속으로 이어서 시키는 상한(korean-reply 플러그인과 같다).
+// OpenCode 에서 한 세션에 연속으로 이어서 시키는 상한.
 const MAX_PROMPTS = 2;
 
 const upsert = (list, entry) => placeHooks(list, [entry], hookNameIn([HOOK_BASENAME]));

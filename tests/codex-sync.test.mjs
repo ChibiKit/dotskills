@@ -6,7 +6,7 @@ import { longPathEnv, installedPlugins, syncCodexPlugins } from "../scripts/lib/
 const LIST = [
   "Marketplace `dotskills`",
   "C:\\Users\\x\\.codex\\.tmp\\marketplaces\\dotskills\\.claude-plugin\\marketplace.json",
-  "korean-reply@dotskills     installed, enabled  1.0.0    C:\\x\\korean-reply",
+  "jev@dotskills     installed, enabled  1.0.0    C:\\x\\jev",
   "codemap@dotskills          installed, enabled  0.6.0    C:\\x\\plugins\\codemap",
   "skill-reviewer@dotskills   not installed                C:\\x\\plugins\\skill-reviewer",
   "humanize-korean@im-not-ai  installed, enabled  2.3.2    C:\\x\\im-not-ai",
@@ -25,7 +25,7 @@ test("longPathEnv appends core.longpaths without dropping existing GIT_CONFIG en
 });
 
 test("installedPlugins keeps only installed plugins of the marketplace", () => {
-  assert.deepEqual(installedPlugins(LIST), ["codemap", "korean-reply"]);
+  assert.deepEqual(installedPlugins(LIST), ["codemap", "jev"]);
   assert.deepEqual(installedPlugins(LIST, "im-not-ai"), ["humanize-korean"]);
   assert.deepEqual(installedPlugins(""), []);
 });
@@ -42,43 +42,43 @@ function fake(results = {}) {
   return { run, calls };
 }
 
-test("sync: upgrade first, then re-add installed dotskills plugins plus korean-reply, all with long paths", () => {
+test("sync: upgrade first, then re-add installed dotskills plugins plus the enabled ones, all with long paths", () => {
   const f = fake();
-  const r = syncCodexPlugins({ run: f.run, env: {} });
+  const r = syncCodexPlugins({ run: f.run, always: ["jev"], env: {} });
   assert.deepEqual(f.calls.map(c => c.argv), [
     "plugin marketplace upgrade dotskills",
     "plugin list",
     "plugin add codemap@dotskills",
-    "plugin add korean-reply@dotskills",
+    "plugin add jev@dotskills",
   ]);
   assert.ok(f.calls.every(c => c.longpaths));
-  assert.deepEqual(r.added, ["codemap", "korean-reply"]);
+  assert.deepEqual(r.added, ["codemap", "jev"]);
   assert.deepEqual(r.warnings, []);
 });
 
-test("sync: korean-reply is added even when Codex has none of the dotskills plugins", () => {
+test("sync: an enabled plugin is added even when Codex has none of the dotskills plugins", () => {
   const f = fake({ "plugin list": { status: 0, stdout: "Marketplace `dotskills`\n", stderr: "" } });
-  const r = syncCodexPlugins({ run: f.run, env: {} });
-  assert.deepEqual(r.added, ["korean-reply"]);
+  const r = syncCodexPlugins({ run: f.run, always: ["jev"], env: {} });
+  assert.deepEqual(r.added, ["jev"]);
 });
 
 test("sync: retired installations are never re-added or removed", () => {
   const retired = ["skill-finder", "swarm", "dsctx"];
   const stdout = [LIST, ...retired.map(name => `${name}@dotskills installed`)].join("\n");
   const f = fake({ "plugin list": { status: 0, stdout, stderr: "" } });
-  const r = syncCodexPlugins({ run: f.run, exclude: new Set(retired), env: {} });
+  const r = syncCodexPlugins({ run: f.run, always: ["jev"], exclude: new Set(retired), env: {} });
   assert.deepEqual(f.calls.map(c => c.argv), [
     "plugin marketplace upgrade dotskills",
     "plugin list",
     "plugin add codemap@dotskills",
-    "plugin add korean-reply@dotskills",
+    "plugin add jev@dotskills",
   ]);
-  assert.deepEqual(r.added, ["codemap", "korean-reply"]);
+  assert.deepEqual(r.added, ["codemap", "jev"]);
 });
 
 test("sync: an upgrade failure stops before reinstalling and is reported, never thrown", () => {
   const f = fake({ "plugin marketplace upgrade": { status: 1, stdout: "", stderr: "fatal: unable to checkout working tree\nError: 1 upgrade failure(s) occurred." } });
-  const r = syncCodexPlugins({ run: f.run, env: {} });
+  const r = syncCodexPlugins({ run: f.run, always: ["jev"], env: {} });
   assert.deepEqual(f.calls.map(c => c.argv), ["plugin marketplace upgrade dotskills"]);
   assert.match(r.warnings[0], /갱신 실패: Error: 1 upgrade failure/);
   const thrower = syncCodexPlugins({ run: () => { throw new Error("spawn ENOENT"); }, env: {} });
@@ -87,12 +87,12 @@ test("sync: an upgrade failure stops before reinstalling and is reported, never 
 
 test("sync: add failures are warnings; dry run only lists", () => {
   const f = fake({ "plugin add codemap@dotskills": { status: 1, stdout: "", stderr: "boom" } });
-  const r = syncCodexPlugins({ run: f.run, env: {} });
-  assert.deepEqual(r.added, ["korean-reply"]);
+  const r = syncCodexPlugins({ run: f.run, always: ["jev"], env: {} });
+  assert.deepEqual(r.added, ["jev"]);
   assert.match(r.warnings.join("\n"), /codemap@dotskills 실패: boom/);
   const d = fake();
   const dry = syncCodexPlugins({ run: d.run, env: {}, dry: true });
   assert.deepEqual(d.calls.map(c => c.argv), ["plugin list"]);
-  assert.ok(dry.steps.includes("(예정) plugin add korean-reply@dotskills"));
+  assert.ok(dry.steps.includes("(예정) plugin add jev@dotskills"));
   assert.deepEqual(dry.added, []);
 });
