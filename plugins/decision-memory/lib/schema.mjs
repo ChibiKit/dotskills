@@ -33,11 +33,14 @@ function keepCopy(db, file) {
   const temp = `${copy}.${crypto.randomUUID()}.tmp`;
   try {
     db.prepare('VACUUM INTO ?').run(temp);
-    fs.renameSync(temp, copy);
+    // 이미 있으면 실패하는 방식으로 놓는다. 함께 연 다른 프로세스가 먼저 만든 사본을, 이관된 뒤의 내용으로 덮지 않는다.
+    try { fs.linkSync(temp, copy); } catch (error) {
+      if (error.code === 'EEXIST') return;
+      fs.copyFileSync(temp, copy, fs.constants.COPYFILE_EXCL); // 하드 링크가 없는 파일 시스템
+    }
   } catch (error) {
-    fs.rmSync(temp, { force: true });
-    throw new Error(`결정 DB 를 바꾸기 전 사본을 만들지 못해 멈췄습니다(${copy}): ${error.message}`);
-  }
+    if (error.code !== 'EEXIST') throw new Error(`결정 DB 를 바꾸기 전 사본을 만들지 못해 멈췄습니다(${copy}): ${error.message}`);
+  } finally { fs.rmSync(temp, { force: true }); }
 }
 
 export function prepareSchema(db, file) {

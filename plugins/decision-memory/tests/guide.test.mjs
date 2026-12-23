@@ -67,7 +67,7 @@ test("에이전트별 차이: codex 는 작업자 모드 안내·DOTSKILLS_HOME,
   assert.match(codex, /DOTSKILLS_HOME|DM_DB/);
   assert.match(codex, /search/);
   const oc = guideText({ agent: "opencode", cliPath: cli });
-  assert.match(oc, /korean-reply|자동/);
+  assert.match(oc, /자동/);
   const cl = guideText({ agent: "claude", cliPath: cli });
   assert.match(cl, /Stop|막/);
 });

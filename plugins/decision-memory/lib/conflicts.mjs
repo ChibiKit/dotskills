@@ -69,3 +69,6 @@ export function renderConflicts({ conflicts, invalid }, { maxItems = Infinity, m
 /** 새 결정과 낱말이 겹치지만 번호를 적지 않은 항목. 충돌이 아니라 확인할 후보다. */
 export const relatedItems = (text, cwd) => mostOverlapping(text, readOpenItems(cwd).filter(item => !item.refs.length), item => item.text)
   .map(({ id, text: title }) => ({ id, title: [...title].slice(0, 80).join('') }));
+
+/** 충돌 하나를 가리키는 글. 줄 번호는 바뀌므로 넣지 않는다. */
+export const conflictKeys = ({ conflicts, invalid }) => [...conflicts, ...invalid].map(({ item, decision, latest }) => `${item}:${decision}:${latest ? `${latest.kind}:${latest.id}` : 'none'}`);
