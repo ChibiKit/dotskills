@@ -416,7 +416,7 @@ test("maintenance 를 끄면 정리 훅이 모든 호스트에서 빠지고, 다
 
 test("설치기를 띄우는 시험은 모두 hostlessEnv 로 환경을 만든다", () => {
   const launches = /spawn(?:Sync)?\([^\n]*"(?:install|cli)\.mjs"/;
-  const callers = files(path.join(ROOT, "tests")).filter((name) => name.endsWith(".test.mjs"))
+  const callers = files(path.join(ROOT, "tests")).filter((name) => name.endsWith(".mjs"))
     .map((name) => [name, fs.readFileSync(path.join(ROOT, "tests", name), "utf8")]).filter(([, text]) => launches.test(text));
   assert.ok(callers.length > 0);
   for (const [name, text] of callers) {

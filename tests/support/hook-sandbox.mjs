@@ -24,7 +24,8 @@ export async function sandbox(run) {
   const env = { ...hostlessEnv(), HOME: home, USERPROFILE: home, TEMP: base, TMP: base, TMPDIR: base, DOTSKILLS_CODEX_BIN: path.join(ROOT, "tests", "support", "fake-codex.mjs"), DOTSKILLS_CARGO: path.join(ROOT, "tests", "fake-cargo.cjs"), DOTSKILLS_PROTECT_SCAN_ROOTS: work };
   for (const name of ["DOTSKILLS_HOME", "DM_DB", "DM_CLI", "DUALTRACK_CODEX", "BLIND_AUDIT_WORKER", "APPDATA", "XDG_CONFIG_HOME"]) delete env[name];
   const spawn = (args, input) => spawnSync(process.execPath, args, { env, cwd: work, input, encoding: "utf8", windowsHide: true, timeout: 60000 });
-  const cli = (...args) => { const r = spawn([path.join(ROOT, "scripts", "cli.mjs"), ...args]); assert.equal(r.status, 0, r.stdout + r.stderr); return r.stdout + r.stderr; };
+  const tryCli = (...args) => spawn([path.join(ROOT, "scripts", "cli.mjs"), ...args]);
+  const cli = (...args) => { const r = tryCli(...args); assert.equal(r.status, 0, r.stdout + r.stderr); return r.stdout + r.stderr; };
   const dm = (...args) => { const r = spawn([path.join(dot, "decision-memory", "scripts", "dm.mjs"), ...args]); assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout); };
   /** 등록된 명령을 호스트처럼 셸로 돌린다. */
   const shell = (command, payload) => {
@@ -33,7 +34,7 @@ export async function sandbox(run) {
     return r.stdout.trim() ? JSON.parse(r.stdout) : {};
   };
   const useLocal = (...names) => write(path.join(dot, "config.json"), { version: 1, localPlugins: names.map((name) => ({ name: `local/${name}`, source: "folder" })) });
-  try { await run({ base, home, work, dot, at, files, env, cli, dm, shell, useLocal }); } finally { removeTempDir(base); }
+  try { await run({ base, home, work, dot, at, files, env, cli, tryCli, dm, shell, useLocal }); } finally { removeTempDir(base); }
 }
 
 /** 개인 오버레이의 본보기: 매 프롬프트에 규칙을 넣고, 영어만 있는 답이면 막는다. */

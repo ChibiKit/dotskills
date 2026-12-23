@@ -3,7 +3,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { enabledCodexPlugins } from "../scripts/lib/codex-homes.mjs";
 import { ROOT, json, only, overlay, sandbox, write } from "./support/hook-sandbox.mjs";
@@ -166,13 +165,12 @@ test("로컬 플러그인: korean-reply 오버레이가 네 호스트에서 돌�
   assert.deepEqual(json(files.openCode).plugins.filter((item) => item.includes("korean-reply")), [pathToFileURL(mine).href]);
 }));
 
-test("로컬 플러그인을 읽지 못하면 이미 놓은 사본을 지우지 않고, 공개판에서 빠진 옛 설치본은 남겨 두고 알린다", () => sandbox(async ({ dot, files, at, env, work, cli, useLocal }) => {
+test("로컬 플러그인을 읽지 못하면 이미 놓은 사본을 지우지 않고, 공개판에서 빠진 옛 설치본은 남겨 두고 알린다", () => sandbox(async ({ dot, files, at, cli, tryCli, useLocal }) => {
   const source = overlay(dot);
   useLocal("korean-reply");
   cli("install");
   fs.rmSync(path.join(source, "SKILL.md"));
-  const broken = spawnSync(process.execPath, [path.join(ROOT, "scripts", "cli.mjs"), "install"], { env, cwd: work, encoding: "utf8", windowsHide: true });
-  assert.equal(broken.status, 1);
+  assert.equal(tryCli("install").status, 1);
   assert.ok(fs.existsSync(at(".claude", "skills", "korean-reply", "SKILL.md")));
   assert.match(fs.readFileSync(files.codex, "utf8"), /skills\/korean-reply/);
 
