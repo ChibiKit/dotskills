@@ -6,7 +6,9 @@ One install, four hosts, no required configuration.
 dotskills is an engineering toolkit published by ChibiKit. It keeps agent
 behavior consistent across machines and stores project knowledge locally.
 
-Most plugin instructions and command output are currently written in Korean.
+Most plugin instructions and command output are currently written in Korean. To
+choose the language your agent answers in, see the
+[Multilingual / Reply Language Guide](#multilingual--reply-language-guide).
 
 ## Supported hosts
 
@@ -20,18 +22,23 @@ The installer detects which hosts you have and skips the rest. This is what
 | `maintenance`: worktree cleanup after a push | Yes | Yes | Yes | Yes. Needs `opencode.json` |
 | `maintenance`: temporary-folder cleanup at session start | Yes | Yes | No | No |
 | `project-journal`, `modular-build` | Skill and hooks | No | No | No |
-| `decision-memory` | Command line | Command line | Command line | Command line |
+| `decision-memory` | Hooks and command line | Hooks and command line | Hooks and command line | Hooks and command line. Hooks need `opencode.json` |
 | Optional: `humanizer-ko`, `master-prompt`, `task-observer` | Yes | Yes | Yes | Yes |
-| Optional: `korean-reply`, `parallel-orchestration` | Yes | Yes | No | No |
+| Optional: `parallel-orchestration` | Yes | Yes | No | No |
+| Your own plugins in `local-plugins` | Skill and hooks | Skill and hooks | Skill and hooks | Skill and hooks. Hooks need `opencode.json` |
+
+The `decision-memory` hooks add the decisions again after the host compacts a
+conversation, except in Antigravity, which has no event for it.
 
 Because Codex keeps the original output, `context-mode` does not save context
 there. The full text is still stored and searchable.
 
 OpenCode must already have an `opencode.json` in `~/.config/opencode`, or in
 `OPENCODE_CONFIG_DIR` if you set it. The installer adds its plugins to that file but
-does not create it. Without it, `context-mode` and worktree cleanup are skipped. If
+does not create it. Without it, `context-mode`, worktree cleanup, the
+`decision-memory` hooks and the hooks of your own plugins are skipped. If
 you have none, create one containing `{}` and run `install` again. The file must be
-plain JSON without comments. The optional skills do not need it.
+plain JSON without comments. Skills do not need it.
 
 ## Platform support
 
@@ -55,7 +62,8 @@ that check fails, it keeps the worktree.
 | Task | Before | After |
 |---|---|---|
 | Read a long test or build log | The log takes up context, up to the host's own limit | The agent gets the errors and a short summary. `dotskills context search` finds the rest |
-| Recall a past decision | Search old chats or notes | Decisions recorded with `dm.mjs` are searchable in a local database |
+| Recall a past decision | Search old chats or notes | Decisions recorded with `dm.mjs` are searchable, and related ones are added to your prompt |
+| Change a decision | The old one keeps coming back | `--replaces` retires it, and `dm.mjs check` lists open checklist items that still cite it |
 | Start a new Claude Code session | Explain again what was tried | A hook restores the project's `JOURNAL.md`, if it has one |
 | Clean up temporary folders | Find and delete them by hand | Old dotskills folders are removed. Protected projects are kept |
 | Clean up after a push | Remove merged worktrees by hand | Merged, clean worktrees are removed. Uncertain ones are kept |
@@ -68,7 +76,7 @@ Core plugins are on by default:
 | Plugin | Purpose |
 |---|---|
 | `context-mode` | Stores large command output in a local full-text index and gives the agent a short summary. Needs the engine. |
-| `decision-memory` | Records project decisions in local SQLite. |
+| `decision-memory` | Records project decisions in local SQLite and brings the current ones back to the agent. See [Decisions](#decisions). |
 | `project-journal` | Keeps findings, dead ends and next steps across sessions. |
 | `modular-build` | Maintains a module map and flags oversized files. |
 | `verify-harness` | Checks that documented commands still match the code. |
@@ -79,7 +87,6 @@ Optional plugins are off by default:
 
 | Plugin | Purpose |
 |---|---|
-| `korean-reply` | Makes the agent answer in Korean. |
 | `humanizer-ko` | Edits Korean prose that reads as machine-written. |
 | `parallel-orchestration` | Guides splitting work across agents. |
 | `master-prompt` | Adds a shared set of working rules to each host's global instructions. |
@@ -126,8 +133,8 @@ running extra agents.
 ### Level 1: Solo agent
 
 One agent with the core plugins. This is what `dotskills install` gives you. Long
-output is summarized, decisions are searchable, and Claude Code picks up the
-project journal at the start of each session.
+output is summarized, related decisions are added to your prompts, and Claude Code
+picks up the project journal at the start of each session.
 
 ### Level 2: Implementer and fresh blind reviewer
 
@@ -137,9 +144,9 @@ available in Claude Code, Codex CLI and Antigravity.
 
 1. Have the implementer run the project's checks and report the output.
 2. Create a separate worktree for the reviewer and add an empty
-   `.blind-audit-worker` file to its root. In Claude Code, this stops
-   `project-journal` from adding earlier findings to the session. The other hosts
-   do not run `project-journal`, so there is nothing to turn off.
+   `.blind-audit-worker` file to its root. This stops `decision-memory` and, in
+   Claude Code, `project-journal` from adding earlier decisions and findings to
+   the session.
 3. Give the reviewer the requirements and the diff, not the implementer's summary.
 4. Send confirmed problems back, then review the fix in another new session.
 
@@ -263,7 +270,7 @@ changing your real host settings.
 ```json
 {
   "version": 1,
-  "enabledPlugins": { "gortex": "auto", "korean-reply": true },
+  "enabledPlugins": { "gortex": "auto", "parallel-orchestration": true },
   "protectedPaths": [{ "path": "${HOME}/keep" }, { "signature": ["steamapps"] }],
   "tmpClean": { "days": 3 },
   "worktreeCleanup": { "integrationBranches": ["main"] }
@@ -317,9 +324,160 @@ Git commit, and list it in your configuration:
 }
 ```
 
+`install` copies the folder into the skill folder of every host it finds. If the
+folder has a `hooks/hooks.json` in the Claude Code format, its hooks run in all four
+hosts. Claude Code reads them from the skill folder, which needs a
+`.claude-plugin/plugin.json`. For the other hosts the installer registers them, and
+a small bridge translates the format for Antigravity and OpenCode:
+
+| Your hook | Claude Code and Codex CLI | Antigravity | OpenCode |
+|---|---|---|---|
+| `SessionStart` | As written | Runs | Runs with the first message |
+| `UserPromptSubmit` | As written | Runs | Runs |
+| `PreToolUse` | As written | Runs. Can deny | Runs. Can deny |
+| `PostCompact` | As written | No such event | Runs |
+| `Stop` | As written | Runs | Runs, up to twice in a row |
+| Other events | As written | Not run | Not run |
+
+The bridge passes `last_assistant_message` to `Stop` hooks but no
+`transcript_path`. Hooks are ordinary programs that run with your permissions, so
+only add plugins you trust. For the hooks of a listed plugin, the installer records
+Codex's hook trust for you.
+
+Run `install` again after you edit the folder. If you remove the entry from
+`localPlugins`, the next `install` removes the copies and hook registrations and
+keeps your original folder.
+
+## Multilingual / Reply Language Guide
+
+dotskills does not set the language your agent answers in. The skills are written in
+Korean, but they work with prompts in any language. If replies come back in the wrong
+language, tell the agent which one you want. There are two ways to do it.
+
+### Option 1: one line in your instructions file
+
+This is enough for most people. Add your line to the global instructions file of each
+host you use:
+
+| Host | File |
+|---|---|
+| Claude Code | `~/.claude/CLAUDE.md` |
+| Codex CLI | `~/.codex/AGENTS.md` |
+| Antigravity | `~/.gemini/GEMINI.md` |
+| OpenCode | `~/.config/opencode/AGENTS.md` |
+
+| Language | Line to add |
+|---|---|
+| English | `Always reply to me in English, even when files, skills or tool output are in another language.` |
+| 日本語 | `返答は必ず日本語の丁寧語（です・ます調）で書いてください。コード、コマンド、パス、識別子は原文のまま残してください。` |
+| 简体中文 | `始终用简体中文回复我。代码、命令、路径和标识符保持原样。` |
+| 繁體中文 | `請一律以繁體中文回覆我。程式碼、指令、路徑和識別名稱保持原樣。` |
+| 한국어 | `저에게 보이는 답변은 모두 한국어 존댓말로 써 주세요. 코드·명령어·경로·식별자는 그대로 두세요.` |
+
+To use another language in one project only, put the line in that project's
+`CLAUDE.md` or `AGENTS.md` instead.
+
+### Option 2: a personal overlay that repeats the rule
+
+In long sessions an agent can drift back to another language. A local plugin can add
+the rule to every message. It lives in your data folder, outside this repository, so
+updates do not touch it.
+
+1. Create `~/.dotskills/local-plugins/reply-language/` with these four files.
+
+   `SKILL.md`
+
+   ```markdown
+   ---
+   name: reply-language
+   description: Language rule for replies shown to the user.
+   ---
+   The hook in this folder adds the rule to every message.
+   ```
+
+   `.claude-plugin/plugin.json`
+
+   ```json
+   { "name": "reply-language", "version": "1.0.0", "description": "Language rule for replies" }
+   ```
+
+   `hooks/hooks.json`
+
+   ```json
+   {
+     "hooks": {
+       "UserPromptSubmit": [
+         { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-prompt.mjs\"", "timeout": 5 }] }
+       ]
+     }
+   }
+   ```
+
+   `hooks-handlers/on-prompt.mjs`, with your line from the table above as `RULE`
+
+   ```js
+   const RULE = "返答は必ず日本語の丁寧語（です・ます調）で書いてください。";
+   console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: RULE } }));
+   ```
+
+2. List it in `~/.dotskills/config.json`:
+
+   ```json
+   { "version": 1, "localPlugins": [{ "name": "local/reply-language", "source": "folder" }] }
+   ```
+
+3. Run `dotskills install` and start a new session.
+
+To also reject replies in the wrong language, add a `Stop` hook that reads
+`last_assistant_message` and prints `{"decision": "block", "reason": "..."}`. Set a
+limit on how often it blocks, so a session cannot loop.
+
+### If you used `korean-reply`
+
+Earlier versions included `korean-reply`. It is now a personal overlay. An installed
+copy stays where it is, but this repository no longer updates it. To keep using it,
+copy its folder to `~/.dotskills/local-plugins/korean-reply`, list
+`local/korean-reply` as in step 2 and run `install`. The installer then turns off the
+old `korean-reply@dotskills` registrations, so the rule is not added twice.
+
+### What still depends on Korean
+
+- Command output, block messages and most skill text are in Korean.
+- `decision-memory` reminds the agent to record a decision when your message sounds
+  like one. It only recognizes Korean phrases. Recording, search and the other hooks
+  work in any language, but the related-decision search matches whole words of three
+  or more characters. Japanese and Chinese text has no spaces between words, so it
+  is rarely matched. Use `dm.mjs search` there.
+- `humanizer-ko` edits Korean text only.
+
+## Decisions
+
+```sh
+dm="node $HOME/.dotskills/decision-memory/scripts/dm.mjs"
+$dm add decision --text "Use SQLite for local state"
+$dm add decision --text "Use Postgres for shared state" --replaces 1
+$dm search "state"
+$dm check
+```
+
+- **One current answer.** `--replaces` retires the old record, which then no longer
+  appears in searches, summaries or prompts. A correction can replace a decision too.
+  When you add a record, up to three active decisions that look similar are listed so
+  you can link them.
+- **Delivered on time.** Hooks add a summary at session start and after compaction,
+  and related decisions to each prompt. Before the first edit or delegated task, the
+  agent has to read the records it has not seen yet.
+- **Outdated references.** `check` compares `dm #12` or `dm: 12` in open
+  `CHECKLIST.md` items with the database and lists those that point to a replaced or
+  missing decision. It changes nothing.
+- **Databases from older versions** get new columns the first time you add a record. A
+  copy is saved next to the database first, as `<name>.db.before-replaces.bak`.
+
+See the [plugin README](plugins/decision-memory/README.md) (Korean) for details.
+
 ## Architecture
 
-![The installer sets up Claude Code, Codex CLI, Antigravity and OpenCode. All four call shared Node.js hook handlers, which use a Rust engine with a SQLite FTS5 store. In Claude Code they also read the decision memory.](docs/diagrams/architecture.svg)
+![The installer sets up Claude Code, Codex CLI, Antigravity and OpenCode. All four call shared Node.js hook handlers, which use a Rust engine with a SQLite FTS5 store and read the decision memory.](docs/diagrams/architecture.svg)
 
 The engine, both databases, your settings and the installer's state live in
 `~/.dotskills`. Any host with a shell can use the
