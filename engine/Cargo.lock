@@ -177,7 +177,7 @@ dependencies = [
 
 [[package]]
 name = "dotskills"
-version = "1.40.1"
+version = "1.41.0"
 dependencies = [
  "cap-std",
  "cap-tempfile",

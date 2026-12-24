@@ -1,6 +1,6 @@
 {
   "name": "decision-memory",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "프로젝트별 SQLite에 결정과 정정을 기록하고 검색합니다.",
   "author": {
     "name": "ChibiKit",

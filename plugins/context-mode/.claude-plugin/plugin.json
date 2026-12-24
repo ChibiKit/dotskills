@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "context-mode",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "대형 명령 출력·테스트 로그·웹 페치를 로컬 SQLite FTS5/BM25에 저장하고 요약만 컨텍스트에 반환하는 경량 컨텍스트 압축 훅.",
   "author": {
     "name": "ChibiKit",
