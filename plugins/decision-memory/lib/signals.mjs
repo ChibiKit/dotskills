@@ -11,7 +11,23 @@ export function signalOf(text) {
 }
 
 /** 사용자가 쓴 글이 아닌 입력: 호스트가 넣은 알림, 훅이 이어서 시킨 글. */
-export const isAutomatic = text => /^\s*(?:<|The server restarted while you were working\.|\[[^\]\n]*사용자가 쓴 글이 아님\])/.test(text);
+export const isAutomatic = text => /^\s*(?:<|The server restarted while you were working\.|The following is a <SYSTEM_MESSAGE>|\[Message\] timestamp=|\[[^\]\n]*사용자가 쓴 글이 아님\])/.test(text);
+
+// Orca 가 프롬프트로 넣는 글. 메일은 머리말에서 시작해 ─ 60개로 끝난다. 메일이 다른 메일을 인용할 수 있어 마지막 끝줄까지 한 덩어리로 본다.
+const AUTOMATION = /^\s*\[Orca sent this automation run\./;
+const MAILS = /^──── From: .* ────$(?:[\s\S]*^─{60}$|[\s\S]*)/m;
+// 항목 메일의 보낸이는 Orca 만 쓸 수 있다. 소유자가 바꾼 항목이면 <<< >>> 안이 소유자의 말이다.
+const OWNER_MAIL = /^──── From: ORCA:ITEMS \(orca:items\).* ────\nSubject: Your owner (?:(?!^──── From: )[\s\S])*/gm;
+const QUOTED = /^<<<\n([\s\S]*?)\n>>>$/gm;
+const NOTE = /^\[(?:Orca|Agent mail|Your (?:MEMORY|SOUL)\.md)\b.*(?:(?:\n(?:Added|Removed):)?\n<<<\n[\s\S]*?\n>>>(?:\n[^\n]*\]$)?)*/gm;
+
+/** 프롬프트에서 사람이 쓴 글만 남긴다. 에이전트끼리 주고받은 메일과 Orca 의 안내는 결정·정정을 인용할 뿐이다. */
+export function userText(prompt) {
+  if (AUTOMATION.test(prompt)) return '';
+  return prompt.replaceAll('\r\n', '\n')
+    .replace(MAILS, mails => [...mails.matchAll(OWNER_MAIL)].flatMap(([mail]) => [...mail.matchAll(QUOTED)].map(([, said]) => said)).join('\n'))
+    .replace(NOTE, '').trim();
+}
 
 export function recordingReason(signal, dm, cwd) {
   const command = `node "${dm}" add ${signal} --cwd "${cwd}" --text "<내용>" --quote "<사용자 원문>"`;

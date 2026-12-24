@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { itemMail, mail } from "../plugins/decision-memory/tests/agent-mail.mjs";
 import { enabledCodexPlugins } from "../scripts/lib/codex-homes.mjs";
 import { ROOT, json, only, overlay, sandbox, write } from "./support/hook-sandbox.mjs";
 
@@ -69,6 +70,10 @@ test("결정 훅이 네 호스트에 한 번씩 등록되고, 다시 설치해�
   assert.deepEqual(agyRun("PreToolUse", edit), {}, "통과할 때 allow 를 적지 않는다");
   assert.equal(agyRun("Stop", { terminationReason: "NO_TOOL_CALL" }).decision, "continue");
   assert.deepEqual(agyRun("Stop", { terminationReason: "USER_CANCELED" }), {});
+  for (const [lastUserInput, decision] of [[mail({ from: "DISPATCH:CTX_1 (dispatch:ctx_1)", body: "정정 #1 반영, 앞으로 금지" }), undefined], [itemMail("그 서버는 건드리지 마"), "continue"]]) {
+    agyRun("PreInvocation", { conversationId: "c2", lastUserInput });
+    assert.equal(agyRun("Stop", { conversationId: "c2", terminationReason: "NO_TOOL_CALL" }).decision, decision);
+  }
 
   cli("disable", "decision-memory");
   for (const text of read().filter((_, index) => index !== 2)) assert.ok(!text.includes("decision-memory"), text);

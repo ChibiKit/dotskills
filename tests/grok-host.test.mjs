@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { itemMail, mail } from "../plugins/decision-memory/tests/agent-mail.mjs";
 import { grok } from "../scripts/hook-bridge.mjs";
 import { ROOT, commandsOf, json, only, overlay, sandbox, write } from "./support/hook-sandbox.mjs";
 
@@ -108,6 +109,12 @@ test("Grok: 결정 요약과 관련 결정은 다음 도구 결과에 붙고, �
   assert.match(stop.reason, /dm\.mjs/);
   dm("add", "decision", "--text", "배포서버는 하나만 쓴다");
   assert.deepEqual(fire("Stop", mark, { reason: "end_turn" }), {}, "기록하면 통과한다");
+
+  // 에이전트 메일의 인용으로는 막지 않고, 소유자가 항목에 쓴 정정은 막는다.
+  for (const [prompt, decision] of [[mail({ from: "STRUCTWORKER_1 (structworker_1)", body: "정정 #1 반영, 앞으로 금지" }), undefined], [itemMail("그 서버는 건드리지 마"), "block"]]) {
+    fire("UserPromptSubmit", mark, { session_id: "m1", prompt });
+    assert.equal(fire("Stop", mark, { session_id: "m1", reason: "end_turn", last_assistant_message: "확인했습니다" }).decision, decision);
+  }
 
   fire("PostCompact", mark);
   assert.match(after().hookSpecificOutput.additionalContext, /하나만/);
