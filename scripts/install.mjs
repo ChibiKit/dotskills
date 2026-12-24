@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * install — 이 저장소의 플러그인을 이 PC 의 호스트(Claude Code·Codex·Antigravity·OpenCode)에 설치한다.
+ * install — 이 저장소의 플러그인을 이 PC 의 호스트(Claude Code·Codex·Antigravity·OpenCode·Grok CLI)에 설치한다.
  *
  * Claude Code 에는 `~/.claude/skills/<이름>` 으로 복사한다. 이 폴더는 `@skills-dir` 플러그인으로 자동 등록되므로
  * 고친 내용이 다음 세션에 바로 돈다. 같은 이름이 마켓플레이스로도 깔려 있으면 마켓플레이스 쪽이 이기고 이 사본은 로드되지 않는다.

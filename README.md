@@ -1,7 +1,7 @@
 # dotskills
 
 Portable skills, hooks and local memory for coding agents.
-One install, four hosts, no required configuration.
+One install, five hosts, no required configuration.
 
 dotskills is an engineering toolkit published by ChibiKit. It keeps agent
 behavior consistent across machines and stores project knowledge locally.
@@ -15,20 +15,21 @@ choose the language your agent answers in, see the
 The installer detects which hosts you have and skips the rest. This is what
 `dotskills install` sets up in each one:
 
-| Feature | Claude Code | Codex CLI | Antigravity | OpenCode |
-|---|---|---|---|---|
-| `context-mode` | Replaces large output with a summary | Adds a summary next to the output | Replaces large output with a summary | Replaces large output with a summary. Needs `opencode.json` |
-| `verify-harness`, `blind-audit` | Skill and hooks | Skill and hooks | Skill and hooks | No |
-| `maintenance`: worktree cleanup after a push | Yes | Yes | Yes | Yes. Needs `opencode.json` |
-| `maintenance`: temporary-folder cleanup at session start | Yes | Yes | No | No |
-| `project-journal`, `modular-build` | Skill and hooks | No | No | No |
-| `decision-memory` | Hooks and command line | Hooks and command line | Hooks and command line | Hooks and command line. Hooks need `opencode.json` |
-| Optional: `humanizer-ko`, `master-prompt`, `task-observer` | Yes | Yes | Yes | Yes |
-| Optional: `parallel-orchestration` | Yes | Yes | No | No |
-| Your own plugins in `local-plugins` | Skill and hooks | Skill and hooks | Skill and hooks | Skill and hooks. Hooks need `opencode.json` |
+| Feature | Claude Code | Codex CLI | Antigravity | OpenCode | Grok CLI |
+|---|---|---|---|---|---|
+| `context-mode` | Replaces large output with a summary | Adds a summary next to the output | Replaces large output with a summary | Replaces large output with a summary. Needs `opencode.json` | Replaces large output with a summary |
+| `verify-harness`, `blind-audit` | Skill and hooks | Skill and hooks | Skill and hooks | No | Skill and hooks |
+| `maintenance`: worktree cleanup after a push | Yes | Yes | Yes | Yes. Needs `opencode.json` | Yes |
+| `maintenance`: temporary-folder cleanup at session start | Yes | Yes | No | No | No |
+| `project-journal`, `modular-build` | Skill and hooks | No | No | No | No |
+| `decision-memory` | Hooks and command line | Hooks and command line | Hooks and command line | Hooks and command line. Hooks need `opencode.json` | Hooks and command line |
+| Optional: `humanizer-ko`, `master-prompt`, `task-observer` | Yes | Yes | Yes | Yes | Yes |
+| Optional: `parallel-orchestration` | Yes | Yes | No | No | No |
+| Your own plugins in `local-plugins` | Skill and hooks | Skill and hooks | Skill and hooks | Skill and hooks. Hooks need `opencode.json` | Skill and hooks |
 
 The `decision-memory` hooks add the decisions again after the host compacts a
-conversation, except in Antigravity, which has no event for it.
+conversation, except in Antigravity, which has no event for it. In Grok CLI they arrive with the
+next tool result.
 
 Because Codex keeps the original output, `context-mode` does not save context
 there. The full text is still stored and searchable.
@@ -39,6 +40,26 @@ does not create it. Without it, `context-mode`, worktree cleanup, the
 `decision-memory` hooks and the hooks of your own plugins are skipped. If
 you have none, create one containing `{}` and run `install` again. The file must be
 plain JSON without comments. Skills do not need it.
+
+### Notes on Grok CLI
+
+- **Files.** The installer writes to `~/.grok`, or to `GROK_HOME` if you set it: skills
+  in `skills/` and one hook file, `hooks/dotskills.json`. `master-prompt` also adds
+  its block to `AGENTS.md`. It never reads or changes `config.toml`, so the MCP
+  servers you registered there are safe.
+- **Trust.** In an interactive session Grok runs these hooks only in folders you
+  trust. Run `/hooks-trust` once per project.
+- **When added text arrives.** Grok ignores text that a hook returns at session start,
+  with a prompt or after compaction. dotskills saves it and adds it to the next
+  successful tool result. If the agent answers without using a tool, the text waits
+  for the next one. Blocking a prompt, an edit or the end of a turn works right away.
+- **Hooks from Claude Code.** Grok also runs the hooks in `~/.claude/settings.json`.
+  The `decision-memory` and worktree cleanup hooks notice this and leave the work to
+  the Grok copy, so they do not run twice.
+- **`gortex`.** The installer does not register it. Grok can use the server that
+  Claude Code has in `~/.claude.json`, or you can add it with `grok mcp add`.
+- **How it was checked.** The hooks are tested with input in the format that Grok
+  1.0's own documentation describes, not in a live Grok session.
 
 ## Platform support
 
@@ -140,7 +161,7 @@ picks up the project journal at the start of each session.
 
 One session writes the change. A second, new session reviews it without seeing the
 first one's reasoning. This uses `blind-audit` and `verify-harness`, which are
-available in Claude Code, Codex CLI and Antigravity.
+available in Claude Code, Codex CLI, Antigravity and Grok CLI.
 
 1. Have the implementer run the project's checks and report the output.
 2. Create a separate worktree for the reviewer and add an empty
@@ -325,22 +346,22 @@ Git commit, and list it in your configuration:
 ```
 
 `install` copies the folder into the skill folder of every host it finds. If the
-folder has a `hooks/hooks.json` in the Claude Code format, its hooks run in all four
+folder has a `hooks/hooks.json` in the Claude Code format, its hooks run in all five
 hosts. Claude Code reads them from the skill folder, which needs a
 `.claude-plugin/plugin.json`. For the other hosts the installer registers them, and
-a small bridge translates the format for Antigravity and OpenCode:
+a small bridge translates the format for Antigravity, OpenCode and Grok CLI:
 
-| Your hook | Claude Code and Codex CLI | Antigravity | OpenCode |
-|---|---|---|---|
-| `SessionStart` | As written | Runs | Runs with the first message |
-| `UserPromptSubmit` | As written | Runs | Runs |
-| `PreToolUse` | As written | Runs. Can deny | Runs. Can deny |
-| `PostCompact` | As written | No such event | Runs |
-| `Stop` | As written | Runs | Runs, up to twice in a row |
-| Other events | As written | Not run | Not run |
+| Your hook | Claude Code and Codex CLI | Antigravity | OpenCode | Grok CLI |
+|---|---|---|---|---|
+| `SessionStart` | As written | Runs | Runs with the first message | Runs. Text arrives with the next tool result |
+| `UserPromptSubmit` | As written | Runs | Runs | Runs. Can block. Text arrives with the next tool result |
+| `PreToolUse` | As written | Runs. Can deny | Runs. Can deny | Runs. Can deny |
+| `PostCompact` | As written | No such event | Runs | Runs. Text arrives with the next tool result |
+| `Stop` | As written | Runs | Runs, up to twice in a row | Runs. Grok stops after eight in a row |
+| Other events | As written | Not run | Not run | Not run |
 
 Only `command` hooks run outside Claude Code. The installer skips other types, such as
-`prompt`, for the other three hosts and tells you which ones. It records the commands
+`prompt`, for the other four hosts and tells you which ones. It records the commands
 it registers, so running `install` again never adds them twice. If you had already
 registered the same command yourself, it stays yours.
 
@@ -372,6 +393,7 @@ host you use:
 | Codex CLI | `~/.codex/AGENTS.md` |
 | Antigravity | `~/.gemini/GEMINI.md` |
 | OpenCode | `~/.config/opencode/AGENTS.md` |
+| Grok CLI | `~/.grok/AGENTS.md` |
 
 | Language | Line to add |
 |---|---|
@@ -472,7 +494,7 @@ $dm check
   When you add a record, up to three active decisions that look similar are listed so
   you can link them.
 - **Delivered on time.** Hooks add a summary at session start and after compaction,
-  and related decisions to each prompt. Before the first edit or delegated task, the
+  and related decisions to each prompt (in Grok CLI, to the next tool result). Before the first edit or delegated task, the
   agent has to read the records it has not seen yet.
 - **Outdated references.** `check` compares `dm #12` or `dm: 12` in open
   `CHECKLIST.md` items with the database and lists those that point to a replaced or
@@ -484,7 +506,7 @@ See the [plugin README](plugins/decision-memory/README.md) (Korean) for details.
 
 ## Architecture
 
-![The installer sets up Claude Code, Codex CLI, Antigravity and OpenCode. All four call shared Node.js hook handlers, which use a Rust engine with a SQLite FTS5 store and read the decision memory.](docs/diagrams/architecture.svg)
+![The installer sets up Claude Code, Codex CLI, Antigravity, OpenCode and Grok CLI. All five call shared Node.js hook handlers, which use a Rust engine with a SQLite FTS5 store and read the decision memory.](docs/diagrams/architecture.svg)
 
 The engine, both databases, your settings and the installer's state live in
 `~/.dotskills`. Any host with a shell can use the

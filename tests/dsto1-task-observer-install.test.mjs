@@ -1,5 +1,5 @@
-// task-observer 4개 호스트 배치 시험: 임시 HOME 에 설치해 Claude·Codex·Antigravity·OpenCode
-// 네 곳 모두에 원본과 같은 내용이 깔리는지, 멱등·옛 파일 정리·dry-run 이 맞는지 본다.
+// task-observer 5개 호스트 배치 시험: 임시 HOME 에 설치해 Claude·Codex·Antigravity·OpenCode·Grok
+// 다섯 곳 모두에 원본과 같은 내용이 깔리는지, 멱등·옛 파일 정리·dry-run 이 맞는지 본다.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -19,12 +19,13 @@ const freshHome = name => {
   return home;
 };
 
-// 임시 HOME 에서 네 호스트의 task-observer 디렉터리(환경변수 없이 홈 기준으로 해석).
+// 임시 HOME 에서 다섯 호스트의 task-observer 디렉터리(환경변수 없이 홈 기준으로 해석).
 const hostDirs = home => ({
   claude: path.join(home, ".claude", "skills", "task-observer"),
   codex: path.join(home, ".codex", "skills", "task-observer"),
   antigravity: path.join(home, ".gemini", "config", "skills", "task-observer"),
   opencode: path.join(home, ".config", "opencode", "skills", "task-observer"),
+  grok: path.join(home, ".grok", "skills", "task-observer"),
 });
 
 const run = home => installTaskObserverSkill({ root: ROOT, home, env: {}, dry: false });
@@ -44,13 +45,13 @@ test("dry-run 은 아무것도 쓰지 않는다", () => {
   }
 });
 
-test("설치: 4개 호스트 모두에 원본과 같은 내용이 깔린다", () => {
+test("설치: 5개 호스트 모두에 원본과 같은 내용이 깔린다", () => {
   const home = freshHome("install");
   const res = run(home);
   assert.equal(res.ok, true, res.notes.join("\n"));
-  // 호스트 네 종류가 모두 대상에 있다(antigravity 는 discoverAgyConfigDirs 가 하나 이상).
+  // 호스트 다섯 종류가 모두 대상에 있다(antigravity 는 discoverAgyConfigDirs 가 하나 이상).
   const hosts = new Set(res.targets.map(t => t.host));
-  for (const h of ["claude", "codex", "antigravity", "opencode"]) assert.ok(hosts.has(h), `호스트 누락: ${h}`);
+  for (const h of ["claude", "codex", "antigravity", "opencode", "grok"]) assert.ok(hosts.has(h), `호스트 누락: ${h}`);
 
   const srcFiles = ["SKILL.md", "LICENSE", "SOURCE.md", "references/weekly-review.md"];
   for (const dir of Object.values(hostDirs(home))) {

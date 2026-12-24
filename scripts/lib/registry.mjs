@@ -10,7 +10,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { dotskillsHome } from "../dotskills-config.mjs";
 import { codexHomes, uniqueDirs } from "./codex-homes.mjs";
-import { discoverAgyConfigDirs } from "./hook-files.mjs";
+import { discoverAgyConfigDirs, grokHome } from "./hook-files.mjs";
 import { ALL_HOSTS, findCommand } from "./machine.mjs";
 
 export const DECLARATION = "dotskills.plugin.json";
@@ -44,6 +44,7 @@ export function hostSkillRoots({ home = os.homedir(), env = process.env } = {}) 
     codex: uniqueDirs([path.join(home, ".codex"), ...codexHomes({ home, env })].map((dir) => path.join(dir, "skills"))),
     antigravity: discoverAgyConfigDirs({ home, env }).map((dir) => path.join(dir, "skills")),
     opencode: [path.join(home, ".config", "opencode", "skills")],
+    grok: [path.join(grokHome({ home, env }), "skills")],
   };
 }
 

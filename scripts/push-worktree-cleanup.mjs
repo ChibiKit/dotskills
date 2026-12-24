@@ -2,7 +2,7 @@
 /**
  * push-worktree-cleanup — 푸시 뒤 남은 병합 완료 보조 워크트리를 정리하는 2단계 훅.
  *
- *   node push-worktree-cleanup.mjs post --host <claude|codex|antigravity|opencode>
+ *   node push-worktree-cleanup.mjs post --host <claude|codex|antigravity|opencode|grok>
  *     PostToolUse. 성공한 git push(와 이 PC 의 푸시 명령)의 저장소를 세션 상태에 적고, 안전한 워크트리를 바로 지운다. 막지 않는다.
  *   node push-worktree-cleanup.mjs stop --host <...>
  *     Stop. 적어 둔 저장소에 지울 수 있는 워크트리가 남았으면 종료를 막는다. 같은 목록은 2회까지만 막는다.
@@ -255,6 +255,8 @@ function toolSucceeded(p) {
     try { const parsed = JSON.parse(res); if (parsed && typeof parsed === "object") res = parsed; } catch { /* 일반 텍스트 */ }
   }
   const obj = typeof res === "object" && res ? res : {};
+  // Grok 의 백그라운드 명령은 끝나기 전에 결과가 온다.
+  if (p.tool_input?.is_background === true) return false;
   if (obj.interrupted || obj.is_error || obj.isError || obj.backgroundTaskId) return false;
   const codes = [p, obj, obj.metadata].flatMap((o) => [o?.exit_code, o?.exitCode, o?.exit]).filter((c) => typeof c === "number");
   if (codes.some((c) => c !== 0)) return false;
@@ -456,8 +458,10 @@ function main() {
     const event = process.argv[2];
     const host = process.argv[process.argv.indexOf("--host") + 1 || process.argv.length] || "claude";
     const payload = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
-    const cleaned = event === "post" ? handlePostToolUse(payload) : null;
-    const message = event === "stop" ? handleStop(payload) : cleaned?.message;
+    // Grok 은 ~/.claude/settings.json 의 훅도 돌린다. grok 으로 등록한 쪽만 일하게 한다. 세션이 끝날 때 한 번 더 오는 Stop 은 이어서 시킬 수 없다.
+    const skip = process.env.GROK_HOOK_EVENT && (host !== "grok" || (event === "stop" && payload.reason && payload.reason !== "end_turn"));
+    const cleaned = skip ? null : event === "post" ? handlePostToolUse(payload) : null;
+    const message = skip ? "" : event === "stop" ? handleStop(payload) : cleaned?.message;
     if (message) process.stderr.write(`${message}\n`);
     output = formatOutput(event, host, message);
     if (host === "opencode" && cleaned) output.pushed = true; // 플러그인이 새 푸시를 알아보는 표시

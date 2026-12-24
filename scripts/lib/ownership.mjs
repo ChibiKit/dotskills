@@ -12,7 +12,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { dotskillsHome, pathKey, writeJsonAtomic } from "../dotskills-config.mjs";
 import { codexHomes, disableCodexPlugins } from "./codex-homes.mjs";
-import { copyAside, disabledDir, discoverAgyConfigDirs, openCodePluginKey, SHARED_HOOK_FILES } from "./hook-files.mjs";
+import { copyAside, disabledDir, discoverAgyConfigDirs, grokHooksFile, openCodePluginKey, SHARED_HOOK_FILES } from "./hook-files.mjs";
 import { collectMap, OPENCODE_PLUGINS } from "./install-map.mjs";
 import { removeCommonBlocks, globalInstructionFiles } from "./master-prompt-install.mjs";
 import { bridgeFile, hookKey, openCodeFolder } from "./plugin-hooks-install.mjs";
@@ -267,6 +267,14 @@ function unregister({ home, env, owned: files, hooks, plugins }) {
   });
   const codexDirs = codexHomes({ home, env });
   for (const file of codexDirs.map((dir) => path.join(dir, "hooks.json"))) editJson(file, nested(file));
+  const grokHooks = grokHooksFile({ home, env });
+  edit(grokHooks, (before) => {
+    const value = JSON.parse(before.replace(/^\uFEFF/, "")), original = JSON.stringify(value);
+    nested(grokHooks)(value);
+    if (JSON.stringify(value) === original) return null;
+    // 우리 훅만 들어 있던 파일이면 빈 글을 돌려주어 지우게 한다.
+    return Object.keys(value).length === 1 && !Object.keys(value.hooks).length ? "" : `${JSON.stringify(value, null, 2)}\n`;
+  });
   editJson(path.join(home, ".claude.json"), dropGortexServer);
   for (const dir of discoverAgyConfigDirs({ home, env })) {
     editJson(path.join(dir, "mcp_config.json"), dropGortexServer);
@@ -299,7 +307,7 @@ function unregister({ home, env, owned: files, hooks, plugins }) {
     const rest = !plugins || plugins.has("gortex") ? dropGortexSection(before) : before;
     return plugins ? disableCodexPlugins(rest, plugins) : rest;
   });
-  if (!plugins || plugins.has("master-prompt")) for (const [, file] of globalInstructionFiles(home)) edit(file, removeCommonBlocks);
+  if (!plugins || plugins.has("master-prompt")) for (const [, file] of globalInstructionFiles({ home, env })) edit(file, removeCommonBlocks);
   return { edits, problems, undo, failed };
 }
 
@@ -335,7 +343,7 @@ const undoFile = (options) => path.join(dotskillsHome(options), "state", "disabl
 const readUndo = (options) => (fs.existsSync(undoFile(options)) ? JSON.parse(fs.readFileSync(undoFile(options), "utf8")).entries : []);
 
 /**
- * 플러그인을 완전히 끈다. removeOwned 에 더해, 설치 목록이 없던 판이 놓은 것까지 네 호스트에서 훅이 돌지 않게 한다.
+ * 플러그인을 완전히 끈다. removeOwned 에 더해, 설치 목록이 없던 판이 놓은 것까지 모든 호스트에서 훅이 돌지 않게 한다.
  * 우리가 놓지 않은 파일은 지우지 않고 state/disabled/<시각>/ 으로 옮긴다.
  * @returns removeOwned 의 결과에 moved(옮긴 원래 경로들)와 movedDir 를 더한 것
  */
@@ -421,6 +429,7 @@ export function removeOwned({ home = os.homedir(), env = process.env, plugins = 
     fs.mkdirSync(result.backupDir, { recursive: true });
     edits.forEach(({ file, before, after }, index) => {
       fs.writeFileSync(path.join(result.backupDir, `${index}-${path.basename(file)}`), before);
+      if (after === "" && file === grokHooksFile({ home, env })) { fs.rmSync(file); pruneEmpty(path.dirname(file), home); return; }
       const fresh = `${file}.new-${process.pid}`;
       fs.writeFileSync(fresh, after);
       fs.renameSync(fresh, file);

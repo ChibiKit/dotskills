@@ -428,7 +428,11 @@ test("실제 프로세스: CWD 만 워크트리인 프로세스를 찾아 보호
 
     child.kill();
     await new Promise((r) => child.once("exit", r));
-    const blocked = run("stop", {});
+    const inGrok = (host, payload) => JSON.parse(spawnSync(process.execPath, [HOOK, "stop", "--host", host], { input: JSON.stringify({ session_id: "cli", cwd: f.repo, ...payload }), env: { ...process.env, ...f.env, GROK_HOOK_EVENT: "Stop" }, encoding: "utf8", windowsHide: true }).stdout);
+    assert.deepEqual(inGrok("claude", { reason: "end_turn" }), {}, "Grok 이 함께 읽는 Claude 등록은 비켜선다");
+    assert.deepEqual(inGrok("grok", { reason: "session_end" }), {}, "세션이 끝날 때의 Stop 은 이어서 시키지 않는다");
+    const blocked = inGrok("grok", { reason: "end_turn" });
+    assert.equal(run("stop", {}).decision, "block");
     assert.equal(blocked.decision, "block");
     assert.ok(blocked.reason.includes(wt));
     assert.ok(blocked.reason.includes(`worktree remove '${wt}'`));
@@ -682,6 +686,8 @@ test("호스트별 입력과 출력 형식", () => {
   assert.deepEqual([agy.command, agy.session, agy.cwd, agy.shellCwd], ["git push", "c-1", cwd, path.join(cwd, "scripts")]);
   const oc = normalizePayload({ sessionID: "ses_1", cwd, args: { command: "git push" }, output: { output: "", metadata: { exit: 0 } } });
   assert.deepEqual([oc.command, oc.session, oc.succeeded], ["git push", "ses_1", true]);
+  const grok = (exit_code, tool_input = {}) => normalizePayload({ session_id: "g-1", cwd, tool_name: "run_terminal_command", tool_input: { command: "git push", ...tool_input }, tool_response: { type: "Bash", exit_code, output_for_prompt: "" } }).succeeded;
+  assert.deepEqual([grok(0), grok(1), grok(0, { is_background: true })], [true, false, false]);
   assert.match(normalizePayload({ session_id: "../../evil" }).session, /^[0-9a-f]{32}$/);
   assert.deepEqual(formatOutput("stop", "claude", "m"), { decision: "block", reason: "m" });
   assert.deepEqual(formatOutput("stop", "codex", "m"), { decision: "block", reason: "m" });

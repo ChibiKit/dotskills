@@ -106,6 +106,23 @@ export function syncHookFiles({ root, hooksDir, names, dry }) {
     .map(([, to]) => to);
 }
 
+/** Grok CLI 의 홈(GROK_HOME → ~/.grok). config.toml 은 읽지도 쓰지도 않는다. 사용자의 MCP 등록이 거기에 있다. */
+export const grokHome = ({ home = os.homedir(), env = process.env } = {}) => (env.GROK_HOME ? path.resolve(env.GROK_HOME) : path.join(home, ".grok"));
+/** Grok 은 hooks/ 의 모든 *.json 을 읽는다. 이 파일 하나만 쓰므로 사용자의 다른 훅 파일은 건드리지 않는다. */
+export const grokHooksFile = (options) => path.join(grokHome(options), "hooks", "dotskills.json");
+
+/**
+ * Grok 훅 파일에서 nameOf 가 알아보는 훅을 events({ 이벤트: 묶음들 })로 바꾼다. 나머지 훅은 그대로 둔다.
+ * @returns {string|null} 바꾼 파일. 바꿀 것이 없으면 null
+ */
+export function placeGrokHooks({ home, env, dry, events, nameOf }) {
+  const file = grokHooksFile({ home, env }), value = readJsonOrEmpty(file);
+  if (!value) throw new Error(`JSON 파싱 실패: ${file}`);
+  if (!value.hooks || typeof value.hooks !== "object") value.hooks = {};
+  for (const [event, wanted] of Object.entries(events)) value.hooks[event] = placeHooks(value.hooks[event], wanted, nameOf);
+  return writeJsonIfChanged(file, value, dry) ? file : null;
+}
+
 /**
  * Antigravity 전역 설정 디렉토리(환경변수 → 표준 ~/.gemini/config)를 탐색한다.
  * (agy-customizations/SKILL.md 기준 전역 설정 위치는 ~/.gemini/config)

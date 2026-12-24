@@ -1,4 +1,4 @@
-// 끄면 네 호스트와 모든 Codex 홈에서 훅이 정말 멈추는지, Codex 홈이 여럿이어도 설치 한 번으로 맞춰지는지 본다. 임시 홈에서 돈다.
+// 끄면 다섯 호스트와 모든 Codex 홈에서 훅이 정말 멈추는지, Codex 홈이 여럿이어도 설치 한 번으로 맞춰지는지 본다. 임시 홈에서 돈다.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -33,6 +33,7 @@ function sandbox(run) {
   write(path.join(home, ".claude", "settings.json"), "{}");
   write(path.join(home, ".gemini", "config", "hooks.json"), "{}");
   write(path.join(home, ".config", "opencode", "opencode.json"), "{}");
+  write(path.join(home, ".grok", "config.toml"), '[mcp_servers.other]\ncommand = "other"\n');
   write(path.join(codex, "config.toml"), MARKET);
   const account = accountHome(path.join(home, ...APP_DATA), codex);
   // 홈 밖의 앱 폴더. 임시 홈에서 도는 설치기가 건드리면 안 된다.
@@ -53,11 +54,11 @@ function sandbox(run) {
 /** 그 플러그인이 아직 도는 자리. 비어 있어야 정말 꺼진 것이다. */
 function active(name, { home, codex, account }) {
   const found = [], marks = [`/skills/${name}/`, `plugins/${name}`, `opencode/${name}`, ...(name === "maintenance" ? ["push-worktree-cleanup", "secreview-worktree-cleanup"] : []), ...(name === "gortex" ? ["mcp_servers.gortex", '"gortex":'] : [])];
-  const configs = [[".claude", "settings.json"], [".claude.json"], [".gemini", "config", "hooks.json"], [".gemini", "config", "mcp_config.json"], [".config", "opencode", "opencode.json"]].map((parts) => path.join(home, ...parts));
+  const configs = [[".claude", "settings.json"], [".claude.json"], [".gemini", "config", "hooks.json"], [".gemini", "config", "mcp_config.json"], [".config", "opencode", "opencode.json"], [".grok", "hooks", "dotskills.json"]].map((parts) => path.join(home, ...parts));
   for (const file of [...configs, ...[codex, account].flatMap((dir) => [path.join(dir, "hooks.json"), path.join(dir, "config.toml")])]) for (const mark of marks) if (read(file).replaceAll("\\\\", "/").includes(mark)) found.push(`${file} ${mark}`);
   for (const dir of [codex, account]) if (enabledCodexPlugins(dir).includes(name)) found.push(`${dir} plugin`);
   if (JSON.parse(read(configs[0])).enabledPlugins?.[`${name}@dotskills`]) found.push("claude marketplace");
-  for (const host of [[".claude"], [".codex"], [".gemini", "config"], [".config", "opencode"]]) for (const file of ["SKILL.md", ".claude-plugin/plugin.json", "hooks/hooks.json"]) if (fs.existsSync(path.join(home, ...host, "skills", name, file))) found.push(`${host.join("/")} ${file}`);
+  for (const host of [[".claude"], [".codex"], [".gemini", "config"], [".config", "opencode"], [".grok"]]) for (const file of ["SKILL.md", ".claude-plugin/plugin.json", "hooks/hooks.json"]) if (fs.existsSync(path.join(home, ...host, "skills", name, file))) found.push(`${host.join("/")} ${file}`);
   return found.map((line) => line.replace(home, "~"));
 }
 /** 시험용 엔진은 실행되지 않아 doctor 의 종료 코드는 보지 않는다. */

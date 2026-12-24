@@ -1,5 +1,5 @@
 /**
- * 저장소 `skills/<name>/` 를 단일 원본으로 삼는 "독립(standalone) 스킬"을 4개 호스트의
+ * 저장소 `skills/<name>/` 를 단일 원본으로 삼는 "독립(standalone) 스킬"을 다섯 호스트의
  * 스킬 디렉터리로 배치하는 공용 엔진이다. task-observer·humanizer-ko 처럼 외부 출처를
  * 경량 재작성한 스킬이 이 엔진을 공유한다(각 스킬은 얇은 래퍼로 skillName 만 넘긴다):
  *
@@ -7,6 +7,7 @@
  *   - Codex        : ~/.codex/skills/<name>
  *   - Antigravity  : <AGY/ANTIGRAVITY/GEMINI_CONFIG_DIR|~/.gemini/config>/skills/<name>
  *   - OpenCode     : ~/.config/opencode/skills/<name>
+ *   - Grok CLI     : <GROK_HOME|~/.grok>/skills/<name>
  *
  * Claude·Codex·OpenCode 는 저장소의 기존 스킬 배치 규약(install.mjs 의 addSkill)과 똑같이
  * 홈 기준으로 해석한다 — 스킬 배치는 CLAUDE_HOME·CODEX_HOME 을 보지 않고 `~/.claude`·
@@ -20,7 +21,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { copyAside, disabledDir, discoverAgyConfigDirs } from "./hook-files.mjs";
+import { copyAside, disabledDir, discoverAgyConfigDirs, grokHome } from "./hook-files.mjs";
 import { ALL_HOSTS } from "./machine.mjs";
 
 const SKIP_DIR = new Set([".git", "node_modules"]);
@@ -81,7 +82,7 @@ function syncTree(srcDir, destDir, { dry, isOwned, keep }) {
 }
 
 /**
- * 저장소 `skills/<skillName>/` 를 4개 호스트로 배치한다.
+ * 저장소 `skills/<skillName>/` 를 다섯 호스트로 배치한다.
  * @param {{skillName:string, root:string, home?:string, env?:NodeJS.ProcessEnv, dry?:boolean, isOwned?:(file:string)=>boolean}} opts isOwned 를 주지 않으면 아무것도 지우지 않는다
  * @returns {{ok:boolean, notes:string[], targets:{host:string,dest:string,written:number,removed:number}[], replaced:string[]}} replaced 는 원래 있던 것을 남겨 두고 덮어쓴 파일
  */
@@ -116,6 +117,7 @@ export function installStandaloneSkill({
     ["codex", path.join(home, ".codex", "skills")],
     ["opencode", path.join(home, ".config", "opencode", "skills")],
     ...agyDirs.map(dir => ["antigravity", path.join(dir, "skills")]),
+    ["grok", path.join(grokHome({ home, env }), "skills")],
   ].filter(([host]) => hosts.includes(host));
 
   for (const [host, skillsRoot] of hostRoots) {

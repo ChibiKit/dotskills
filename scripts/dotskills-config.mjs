@@ -27,7 +27,7 @@ const SCHEMA_FILES = [path.join(HERE, "dotskills-config.v1.json"), path.join(HER
 export const DEFAULTS = Object.freeze({
   version: 1,
   language: { messages: "auto", replies: "auto" },
-  hosts: { claude: "auto", codex: "auto", antigravity: "auto", opencode: "auto" },
+  hosts: { claude: "auto", codex: "auto", antigravity: "auto", opencode: "auto", grok: "auto" },
   enabledPlugins: {},
   localPlugins: [],
   protectedPaths: [],

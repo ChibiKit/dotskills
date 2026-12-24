@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dotskillsHome, loadConfig, readUserConfig, resolvePortablePath, saveHomePlugin, saveUserConfig } from "./dotskills-config.mjs";
+import { grokHooksFile, readJsonOrEmpty } from "./lib/hook-files.mjs";
 import { confineHostEnv } from "./lib/hostless-env.mjs";
 import { detectMachine, findCommand, writeMachine } from "./lib/machine.mjs";
 import { disablePlugins, otherHomes, readManifest, removeOwned, restoreRegistrations } from "./lib/ownership.mjs";
@@ -102,6 +103,14 @@ function doctor(args) {
   else {
     const gone = manifest.files.filter((item) => !fs.existsSync(item.path));
     add(gone.length ? "warn" : "ok", "install", gone.length ? `설치한 파일 ${gone.length}개가 없습니다. dotskills install 로 다시 놓으십시오` : `파일 ${manifest.files.length}개`);
+  }
+  if (hosts.includes("grok") && manifest) {
+    const file = grokHooksFile({ env, home }), value = readJsonOrEmpty(file);
+    const commands = Object.values(value?.hooks ?? {}).flat().flatMap((group) => group?.hooks ?? []).map((hook) => String(hook?.command ?? ""));
+    const gone = commands.flatMap((command) => [...command.matchAll(/"([^"]+\.(?:mjs|json))"/g)].map((match) => match[1])).filter((script) => !fs.existsSync(script));
+    if (!value) add("fail", "grok hooks", `JSON 을 읽지 못했습니다: ${file}`);
+    else if (!commands.length) add("warn", "grok hooks", `등록된 훅이 없습니다(${file}). dotskills install 을 실행하십시오`);
+    else add(gone.length ? "warn" : "ok", "grok hooks", gone.length ? `훅이 부르는 파일이 없습니다: ${gone[0]}. dotskills install 로 다시 놓으십시오` : `훅 ${commands.length}개. 대화형 세션에서는 /hooks-trust 로 폴더를 신뢰해야 돕니다`);
   }
   const saved = loadConfig({ env, home }).config.enabledPlugins;
   for (const [name, { enabled, reason, plugin }] of resolvePlugins({ registry, config, env, home })) {

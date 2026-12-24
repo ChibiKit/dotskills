@@ -1,9 +1,9 @@
 /**
- * plugin-hooks-install — 플러그인 폴더의 hooks/hooks.json(Claude 형식) 하나를 네 호스트에 등록한다.
+ * plugin-hooks-install — 플러그인 폴더의 hooks/hooks.json(Claude 형식) 하나를 다섯 호스트에 등록한다.
  *
- * 결정 기억은 <DOTSKILLS_HOME>/decision-memory 의 사본 하나를 네 호스트가 함께 부른다.
+ * 결정 기억은 <DOTSKILLS_HOME>/decision-memory 의 사본 하나를 모든 호스트가 함께 부른다.
  * 로컬 플러그인은 호스트마다 놓인 스킬 폴더의 사본을 부른다. Claude 는 그 폴더의 훅을 스스로 읽으므로 등록하지 않는다.
- * Antigravity 와 OpenCode 는 형식이 달라 hook-bridge.mjs 를 거친다.
+ * Antigravity·OpenCode·Grok 은 형식이나 도구 이름이 달라 hook-bridge.mjs 를 거친다.
  *
  * 명령 글만으로는 누가 적은 훅인지 알 수 없으므로, 적은 명령을 records 로 돌려주고 다음 설치에서 recorded 로 받아 그 자리만 바꾸거나 뺀다.
  */
@@ -13,12 +13,14 @@ import path from "node:path";
 import { dotskillsHome, pathKey } from "../dotskills-config.mjs";
 import { commandGroups, timeoutOf } from "../hook-bridge.mjs";
 import { codexHomes, disableCodexPlugins, hasCodexPlugin } from "./codex-homes.mjs";
-import { discoverAgyConfigDirs, openCodePluginKey, placeHooks, readJsonOrEmpty, syncFile, withOpenCodePlugin, writeJsonIfChanged } from "./hook-files.mjs";
+import { discoverAgyConfigDirs, grokHome, grokHooksFile, openCodePluginKey, placeHooks, readJsonOrEmpty, syncFile, withOpenCodePlugin, writeJsonIfChanged } from "./hook-files.mjs";
 import { ALL_HOSTS } from "./machine.mjs";
 
 const DECISIONS = "decision-memory";
 // 결정 훅이 볼 도구만 적어, 읽기 도구마다 프로세스를 띄우지 않는다.
 const AGY_GATED = "run_command|write_to_file|replace_file_content|multi_replace_file_content";
+// Grok 은 Claude 의 도구 이름을 자기 것으로 바꿔 견준다. write 는 이름표에 없어 따로 적는다.
+const GROK_GATED = "Edit|Write|write|MultiEdit|NotebookEdit|Task|Bash";
 const slash = (file) => file.replaceAll("\\", "/");
 export const bridgeFile = (dotHome) => path.join(dotHome, "hooks", "hook-bridge.mjs");
 /** OpenCode plugins/ 에 만드는 폴더 이름. 사용자가 손으로 만든 같은 이름의 플러그인과 겹치지 않게 앞에 붙인다. */
@@ -122,7 +124,7 @@ export function installPluginHooks({ root, home = os.homedir(), env = process.en
   const installOne = ({ name, dir: source, local = false }) => {
     let declared, hooks, skipped;
     try { ({ declared, hooks, skipped } = readHooks(source)); } catch (error) { ok = false; notes.push(`오류: ${name} 의 hooks.json 을 읽지 못했습니다: ${error.message}`); return; }
-    if (skipped.length) notes.push(`알림: ${name} 의 훅 가운데 명령이 아닌 것은 Codex·Antigravity·OpenCode 에 옮기지 않습니다: ${skipped.join(", ")}`);
+    if (skipped.length) notes.push(`알림: ${name} 의 훅 가운데 명령이 아닌 것은 Codex·Antigravity·OpenCode·Grok 에 옮기지 않습니다: ${skipped.join(", ")}`);
     // 옮길 훅이 없어도 끝까지 간다. 전에 등록한 것을 빼야 한다.
     const any = Object.keys(hooks).length > 0, plugin = { name, local };
     const at = (skills) => (local ? path.join(skills, name) : path.join(dotHome, DECISIONS));
@@ -152,15 +154,30 @@ export function installPluginHooks({ root, home = os.homedir(), env = process.en
       codexCommands.push(...register(plugin, `Codex ${name} 훅 등록`, path.join(dir, "hooks.json"), nested(entriesFor(hooks, skill, journal(journalDir)), skill)));
     }
 
-    const needsBridge = any && (hosts.includes("antigravity") || hosts.includes("opencode"));
+    const needsBridge = any && (["antigravity", "opencode", "grok"].some((host) => hosts.includes(host)));
     try { if (needsBridge && syncFile(path.join(root, "scripts", "hook-bridge.mjs"), bridge, dry)) notes.push(`훅 다리 갱신: ${bridge}`); }
     catch (error) { ok = false; notes.push(`오류: 훅 다리를 놓지 못했습니다(${bridge}): ${error.message}`); return; }
+
+    // 안쪽 훅의 시간 상한보다 조금 길게 잡아, 다리가 먼저 끊기지 않게 한다.
+    const outerTimeout = (from) => 5 + Math.max(...hooks[from].flatMap((group) => group.hooks).map(timeoutOf));
+
+    if (hosts.includes("grok")) {
+      const skill = at(path.join(grokHome({ home, env }), "skills")), file = slash(path.join(skill, "hooks", "hooks.json"));
+      const group = (event, { timeout = outerTimeout(event), matcher } = {}) => [{ ...(matcher && { matcher }), hooks: [{ type: "command", command: `node "${slash(bridge)}" grok ${event} "${file}"`, timeout }] }];
+      const saved = ["SessionStart", "UserPromptSubmit", "PostCompact"].filter((event) => hooks[event]);
+      const wanted = {
+        ...Object.fromEntries([...saved, ...(hooks.Stop ? ["Stop"] : [])].map((event) => [event, group(event)])),
+        ...(hooks.PreToolUse && { PreToolUse: group("PreToolUse", { matcher: local ? "*" : GROK_GATED }) }),
+        // 위 세 이벤트의 글은 Grok 이 버린다. 다리가 적어 두었다가 다음 도구 결과에 붙인다.
+        ...(saved.length && { PostToolUse: group("PostToolUse", { matcher: "*", timeout: 5 }) }),
+      };
+      register(plugin, `Grok ${name} 훅 등록`, grokHooksFile({ home, env }), nested(wanted, skill));
+    }
 
     for (const dir of hosts.includes("antigravity") ? discoverAgyConfigDirs({ home, env }) : []) {
       if (!fs.existsSync(dir) && !fs.existsSync(path.dirname(dir))) continue;
       const file = slash(path.join(at(path.join(dir, "skills")), "hooks", "hooks.json"));
-      // 안쪽 훅의 시간 상한보다 조금 길게 잡아, 다리가 먼저 끊기지 않게 한다.
-      const handler = (event, from) => ({ type: "command", command: `node "${slash(bridge)}" antigravity ${event} "${file}"`, timeout: 5 + Math.max(...hooks[from].flatMap((group) => group.hooks).map(timeoutOf)) });
+      const handler = (event, from) => ({ type: "command", command: `node "${slash(bridge)}" antigravity ${event} "${file}"`, timeout: outerTimeout(from) });
       const events = {
         ...(hooks.SessionStart && { SessionStart: [handler("SessionStart", "SessionStart")] }),
         ...(hooks.UserPromptSubmit && { PreInvocation: [handler("PreInvocation", "UserPromptSubmit")] }),

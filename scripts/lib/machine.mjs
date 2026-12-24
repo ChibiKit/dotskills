@@ -3,11 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { dotskillsHome, writeJsonAtomic } from "../dotskills-config.mjs";
-import { discoverAgyConfigDirs } from "./hook-files.mjs";
+import { discoverAgyConfigDirs, grokHome } from "./hook-files.mjs";
 import { commonRepositoryRoot } from "../protect-marker.mjs";
 import { defaultScanRoots, gitRootCommit, listDrives, walkFolders } from "./protect-discover.mjs";
 
-export const ALL_HOSTS = ["claude", "codex", "antigravity", "opencode"];
+export const ALL_HOSTS = ["claude", "codex", "antigravity", "opencode", "grok"];
 
 export function findCommand(bin, { env = process.env, extraDirs = [] } = {}) {
   const exts = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
@@ -28,6 +28,7 @@ export function detectHosts({ home = os.homedir(), env = process.env } = {}) {
     codex: has(["CODEX_HOME"], path.join(home, ".codex"), "codex"),
     antigravity: has(["AGY_CONFIG_DIR", "ANTIGRAVITY_CONFIG_DIR", "GEMINI_CONFIG_DIR"], path.join(home, ".gemini"), "agy"),
     opencode: has(["OPENCODE_CONFIG_DIR"], path.join(home, ".config", "opencode"), "opencode"),
+    grok: has(["GROK_HOME"], grokHome({ home, env }), "grok"),
   };
 }
 

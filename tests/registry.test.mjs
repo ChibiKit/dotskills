@@ -7,7 +7,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS } from "../scripts/dotskills-config.mjs";
-import { detectMachine, readMachine, writeMachine } from "../scripts/lib/machine.mjs";
+import { detectHosts, detectMachine, readMachine, writeMachine } from "../scripts/lib/machine.mjs";
 import { CORE_COMMANDS, loadLocalPlugins, loadRegistry, missingRequirements, resolveHosts, resolvePlugins } from "../scripts/lib/registry.mjs";
 import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
 
@@ -47,12 +47,25 @@ test("auto 는 필요한 실행 파일이나 키가 있을 때만 켠다", () =>
 }));
 
 test("호스트는 감지한 것만 쓰고, 설정과 --host 가 이긴다", () => {
-  const detected = { claude: true, codex: false, antigravity: false, opencode: false };
+  const detected = { claude: true, codex: false, antigravity: false, opencode: false, grok: false };
   assert.deepEqual(resolveHosts({ config: config(), detected }), ["claude"]);
   assert.deepEqual(resolveHosts({ config: config({ hosts: { claude: false, codex: true } }), detected }), ["codex"]);
   assert.deepEqual(resolveHosts({ config: config(), only: ["opencode"], detected }), ["opencode"]);
+  assert.deepEqual(resolveHosts({ config: config(), only: ["grok"], detected }), ["grok"]);
   assert.throws(() => resolveHosts({ config: config(), only: ["nope"], detected }), /nope/);
 });
+
+test("Grok 은 환경변수·설정 폴더·실행 파일 어느 것으로든 감지한다", () => withHome((home) => {
+  const found = (env) => detectHosts({ home, env: { PATH: "", ...env } }).grok;
+  assert.equal(found({}), false);
+  assert.equal(found({ GROK_HOME: path.join(home, "elsewhere") }), true);
+  const bin = path.join(home, "bin");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, process.platform === "win32" ? "grok.exe" : "grok"), "");
+  assert.equal(found({ PATH: bin }), true);
+  fs.mkdirSync(path.join(home, ".grok"));
+  assert.equal(found({}), true);
+}));
 
 test("로컬 플러그인은 코어 플러그인과 명령을 덮지 못한다", () => withHome((home) => {
   const place = (name, spec) => {
@@ -98,7 +111,7 @@ test("PC 감지: 값을 하드코딩하지 않고, 연결 워크트리는 저장
   const machine = detectMachine(options);
   assert.equal(machine.memoryBytes, os.totalmem());
   assert.equal(machine.os.platform, process.platform);
-  assert.deepEqual(machine.hosts, { claude: false, codex: false, antigravity: false, opencode: false });
+  assert.deepEqual(machine.hosts, { claude: false, codex: false, antigravity: false, opencode: false, grok: false });
   assert.deepEqual(machine.repositories, [{ path: repo, rootCommit: git(repo, "rev-parse", "HEAD") }]);
   const file = writeMachine(machine, options);
   assert.deepEqual(readMachine(options), machine);

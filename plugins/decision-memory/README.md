@@ -57,7 +57,7 @@ dm supersede --old 171 --by 172
 
 ## 훅 (`hooks/hooks.json`)
 
-설치기가 Claude Code, Codex, Antigravity, OpenCode에 등록한다. 뒤의 두 호스트는 `scripts/hook-bridge.mjs`가 형식을 바꿔 준다.
+설치기가 Claude Code, Codex, Antigravity, OpenCode, Grok CLI에 등록한다. 뒤의 세 호스트는 `scripts/hook-bridge.mjs`가 형식을 바꿔 준다.
 
 | 이벤트 | 하는 일 |
 |---|---|
@@ -70,6 +70,7 @@ dm supersede --old 171 --by 172
 - 기록 여부는 대화가 아니라 DB의 새 번호로 확인한다. 그래서 같은 때 다른 세션이 같은 프로젝트에 남긴 기록도 센다. 다른 프로젝트 DB에 남긴 기록은 세지 않는다.
 - 세션 상태는 `<DOTSKILLS_HOME|~/.dotskills>/state/decision-memory/sessions/`에 14일 동안 둔다. 프롬프트 원문은 저장하지 않는다.
 - Antigravity에는 압축 이벤트가 없어 압축 뒤에 다시 싣지 못한다.
+- Grok CLI는 SessionStart·UserPromptSubmit·PostCompact가 낸 글을 버린다. 다리가 `state/grok-context/`에 적어 두었다가 다음 도구 결과에 붙인다. 도구를 쓰지 않는 턴에는 전하지 못하고 그다음 도구 결과까지 남는다.
 - Codex 회차 작업자(`DUALTRACK_CODEX=1`)와 백지 검수 작업자에게는 돌지 않는다.
 - 훅이 실패하면 막지 않고 지나간다.
 

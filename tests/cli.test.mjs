@@ -153,7 +153,7 @@ test("임시 홈에서 돌면 홈 밖을 가리키는 호스트 환경변수를 
     fs.writeFileSync(path.join(env[name], "hooks.json"), "{}\n");
   }
   const before = tree(outside);
-  for (const args of [["install", "--host", "claude,codex,antigravity,opencode"], ["doctor", "--json"], ["disable", "jev"], ["uninstall"]]) {
+  for (const args of [["install", "--host", "claude,codex,antigravity,opencode,grok"], ["doctor", "--json"], ["disable", "jev"], ["uninstall"]]) {
     const r = cli(...args);
     assert.deepEqual(tree(outside), before, `${args[0]} 이 홈 밖을 고쳤다`);
     for (const name of vars) assert.ok(r.out.includes(name), `${args[0]}: 쓰지 않은 변수를 알린다(${name})`);

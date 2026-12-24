@@ -35,7 +35,7 @@
   규약대로 LF 로 정규화).
 - **상시 감시 없음**: 원본과 마찬가지로 `SessionStart` 훅·매 턴 주입을 쓰지 않는 온디맨드
   스킬이다. dotskills 의 다른 상시 스킬과 중복되지 않게 상시 활성화 블록을 넣지 않는다.
-- **배치**: dotskills 설치기가 4개 호스트(Claude·Codex·Antigravity·OpenCode)의 스킬
+- **배치**: dotskills 설치기가 5개 호스트(Claude·Codex·Antigravity·OpenCode·Grok)의 스킬
   디렉터리로 민다(`scripts/lib/humanizer-ko-install.mjs`).
 
 ## 재배포 시

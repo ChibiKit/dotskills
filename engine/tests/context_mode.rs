@@ -780,6 +780,64 @@ fn opencode_and_antigravity_return_overwrite_result() {
     );
 }
 
+fn grok_payload(tool: &str, input: serde_json::Value, response: serde_json::Value) -> String {
+    json!({
+        "hook_event_name": "PostToolUse", "session_id": "g-1", "cwd": "/work",
+        "tool_name": tool, "tool_input": input, "tool_response": response
+    })
+    .to_string()
+}
+
+#[test]
+fn grok_replaces_shell_and_fetch_output_with_a_string() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("context.db");
+    let big = "line output sample\n".repeat(300);
+    let run = json!({ "command": "cargo test" });
+    let shell = |extra: serde_json::Value| {
+        let mut value = json!({ "type": "Bash", "command": "cargo test", "exit_code": 101, "output_for_prompt": big, "truncated": false, "output_file": "" });
+        value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        value
+    };
+    let updated = |payload: &str| {
+        let out = hook::process_hook(payload, Some("grok"), &db, 1024, 48);
+        out["hookSpecificOutput"]["updatedToolOutput"].as_str().map(str::to_string)
+    };
+
+    let text = updated(&grok_payload("run_terminal_command", run.clone(), shell(json!({})))).unwrap();
+    assert!(text.starts_with("exit code: 101\n") && text.contains("run_id: r_"), "{text}");
+    assert!(text.len() < big.len());
+    let cut = updated(&grok_payload("run_terminal_command", run.clone(), shell(json!({ "truncated": true, "output_file": "/tmp/full.log" })))).unwrap();
+    assert!(cut.contains("full output: /tmp/full.log\n"), "{cut}");
+    // 128 KiB를 넘는 결과는 문자열로 온다.
+    assert!(updated(&grok_payload("run_terminal_cmd", run, json!(big))).is_some());
+    assert!(updated(&grok_payload("web_fetch", json!({ "url": "https://example.com" }), json!({ "url": "https://example.com", "content": big }))).is_some());
+    assert_eq!(store::stats(&db).unwrap().total_runs, 4);
+}
+
+#[test]
+fn grok_keeps_original_when_replacement_is_unsafe() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("context.db");
+    let big = "line output sample\n".repeat(300);
+    let shell = |command: &str, response: serde_json::Value| grok_payload("run_terminal_command", json!({ "command": command }), response);
+    let mut child: serde_json::Value = serde_json::from_str(&grok_payload("web_fetch", json!({ "url": "https://example.com" }), json!({ "content": big }))).unwrap();
+    child["agent_id"] = json!("a1");
+    for payload in [
+        shell("cat src/main.rs", json!({ "output_for_prompt": big })),
+        shell("Get-Content src/main.rs", json!({ "output_for_prompt": big })),
+        shell("cargo test", json!({ "output_for_prompt": "short" })),
+        shell("cargo test", json!({ "unknown_field": big })),
+        shell("cargo test", serde_json::Value::Null),
+        grok_payload("read_file", json!({ "file_path": "a" }), json!(big)),
+        grok_payload("server__tool", json!({}), json!(big)),
+        child.to_string(),
+    ] {
+        assert_eq!(hook::process_hook(&payload, Some("grok"), &db, 1024, 48), json!({}), "{payload:.120}");
+    }
+    assert!(!db.exists(), "바꾸지 않은 출력은 저장하지 않는다");
+}
+
 #[test]
 fn prune_removes_old_runs_and_truncates_wal() {
     let dir = TempDir::new().unwrap();

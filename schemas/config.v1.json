@@ -28,7 +28,8 @@
         "claude": { "$ref": "#/$defs/switch" },
         "codex": { "$ref": "#/$defs/switch" },
         "antigravity": { "$ref": "#/$defs/switch" },
-        "opencode": { "$ref": "#/$defs/switch" }
+        "opencode": { "$ref": "#/$defs/switch" },
+        "grok": { "$ref": "#/$defs/switch" }
       }
     },
     "enabledPlugins": { "type": "object", "additionalProperties": { "$ref": "#/$defs/switch" } },

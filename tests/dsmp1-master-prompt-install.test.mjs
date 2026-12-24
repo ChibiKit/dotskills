@@ -1,7 +1,7 @@
 // master-prompt 2단 배포 시험: 임시 HOME 에 설치해
-//  1층 — 4개 호스트 글로벌 지시문(CLAUDE.md·AGENTS.md·GEMINI.md·OpenCode AGENTS.md)에
+//  1층 — 5개 호스트 글로벌 지시문(CLAUDE.md·AGENTS.md·GEMINI.md·OpenCode AGENTS.md·Grok AGENTS.md)에
 //         핵심 6원칙 마커 블록 삽입·기존 내용/다른 마커 블록 보존·재실행 멱등·dry-run,
-//  2층 — 4개 호스트 skills/master-prompt/SKILL.md 배치,
+//  2층 — 5개 호스트 skills/master-prompt/SKILL.md 배치,
 //  웹 — <DOTSKILLS_HOME>/MASTER_PROMPT.md 영문 정본 동기화
 // 를 확인한다.
 import test from "node:test";
@@ -38,6 +38,7 @@ const globalFiles = home => ({
   codex: path.join(home, ".codex", "AGENTS.md"),
   antigravity: path.join(home, ".gemini", "GEMINI.md"),
   opencode: path.join(home, ".config", "opencode", "AGENTS.md"),
+  grok: path.join(home, ".grok", "AGENTS.md"),
 });
 
 // 2층 스킬 디렉터리(환경변수 없이 홈 기준).
@@ -46,6 +47,7 @@ const skillDirs = home => ({
   codex: path.join(home, ".codex", "skills", "master-prompt"),
   antigravity: path.join(home, ".gemini", "config", "skills", "master-prompt"),
   opencode: path.join(home, ".config", "opencode", "skills", "master-prompt"),
+  grok: path.join(home, ".grok", "skills", "master-prompt"),
 });
 
 const webFile = home => path.join(home, ".dotskills", "MASTER_PROMPT.md");
@@ -84,7 +86,7 @@ test("dry-run 은 1층·2층·웹 어디에도 쓰지 않는다", () => {
   assert.equal(fs.existsSync(webFile(home)), false);
 });
 
-test("1층: 4개 호스트 글로벌 지시문에 핵심 6원칙 블록이 생긴다", () => {
+test("1층: 5개 호스트 글로벌 지시문에 핵심 6원칙 블록이 생긴다", () => {
   const home = freshHome("tier1");
   const res = run(home);
   assert.equal(res.ok, true, res.notes.join("\n"));
@@ -112,12 +114,12 @@ test("1층: 기존 사용자 내용과 다른 마커 블록(censor_unlock)을 �
   assert.ok(t.includes("censor_unlock-prevention v4"), "censor_unlock 블록 소실");
 });
 
-test("2층: 4개 호스트에 master-prompt 스킬이 원본과 같게 배치된다", () => {
+test("2층: 5개 호스트에 master-prompt 스킬이 원본과 같게 배치된다", () => {
   const home = freshHome("tier2");
   const res = run(home);
   assert.equal(res.ok, true, res.notes.join("\n"));
   const hosts = new Set(res.skill.targets.map(t => t.host));
-  for (const h of ["claude", "codex", "antigravity", "opencode"]) assert.ok(hosts.has(h), `호스트 누락: ${h}`);
+  for (const h of ["claude", "codex", "antigravity", "opencode", "grok"]) assert.ok(hosts.has(h), `호스트 누락: ${h}`);
   const src = fs.readFileSync(SKILL_SRC);
   for (const [host, d] of Object.entries(skillDirs(home))) {
     const dst = path.join(d, "SKILL.md");
@@ -159,7 +161,7 @@ const SEC_END = "<!-- END dotskills-security -->";
 const MEM_BEGIN = "<!-- BEGIN dotskills-memory -->";
 const MEM_END = "<!-- END dotskills-memory -->";
 
-test("공통 블록: 보안·기억 블록이 4개 호스트 전역 파일에 생긴다", () => {
+test("공통 블록: 보안·기억 블록이 5개 호스트 전역 파일에 생긴다", () => {
   const home = freshHome("common");
   run(home);
   for (const file of Object.values(globalFiles(home))) {
@@ -194,6 +196,7 @@ test("기억 블록 작성자 이름이 호스트별로 치환된다", () => {
   assert.equal(agentOf(files.codex), "codex");
   assert.equal(agentOf(files.antigravity), "agy");
   assert.equal(agentOf(files.opencode), "opencode");
+  assert.equal(agentOf(files.grok), "grok");
   // 치환 토큰이 남으면 안 된다.
   for (const file of Object.values(files)) assert.doesNotMatch(fs.readFileSync(file, "utf8"), /\{\{AGENT\}\}/);
 });
@@ -266,7 +269,7 @@ test("공통 블록 멱등: upsertCommonBlocks 재적용은 같은 문자열", (
 const NG_BEGIN = "<!-- BEGIN dotskills-noguess -->";
 const NG_END = "<!-- END dotskills-noguess -->";
 
-test("짐작 금지 정본 블록이 4개 호스트에 생기고, 거짓 '강제 훅' 문구가 없다", () => {
+test("짐작 금지 정본 블록이 5개 호스트에 생기고, 거짓 '강제 훅' 문구가 없다", () => {
   const home = freshHome("noguess");
   run(home);
   for (const file of Object.values(globalFiles(home))) {

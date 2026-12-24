@@ -5,15 +5,16 @@
  * 이 모듈은 그 하나의 원본에서 세 가지 산출물을 만든다. 정본 본문을 다른 곳에 또 적지
  * 않는다(한 사실은 한 곳 — SKILL.md 에서 frontmatter 만 떼면 웹 복붙본이 된다).
  *
- *   1층(상시 주입)  : 4개 호스트의 글로벌 지시문 파일에 핵심 6원칙을 마커 기반 멱등
+ *   1층(상시 주입)  : 다섯 호스트의 글로벌 지시문 파일에 핵심 6원칙을 마커 기반 멱등
  *                     블록으로 최상단에 배치·갱신한다. 기존 사용자 내용과 다른 마커
  *                     블록(예: censor_unlock-prevention)은 건드리지 않는다.
  *       - Claude Code  : ~/.claude/CLAUDE.md
  *       - Codex        : ~/.codex/AGENTS.md
  *       - Antigravity  : ~/.gemini/GEMINI.md
  *       - OpenCode     : ~/.config/opencode/AGENTS.md
+ *       - Grok CLI     : <GROK_HOME|~/.grok>/AGENTS.md
  *   2층(온디맨드)   : `skills/master-prompt/` 를 공용 엔진 installStandaloneSkill 로
- *                     4개 호스트의 skills/ 로 배치한다(task-observer·humanizer-ko 와 동일).
+ *                     다섯 호스트의 skills/ 로 배치한다(task-observer·humanizer-ko 와 동일).
  *   웹 복붙본        : <DOTSKILLS_HOME|~/.dotskills>/MASTER_PROMPT.md 에 영문 정본
  *                     단일 파일을 멱등 동기화한다(ChatGPT/Claude/Gemini 웹 UI 복붙용).
  *
@@ -24,6 +25,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadLocalState } from "../dotskills-config.mjs";
+import { grokHome } from "./hook-files.mjs";
 import { ALL_HOSTS } from "./machine.mjs";
 import { installStandaloneSkill } from "./standalone-skill-install.mjs";
 
@@ -32,7 +34,7 @@ const BEGIN = "<!-- BEGIN dotskills-master-principles -->";
 const END = "<!-- END dotskills-master-principles -->";
 
 // ---- 공통 전역 규칙 단일 원천 ----------------------------------------------
-// 기존엔 하드코딩·내부환경·기억 규칙이 네 호스트 파일에 손으로 복붙돼 drift 가 생겼다
+// 기존엔 하드코딩·내부환경·기억 규칙이 호스트마다 파일에 손으로 복붙돼 drift 가 생겼다
 // (감사 결과: 육안검수·짐작 블록은 Codex 에 없고, 한국어 블록은 세 벌로 관리됨).
 // 여기서 보안·기억 두 블록을 하나의 원천에서 마커 기반으로 멱등 생성·주입한다.
 // 절대어("예외 없음")는 보안·비밀·하드코딩 방지에만 둔다. 일반 규칙은 근거가 있으면
@@ -73,7 +75,7 @@ const NOGUESS_BODY = [
 ].join("\n");
 
 // 호스트별 worklog 작성자 이름.
-const HOST_AGENT = { claude: "claude", codex: "codex", antigravity: "agy", opencode: "opencode" };
+const HOST_AGENT = { claude: "claude", codex: "codex", antigravity: "agy", opencode: "opencode", grok: "grok" };
 
 // 손으로 복붙된 비마커 섹션 중 이 두 블록이 대체하는 것들의 정확한 헤딩.
 // 헤딩이 정확히 일치할 때만 흡수한다(사용자가 헤딩을 바꿨으면 보존).
@@ -214,11 +216,12 @@ export function removeCommonBlocks(content) {
 }
 
 /** 호스트별 전역 지시문 파일. */
-export const globalInstructionFiles = (home) => [
+export const globalInstructionFiles = ({ home, env }) => [
   ["claude", path.join(home, ".claude", "CLAUDE.md")],
   ["codex", path.join(home, ".codex", "AGENTS.md")],
   ["antigravity", path.join(home, ".gemini", "GEMINI.md")],
   ["opencode", path.join(home, ".config", "opencode", "AGENTS.md")],
+  ["grok", path.join(grokHome({ home, env }), "AGENTS.md")],
 ];
 
 /** SKILL.md 에서 frontmatter 를 떼어 영문 정본 본문만 남긴다(웹 복붙본·단일 원본). */
@@ -258,8 +261,8 @@ export function installMasterPrompt({
     };
   }
 
-  // ---- 1층: 4개 호스트 글로벌 지시문 파일에 핵심 6원칙 블록 삽입·갱신 ----
-  const globalFiles = globalInstructionFiles(home).filter(([host]) => hosts.includes(host));
+  // ---- 1층: 다섯 호스트 글로벌 지시문 파일에 핵심 6원칙 블록 삽입·갱신 ----
+  const globalFiles = globalInstructionFiles({ home, env }).filter(([host]) => hosts.includes(host));
   const pruneHeadings = pruneProjectRules ? loadLocalState({ env, home }).projectRuleHeadings : [];
   const tier1 = [];
   for (const [host, file] of globalFiles) {
@@ -284,7 +287,7 @@ export function installMasterPrompt({
     }
   }
 
-  // ---- 2층: 온디맨드 스킬을 4개 호스트 skills/ 로 배치(공용 엔진 재사용) ----
+  // ---- 2층: 온디맨드 스킬을 다섯 호스트 skills/ 로 배치(공용 엔진 재사용) ----
   const skill = installStandaloneSkill({ skillName: SKILL_NAME, root, home, env, dry, hosts, isOwned });
   if (!skill.ok) ok = false;
   for (const line of skill.notes) notes.push(line);

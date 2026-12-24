@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { dotskillsHome } from "../dotskills-config.mjs";
 import { codexHomes, hasCodexPlugin } from "./codex-homes.mjs";
-import { discoverAgyConfigDirs, hookNameIn, placeHooks, readJsonOrEmpty, writeJsonIfChanged } from "./hook-files.mjs";
+import { discoverAgyConfigDirs, grokHome, hookNameIn, placeGrokHooks, placeHooks, readJsonOrEmpty, syncFile, writeJsonIfChanged } from "./hook-files.mjs";
 import { ALL_HOSTS, findCommand } from "./machine.mjs";
 
 export { discoverAgyConfigDirs };
@@ -33,7 +34,7 @@ function syncDirRecursive(src, dst, dry) {
 }
 
 /**
- * jev 난이도 가드·verify-harness·blind-audit 의 훅을 Antigravity·Codex 에 비파괴 병합 등록한다.
+ * jev 난이도 가드·verify-harness·blind-audit 의 훅을 Antigravity·Codex·Grok 에 비파괴 병합 등록한다.
  * plugins 에 든 것만 등록하고, 하나가 빠져도 나머지는 등록한다.
  * 설치된 호스트의 훅 등록에 실패하거나 위치를 못 찾으면 ok: false 를 반환한다.
  */
@@ -165,6 +166,26 @@ export function installTierGuardHooks({ root, home = os.homedir(), env = process
       }
     } catch (e) {
       notes.push(`오류: Codex 훅 등록 실패(${codexHooksPath}): ${e?.message || e}`);
+      ok = false;
+    }
+  }
+
+  // 3) Grok: 도구 이름과 입력 칸이 달라 훅 다리를 거친다.
+  if (hosts.includes("grok")) {
+    try {
+      const slash = (file) => file.replace(/\\/g, "/"), bridge = path.join(dotskillsHome({ home, env }), "hooks", "hook-bridge.mjs");
+      syncFile(path.join(root, "scripts", "hook-bridge.mjs"), bridge, dry);
+      // jev 의 하위 에이전트 검사는 Claude 모델 이름을 견주므로 Antigravity 처럼 셸만 본다.
+      const guards = [["jev", jevSrc, "Bash"], ["verify-harness", vhSrc, "Edit|Write|write|MultiEdit|NotebookEdit|Bash"], ["blind-audit", baSrc, "Bash"]].filter(([, src]) => src);
+      const wanted = guards.map(([name, src, matcher]) => {
+        const dest = path.join(grokHome({ home, env }), "skills", name), updated = syncDirRecursive(src, dest, dry);
+        if (updated) notes.push(`Grok ${name} 스킬 갱신: ${updated}개 파일`);
+        return { matcher, hooks: [{ type: "command", command: `node "${slash(bridge)}" grok PreToolUse "${slash(path.join(dest, "hooks", "hooks.json"))}"`, timeout: 10 }] };
+      });
+      const file = placeGrokHooks({ home, env, dry, events: { PreToolUse: wanted }, nameOf: hookNameIn(guards.map(([name]) => `${name}/hooks/hooks.json`)) });
+      if (file) notes.push(`Grok 가드 훅 등록: ${file}`);
+    } catch (e) {
+      notes.push(`오류: Grok 가드 훅 등록 실패: ${e?.message || e}`);
       ok = false;
     }
   }

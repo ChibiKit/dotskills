@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 /**
- * hook-bridge — Claude 형식의 hooks/hooks.json 하나를 Antigravity 와 OpenCode 에서도 돌린다.
+ * hook-bridge — Claude 형식의 hooks/hooks.json 하나를 Antigravity·OpenCode·Grok 에서도 돌린다.
  *
- * Claude 와 Codex 는 이 형식을 그대로 읽는다. 두 호스트는 이벤트 이름과 입출력이 달라서 이 파일이 사이에서 바꿔 준다.
+ * Claude 와 Codex 는 이 형식을 그대로 읽는다. 나머지는 이벤트·도구 이름이나 입출력이 달라서 이 파일이 사이에서 바꿔 준다.
  * 설치기가 <DOTSKILLS_HOME>/hooks/ 에 놓는다. 다른 파일을 불러오지 않으므로 혼자 돌아간다.
  *
  *   node hook-bridge.mjs antigravity <SessionStart|PreInvocation|PreToolUse|Stop> <hooks.json>
+ *   node hook-bridge.mjs grok <SessionStart|UserPromptSubmit|PreToolUse|PostToolUse|PostCompact|Stop> <hooks.json>
  *   import { openCodePlugin } from ".../hook-bridge.mjs"
  */
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -41,7 +44,7 @@ export function commandGroups(value) {
 function runCommand({ command, ...hook }, root, payload, node) {
   return new Promise((resolve) => {
     const line = command.replaceAll("${CLAUDE_PLUGIN_ROOT}", root), direct = NODE_COMMAND.exec(line);
-    const options = { stdio: "pipe", windowsHide: true, env: { ...process.env, CLAUDE_PLUGIN_ROOT: root } };
+    const options = { stdio: "pipe", windowsHide: true, env: { ...process.env, CLAUDE_PLUGIN_ROOT: root, DOTSKILLS_HOOK_BRIDGE: "1" } };
     // 셸을 거치면 시간이 지나 끊을 때 셸만 죽고 훅은 남는다. node 한 줄이면 바로 띄운다.
     const child = direct ? spawn(node, [direct[1], ...words(direct[2])], options) : spawn(line, { ...options, shell: true });
     let stdout = "", stderr = "";
@@ -130,6 +133,91 @@ export async function antigravity(event, hooksFile, input) {
     if (input.terminationReason && input.terminationReason !== "NO_TOOL_CALL") return {};
     const { block } = await runHooks(hooksFile, "Stop", { ...base, stop_hook_active: input.continuationActive === true, last_assistant_message: lastAnswer(input.transcriptPath) });
     return block ? { decision: "continue", reason: block } : {};
+  }
+  return {};
+}
+
+// ── Grok CLI ────────────────────────────────────────────────
+
+const GROK_TOOLS = {
+  run_terminal_command: "Bash", run_terminal_cmd: "Bash", Shell: "Bash", spawn_subagent: "Task",
+  search_replace: "Edit", hashline_edit: "Edit", StrReplace: "Edit", write: "Write", EditNotebook: "NotebookEdit",
+  read_file: "Read", hashline_read: "Read", grep: "Grep", hashline_grep: "Grep", list_dir: "LS", web_fetch: "WebFetch", web_search: "WebSearch",
+};
+// Grok 은 additionalContext 를 10,000자에서 자른다.
+const GROK_CONTEXT_CHARS = 9_800;
+const GROK_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
+
+/** 아직 모델에게 전하지 못한 글들. 세션·하위 에이전트·플러그인마다 파일 하나다. */
+function grokPending({ session_id: session, agent_id: agent = "" }, hooksFile) {
+  const dir = path.join(process.env.DOTSKILLS_HOME || path.join(os.homedir(), ".dotskills"), "state", "grok-context");
+  const file = path.join(dir, `${createHash("sha256").update(JSON.stringify([session, agent, hooksFile])).digest("hex").slice(0, 24)}.json`);
+  const read = (from) => { try { const value = JSON.parse(fs.readFileSync(from, "utf8")); return Array.isArray(value) ? value : []; } catch { return []; } };
+  return {
+    add(blocks) {
+      const next = [...new Set([...read(file), ...blocks.filter(Boolean)])], temp = `${file}.${process.pid}.tmp`;
+      if (!session || !next.length) return;
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(temp, JSON.stringify(next));
+      fs.renameSync(temp, file);
+    },
+    /** 꺼내면서 지운다. 도구 여러 개가 함께 끝나도 이름을 먼저 바꾼 하나만 가져간다. */
+    take() {
+      const taken = `${file}.${process.pid}.taken`;
+      try { fs.renameSync(file, taken); } catch { return []; }
+      try { return read(taken); } finally { fs.rmSync(taken, { force: true }); }
+    },
+    removeOld(now = Date.now()) {
+      for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+        try { if (now - fs.statSync(path.join(dir, name)).mtimeMs > GROK_KEEP_MS) fs.rmSync(path.join(dir, name)); } catch { /* 다른 세션이 먼저 지웠다. */ }
+      }
+    },
+  };
+}
+
+/**
+ * Grok 의 입력을 받아 그 이벤트의 출력을 돌려준다.
+ * Grok 은 SessionStart·UserPromptSubmit·PostCompact 가 낸 글을 버린다. 적어 두었다가 바로 다음 도구 결과(PostToolUse)에 붙인다.
+ */
+export async function grok(event, hooksFile, input) {
+  const agent = input.agent_id ?? input.agentId;
+  const base = { session_id: input.session_id ?? input.sessionId, cwd: input.cwd ?? input.workspaceRoot, ...(agent && { agent_id: agent }) };
+  const pending = grokPending(base, hooksFile), specific = (value) => ({ hookSpecificOutput: { hookEventName: event, ...value } });
+  if (event === "SessionStart" || event === "PostCompact") {
+    if (event === "SessionStart") pending.removeOld();
+    const { context, block } = await runHooks(hooksFile, event, { ...base, ...(event === "SessionStart" && { source: input.source === "load" ? "resume" : "startup" }) });
+    pending.add([context, block]);
+    return {};
+  }
+  if (event === "UserPromptSubmit") {
+    const { context, block } = await runHooks(hooksFile, event, { ...base, prompt: input.prompt ?? "" });
+    if (block) return { decision: "block", reason: block };
+    pending.add([context]);
+    return {};
+  }
+  if (event === "PreToolUse") {
+    const name = input.tool_name ?? input.toolName, args = input.tool_input ?? input.toolInput ?? {};
+    const file = args.file_path ?? args.filePath ?? args.path ?? args.target_notebook, content = args.content ?? args.contents;
+    const { context, block } = await runHooks(hooksFile, event, {
+      ...base, tool_name: GROK_TOOLS[name] ?? name,
+      tool_input: { ...args, ...(file !== undefined && { file_path: file }), ...(content !== undefined && { content }) },
+    });
+    if (block) return specific({ permissionDecision: "deny", permissionDecisionReason: block });
+    return context ? specific({ additionalContext: context }) : {};
+  }
+  if (event === "PostToolUse") {
+    const all = pending.take().join("\n\n");
+    // 한 번에 다 못 전하면 줄 끝에서 자르고, 나머지는 그다음 도구 결과에 붙인다.
+    const cut = all.length <= GROK_CONTEXT_CHARS ? all.length : all.lastIndexOf("\n", GROK_CONTEXT_CHARS) + 1 || GROK_CONTEXT_CHARS;
+    const text = all.slice(0, cut).trim();
+    pending.add([all.slice(cut).trim()]);
+    return text ? specific({ additionalContext: text }) : {};
+  }
+  if (event === "Stop") {
+    // 세션이 끝날 때도 한 번 더 온다. 그때는 이어서 시킬 수 없다.
+    if (input.reason && input.reason !== "end_turn") return {};
+    const { block } = await runHooks(hooksFile, event, { ...base, stop_hook_active: (input.stop_hook_active ?? input.stopHookActive) === true, last_assistant_message: input.last_assistant_message ?? input.lastAssistantMessage ?? "" });
+    return block ? { decision: "block", reason: block } : {};
   }
   return {};
 }
@@ -260,7 +348,8 @@ if (isMain()) {
   let output = {};
   try {
     const [host, event, hooksFile] = process.argv.slice(2);
-    if (host === "antigravity") output = await antigravity(event, hooksFile, JSON.parse(fs.readFileSync(0, "utf8")));
+    const handle = { antigravity, grok }[host];
+    if (handle) output = await handle(event, hooksFile, JSON.parse(fs.readFileSync(0, "utf8")));
   } catch { output = {}; }
   // 시간이 지난 훅이 살아 있어도 기다리지 않는다. 출력이 끝난 뒤에 나간다.
   process.stdout.write(JSON.stringify(output), () => process.exit(0));

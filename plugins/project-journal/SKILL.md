@@ -249,7 +249,7 @@ codex plugin add project-journal@dotskills
 
 ## 공통 일간 업무일지 (`worklog`)
 
-Claude Code · Codex · Antigravity(Agy) · OpenCode 가 함께 보는 날짜별 업무일지는 `~/.dotskills/worklog/YYYY-MM-DD.md` 에 둔다.
+Claude Code · Codex · Antigravity(Agy) · OpenCode · Grok CLI 가 함께 보는 날짜별 업무일지는 `~/.dotskills/worklog/YYYY-MM-DD.md` 에 둔다.
 
 ```bash
 W=~/.claude/skills/project-journal/scripts/worklog.mjs

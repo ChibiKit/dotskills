@@ -10,7 +10,7 @@
  * 사용법:
  *   node worklog.mjs build [--date YYYY-MM-DD] [--days 1] [--roots <폴더,폴더>]
  *   node worklog.mjs recent [--days 3]
- *   node worklog.mjs append --text "..." [--agent claude|codex|agy|opencode] [--cwd <dir>] [--date YYYY-MM-DD]
+ *   node worklog.mjs append --text "..." [--agent claude|codex|agy|opencode|grok] [--cwd <dir>] [--date YYYY-MM-DD]
  */
 import fs from "node:fs";
 import os from "node:os";

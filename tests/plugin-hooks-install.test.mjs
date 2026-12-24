@@ -1,4 +1,4 @@
-// 결정 훅과 로컬 플러그인(예: korean-reply)의 훅이 네 호스트에서 한 번씩만 도는지, 임시 홈에 설치한 결과를 실제로 돌려 본다.
+// 결정 훅과 로컬 플러그인(예: korean-reply)의 훅이 네 호스트(Grok 은 grok-host.test.mjs)에서 한 번씩만 도는지, 임시 홈에 설치한 결과를 실제로 돌려 본다.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

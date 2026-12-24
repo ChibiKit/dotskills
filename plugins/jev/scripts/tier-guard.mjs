@@ -251,8 +251,10 @@ export function inferHostFromPayload(payload, env = process.env) {
     return null;
   }
 
-  // 2) Claude / Codex: snake_case tool_name + tool_input 구조
+  // 2) Claude / Codex / Grok: snake_case tool_name + tool_input 구조
   if (typeof payload.tool_name === "string") {
+    // Grok 은 모든 훅에 이 변수를 준다. 면제 대상이 아니므로 꾸며 넣어도 검사를 건너뛰지 못한다.
+    if (env?.GROK_HOOK_EVENT) return "grok";
     if (payload.transcriptPath !== undefined || payload.conversationId !== undefined) return null;
     if (typeof payload.transcript_path === "string" && payload.transcript_path.trim()) {
       const tp = payload.transcript_path;

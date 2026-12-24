@@ -21,6 +21,7 @@ const TARGET_PROC_NAMES = new Set([
   "codex", "codex.exe",
   "claude", "claude.exe",
   "opencode", "opencode.exe",
+  "grok", "grok.exe",
   "python", "python.exe",
   "python3", "python3.exe",
   "pythonw", "pythonw.exe",

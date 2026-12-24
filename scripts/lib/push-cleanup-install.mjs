@@ -1,12 +1,12 @@
 /**
- * push-cleanup-install — push-worktree-cleanup 훅(PostToolUse 자동 정리 + Stop 종료 차단)을 4개 호스트에 등록한다.
+ * push-cleanup-install — push-worktree-cleanup 훅(PostToolUse 자동 정리 + Stop 종료 차단)을 다섯 호스트에 등록한다.
  * 훅 파일은 <CLAUDE_HOME|~/.claude>/hooks 한 곳에 두고 모든 호스트가 그것을 부른다.
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { codexHomes } from "./codex-homes.mjs";
-import { discoverAgyConfigDirs, hookNameIn, readJsonOrEmpty, placeHooks, syncHookFiles, withOpenCodePlugin, writeJsonIfChanged } from "./hook-files.mjs";
+import { discoverAgyConfigDirs, hookNameIn, placeGrokHooks, readJsonOrEmpty, placeHooks, syncHookFiles, withOpenCodePlugin, writeJsonIfChanged } from "./hook-files.mjs";
 import { ALL_HOSTS } from "./machine.mjs";
 
 const HOOK_BASENAME = "push-worktree-cleanup.mjs";
@@ -191,6 +191,16 @@ export function installPushCleanupHooks({ root, home = os.homedir(), env = proce
       fail("OpenCode 플러그인 쓰기 실패", pluginDir, e);
     }
     update("OpenCode", openCodeCfg, (obj) => { obj.plugins = withOpenCodePlugin(obj.plugins, pluginDir); });
+  }
+
+  // 5) Grok
+  if (hosts.includes("grok")) {
+    try {
+      const file = placeGrokHooks({ home, env, dry, nameOf: hookNameIn([HOOK_BASENAME]), events: { PostToolUse: [{ matcher: "Bash", hooks: [handler("post", "grok")] }], Stop: [{ hooks: [handler("stop", "grok")] }] } });
+      if (file) notes.push(`Grok push-worktree-cleanup 등록: ${file}`);
+    } catch (e) {
+      fail("Grok 등록 실패", "hooks/dotskills.json", e);
+    }
   }
 
   return { notes, ok, hookDest };

@@ -66,6 +66,8 @@ export function removeOldStates(now = Date.now()) {
 export async function runHook(handle) {
   const emitWarning = process.emitWarning;
   process.emitWarning = (warning, ...rest) => String(warning).includes('SQLite is an experimental feature') || emitWarning.call(process, warning, ...rest);
+  // Grok 은 ~/.claude/settings.json 의 훅도 돌리는데, 거기서 낸 글은 버려진다. 다리를 거친 쪽만 일하게 한다.
+  if (process.env.GROK_HOOK_EVENT && !process.env.DOTSKILLS_HOOK_BRIDGE) return;
   try {
     const input = JSON.parse(fs.readFileSync(0, 'utf8'));
     if (!input || typeof input !== 'object' || input.source === 'poll_event') return;

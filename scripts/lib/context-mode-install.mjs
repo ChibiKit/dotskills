@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { codexHomes, hasCodexPlugin } from "./codex-homes.mjs";
-import { discoverAgyConfigDirs, hookNameIn, placeHooks, withOpenCodePlugin } from "./hook-files.mjs";
+import { discoverAgyConfigDirs, grokHome, hookNameIn, placeGrokHooks, placeHooks, withOpenCodePlugin } from "./hook-files.mjs";
 import { ALL_HOSTS } from "./machine.mjs";
 
 const OPENCODE_PLUGIN_NAME = "context-mode";
@@ -223,6 +223,20 @@ export function installContextModeHooks({ root, home = os.homedir(), env = proce
       }
     } catch (e) {
       notes.push(`오류: OpenCode context-mode 등록 실패(${openCodeCfgPath}): ${e?.message || e}`);
+      ok = false;
+    }
+  }
+
+  // 4) Grok — 결과를 문자열로 돌려주면 도구와 상관없이 모델이 보는 글이 바뀐다.
+  if (hosts.includes("grok")) {
+    try {
+      const dest = path.join(grokHome({ home, env }), "skills", "context-mode"), updated = syncDirRecursive(src, dest, dry);
+      if (updated) notes.push(`Grok context-mode 스킬 갱신: ${updated}개 파일`);
+      const command = `node "${path.join(dest, "hooks-handlers", "on-post-tool.mjs").replace(/\\/g, "/")}" --host grok`;
+      const file = placeGrokHooks({ home, env, dry, nameOf, events: { PostToolUse: [{ matcher: "Bash|WebFetch|web_fetch", hooks: [{ type: "command", command, timeout: 5 }] }] } });
+      if (file) notes.push(`Grok context-mode 훅 등록: ${file}`);
+    } catch (e) {
+      notes.push(`오류: Grok context-mode 등록 실패: ${e?.message || e}`);
       ok = false;
     }
   }

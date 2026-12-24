@@ -1,6 +1,6 @@
 ---
 name: context-mode
-description: 대형 명령 출력·테스트 로그·웹 페치를 로컬 SQLite FTS5/BM25에 저장합니다. Claude Code·OpenCode·Antigravity에서는 출력을 요약으로 바꾸고, Codex에서는 원문 옆에 요약을 덧붙입니다. 원문 확인이 필요할 때 `dotskills context search`로 조회하세요.
+description: 대형 명령 출력·테스트 로그·웹 페치를 로컬 SQLite FTS5/BM25에 저장합니다. Claude Code·OpenCode·Antigravity·Grok CLI에서는 출력을 요약으로 바꾸고, Codex에서는 원문 옆에 요약을 덧붙입니다. 원문 확인이 필요할 때 `dotskills context search`로 조회하세요.
 ---
 
 # context-mode
@@ -11,6 +11,7 @@ description: 대형 명령 출력·테스트 로그·웹 페치를 로컬 SQLite
 | --- | --- | --- |
 | Claude Code | `updatedToolOutput`으로 가장 큰 텍스트 필드(`stdout`·`stderr`, WebFetch는 `result`)만 요약으로 교체 | 실제 줄어든 바이트 |
 | OpenCode·Antigravity | `overwriteResult`로 출력 전체를 요약으로 교체 | 실제 줄어든 바이트 |
+| Grok CLI | `updatedToolOutput` 문자열로 셸·웹 페치 결과 전체를 종료 코드와 요약으로 교체 | 실제 줄어든 바이트 |
 | Codex | 원문은 그대로 두고 `additionalContext`로 요약을 덧붙임 | 0 |
 
 이전 버전(1.39.3 이하)이 남긴 기록은 교체 여부를 알 수 없어 절감 통계에서 뺍니다. 원문 검색은 그대로 됩니다.
@@ -21,6 +22,8 @@ Claude Code에서는 `Bash`·`PowerShell`·`WebFetch`만 다루며, 다음 경�
 - 파일 읽기(`cat`·`sed`·`head`·`tail`·`nl`·`awk`·`bat`·`Get-Content`·`gc`·`type`)와 `git diff`·`git show`·`git blame` 명령: 원문 보존을 위해 제외됩니다. `cargo test | tail`처럼 다른 명령의 출력을 거르는 경우는 요약합니다.
 - `persistedOutputPath` 키가 있는 출력(값이 `null`이어도 제외): Claude Code가 이미 전체를 파일로 저장하고 약 2KB 미리보기만 보냅니다. 전체 내용은 그 파일에서 읽으세요.
 - 하위 에이전트의 WebFetch: 셸이 없는 에이전트는 `run_id`로 원문을 찾을 수 없습니다.
+
+Grok CLI에서도 셸과 웹 페치만 다루고, 파일 읽기·diff 명령, 형식을 알 수 없는 출력, 하위 에이전트의 웹 페치는 원문을 그대로 둡니다.
 
 ## 콘텐츠 자동 판별 + 전용 압축기
 

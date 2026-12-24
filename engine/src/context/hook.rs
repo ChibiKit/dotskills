@@ -8,6 +8,7 @@ pub enum HostKind {
     Codex,
     Antigravity,
     OpenCode,
+    Grok,
 }
 
 pub struct HookInput {
@@ -57,6 +58,7 @@ fn is_target_tool(tool_name: &str) -> bool {
             | "shell_command"
             | "exec_command"
             | "run_command"
+            | "run_terminal_cmd"
             | "command_status"
             | "webfetch"
             | "web_fetch"
@@ -158,6 +160,43 @@ fn claude_replaceable_field(inp: &HookInput, cap_bytes: usize) -> Option<(&'stat
     texts.into_iter().max_by_key(|(_, text)| text.len())
 }
 
+/// Grok이 모델에게 보여 주는 글 가운데 요약으로 바꿔도 안전한 것. 없으면 원문을 그대로 둔다.
+///
+/// 셸 결과는 `output_for_prompt`, 웹 페치는 `content`에 그 글이 있다. 결과가 128 KiB를 넘으면
+/// 객체 대신 글 전체가 문자열로 온다. 그 밖의 모양은 무엇인지 모르므로 건드리지 않는다.
+fn grok_replaceable_text(inp: &HookInput, cap_bytes: usize) -> Option<&str> {
+    let is_fetch = inp.tool_name.to_ascii_lowercase().contains("fetch");
+    let field = if is_fetch { "content" } else { "output_for_prompt" };
+    let text = match &inp.tool_response {
+        Value::String(text) => text.as_str(),
+        response => response.get(field)?.as_str()?,
+    };
+    if text.len() <= cap_bytes {
+        return None;
+    }
+    // 웹 페치만 가진 하위 에이전트는 셸이 없어 run_id로 원문을 찾을 수 없다.
+    if is_fetch {
+        return (!inp.in_subagent).then_some(text);
+    }
+    // Windows에서는 PowerShell과 Git Bash 가운데 무엇으로 돌았는지 입력에 없다. 한쪽으로라도 파일을 읽으면 둔다.
+    let reads = |powershell| super::command::reads_source(&inp.command_or_target, powershell);
+    (!reads(false) && !reads(true)).then_some(text)
+}
+
+/// 요약하면서 잃으면 안 되는 셸 결과의 값. Grok은 `updatedToolOutput` 문자열로 결과 전체를 바꾼다.
+fn grok_result_note(response: &Value) -> String {
+    let mut note = String::new();
+    if let Some(code) = response.get("exit_code").and_then(Value::as_i64) {
+        note.push_str(&format!("exit code: {code}\n"));
+    }
+    if response.get("truncated").and_then(Value::as_bool) == Some(true) {
+        if let Some(file) = response.get("output_file").and_then(Value::as_str).filter(|f| !f.is_empty()) {
+            note.push_str(&format!("full output: {file}\n"));
+        }
+    }
+    note
+}
+
 pub fn parse_hook_input(raw: &str, host_override: Option<&str>) -> Option<HookInput> {
     let v: Value = serde_json::from_str(raw).ok()?;
     let obj = v.as_object()?;
@@ -168,6 +207,7 @@ pub fn parse_hook_input(raw: &str, host_override: Option<&str>) -> Option<HookIn
         Some("antigravity") | Some("agy") => HostKind::Antigravity,
         Some("codex") => HostKind::Codex,
         Some("claude") => HostKind::Claude,
+        Some("grok") => HostKind::Grok,
         _ if is_agy => HostKind::Antigravity,
         _ if obj.contains_key("sessionID") || obj.contains_key("callID") => HostKind::OpenCode,
         _ if obj.get("transcript_path").and_then(Value::as_str).is_some_and(|p| p.contains(".codex")) => HostKind::Codex,
@@ -247,20 +287,28 @@ pub fn process_hook(
     let text = match (&inp.host, claude_field) {
         (HostKind::Claude, Some((_, text))) => text,
         (HostKind::Claude, None) => return json!({}),
+        (HostKind::Grok, _) => match grok_replaceable_text(&inp, cap_bytes) {
+            Some(text) => text,
+            None => return json!({}),
+        },
         _ if inp.output_text.len() < cap_bytes => return json!({}),
         _ => inp.output_text.as_str(),
     };
 
     // 압축 요약을 먼저 만들어 실제 절감 바이트(원문 − 요약)를 정확히 기록한다.
     let cfg = super::compress::CompressConfig::from_env();
-    let run_id = store::new_run_id(&inp.tool_name, &inp.command_or_target, &inp.output_text);
-    let summary = super::compress::summarize(&run_id, text, &cfg);
+    let original = if inp.host == HostKind::Grok { text } else { inp.output_text.as_str() };
+    let run_id = store::new_run_id(&inp.tool_name, &inp.command_or_target, original);
+    let mut summary = super::compress::summarize(&run_id, text, &cfg);
+    if inp.host == HostKind::Grok {
+        summary.insert_str(0, &grok_result_note(&inp.tool_response));
+    }
     let saved_bytes = match inp.host {
         // additionalContext는 원문 옆에 덧붙을 뿐이라 줄어드는 양이 없다.
         HostKind::Codex => None,
         _ => Some(text.len().saturating_sub(summary.len())),
     };
-    if inp.host == HostKind::Claude && saved_bytes == Some(0) {
+    if matches!(inp.host, HostKind::Claude | HostKind::Grok) && saved_bytes == Some(0) {
         return json!({});
     }
 
@@ -272,12 +320,13 @@ pub fn process_hook(
             HostKind::Codex => "codex",
             HostKind::Antigravity => "antigravity",
             HostKind::OpenCode => "opencode",
+            HostKind::Grok => "grok",
         },
         &inp.tool_name,
         &inp.command_or_target,
         &inp.cwd,
         &inp.session_id,
-        &inp.output_text,
+        original,
         saved_bytes,
         max_age_hours,
     ) else {
@@ -302,6 +351,12 @@ pub fn process_hook(
                 }
             })
         }
+        HostKind::Grok => json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "updatedToolOutput": summary
+            }
+        }),
         HostKind::Codex => json!({
             "hookSpecificOutput": {
                 "hookEventName": "PostToolUse",
