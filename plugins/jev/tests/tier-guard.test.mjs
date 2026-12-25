@@ -398,6 +398,50 @@ test("tier-guard-install: agy 환경변수·표준 위치(~/.gemini/config)와 C
   }
 });
 
+test("worker-start: Claude 워커는 Claude effort 와 비교하고 [1m] 표시는 모델 비교에서 뺀다", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tg-claude-effort-"));
+  try {
+    const cacheFile = path.join(tmp, "jev-model-cache.json");
+    fs.writeFileSync(cacheFile, JSON.stringify({
+      updatedAt: new Date().toISOString(),
+      agy: { high: "gemini-4-neon-high", xhigh: "gemini-4-neon-xhigh" },
+      openai: { luna: "gpt-6-luna", sol: "gpt-6.2-sol", astra: "gpt-6.3-astra" },
+      claude: { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-6", opus: "claude-opus-5-6", fable: "claude-fable-5-2", top: "claude-fable-5-2" },
+    }));
+    const env = { ...process.env, DOTSKILLS_HOME: tmp, JEV_MODEL_CACHE_FILE: cacheFile, JEV_MODEL_AUTO_REFRESH: "0", TYPESAFE_API_KEY: "", OPENAI_API_KEY: "" };
+    for (const [id, tier] of [["std1", "standard"], ["hv1", "heavy"], ["lt1", "light"]]) {
+      const r = spawnSync(process.execPath, [JEV_CLI, "tier", "--task", id, "--root", tmp, "--state", `tier: ${tier}`], { env, encoding: "utf8" });
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+    }
+    // claudeEffort 가 없던 옛 기록
+    saveTierRecord({ taskId: "old1", cwd: tmp, tier: "standard", model: "gpt-6.3-astra", effort: "low", claudeModel: "claude-sonnet-5-6" }, { dotHome: tmp });
+
+    const denied = args => checkToolDispatch({
+      tool_name: "Bash", cwd: tmp, transcript_path: path.join(tmp, ".claude", "projects", "e.jsonl"),
+      tool_input: { command: `orca orchestration worker-start ${args}` },
+    }, { dotHome: tmp }).deny;
+
+    // standard 는 Codex low / Claude medium 으로 서로 다르다
+    assert.equal(denied("--task std1 --agent claude --model claude-sonnet-5-6 --effort medium"), false);
+    assert.equal(denied("--task std1 --agent claude --model claude-sonnet-5-6 --effort low"), true);
+    assert.equal(denied("--task std1 --agent codex --model gpt-6.3-astra --effort low"), false);
+    assert.equal(denied("--task std1 --agent codex --model gpt-6.3-astra --effort medium"), true);
+    // light 의 Claude(haiku)에는 정한 effort 가 없다
+    assert.equal(denied("--task lt1 --agent claude --model haiku"), false);
+    // 컨텍스트 표시가 붙어도 같은 모델이고, 하위 모델·옛 버전은 여전히 막는다
+    assert.equal(denied("--task hv1 --agent claude --model opus[1m] --effort medium"), false);
+    assert.equal(denied("--task hv1 --agent claude --model 'claude-opus-5-6[1m]' --effort medium"), false);
+    assert.equal(denied("--task hv1 --agent claude --model haiku[1m]"), true);
+    assert.equal(denied("--task hv1 --agent claude --model claude-opus-4-8[1m]"), true);
+    assert.equal(denied("--task hv1 --agent claude --model [1m]"), true);
+    // 옛 기록은 종전처럼 effort 로 비교한다
+    assert.equal(denied("--task old1 --agent claude --model sonnet --effort low"), false);
+    assert.equal(denied("--task old1 --agent claude --model sonnet --effort high"), true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("보안검수(--security-audit / tier: security-audit): 승급 사다리 없이 최상위 모델을 직배정하고 tier-guard 를 통과한다", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tg-secaudit-"));
   try {

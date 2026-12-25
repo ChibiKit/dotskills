@@ -404,7 +404,7 @@ test("tier on the Decisions backend keeps TIER_MAP semantics", async () => {
     assert.equal(r.json.backend, "decisions");
     assert.equal(r.json.confidence, 0.92);
     assert.deepEqual(r.json.codex, { model: "gpt-6.3-astra", effort: "low" });
-    assert.deepEqual(r.json.claude, { model: "sonnet" });
+    assert.deepEqual(r.json.claude, { model: "sonnet", effort: "medium" });
 
     conf = 0.5;
     const low = await runCli(["tier", "--state", "작은 기능 추가"], decEnv(s.url));

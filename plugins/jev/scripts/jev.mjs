@@ -85,11 +85,19 @@ export const TIER_MAP = {
     "astra-xhigh":  { family: "astra", effort: "xhigh" },
   },
   // Claude 는 구현 에이전트의 model 로 옮긴다 (Agent 도구의 model 값). "opus" 는 Opus 계열 별칭이다.
-  // critical 도 opus 다 — 사용자 결정.
+  // critical 도 opus 다 — 사용자 결정. Opus 는 medium 이 기본이고, 실패해서 승급한 뒤에만 high·xhigh 로 올린다.
+  // haiku 에는 effort 를 정하지 않는다.
   claude: {
-    light: { model: "haiku" }, "light-high": { model: "haiku" }, standard: { model: "sonnet" }, heavy: { model: "opus" }, critical: { model: "opus" },
-    "sol-high": { model: "opus" }, "sol-xhigh": { model: "opus" },
-    "astra-medium": { model: "opus" }, "astra-high": { model: "opus" }, "astra-xhigh": { model: "opus" },
+    light:          { model: "haiku" },
+    "light-high":   { model: "haiku" },
+    standard:       { model: "sonnet", effort: "medium" },
+    heavy:          { model: "opus",   effort: "medium" },
+    critical:       { model: "opus",   effort: "medium" },
+    "astra-medium": { model: "opus",   effort: "medium" },
+    "sol-high":     { model: "opus",   effort: "high" },
+    "sol-xhigh":    { model: "opus",   effort: "high" },
+    "astra-high":   { model: "opus",   effort: "high" },
+    "astra-xhigh":  { model: "opus",   effort: "xhigh" },
   },
 };
 
@@ -561,6 +569,7 @@ async function main() {
           model: codex.model,
           effort: codex.effort,
           claudeModel: claude?.model || null,
+          claudeEffort: claude?.effort || null,
           agyModel: agy?.model || null,
           source: r.source,
           reason: r.warning || r.limited || r.capped || r.source,

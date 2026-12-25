@@ -69,7 +69,7 @@ export function readTierRecords(cwd = process.cwd(), opts = {}) {
   return { file, records: data.records && typeof data.records === "object" ? data.records : data };
 }
 
-export function saveTierRecord({ taskId, cwd = process.cwd(), kind = "tier", tier, model = null, effort = null, claudeModel = null, agyModel = null, source = "jev", reason = "" }, opts = {}) {
+export function saveTierRecord({ taskId, cwd = process.cwd(), kind = "tier", tier, model = null, effort = null, claudeModel = null, claudeEffort, agyModel = null, source = "jev", reason = "" }, opts = {}) {
   if (!taskId || !String(taskId).trim()) return null;
   const id = String(taskId).trim();
   const { file, records } = readTierRecords(cwd, opts);
@@ -81,6 +81,7 @@ export function saveTierRecord({ taskId, cwd = process.cwd(), kind = "tier", tie
     model,
     effort,
     claudeModel,
+    claudeEffort,   // undefined 면 저장되지 않는다(Claude effort 를 정하지 않는 review-tier 기록)
     agyModel,
     source,
     reason: String(reason || "").slice(0, 200),
@@ -158,8 +159,10 @@ function cmpVerArr(a, b) {
 function modelMatches(actual, expected) {
   if (!expected) return true;
   if (!actual) return false;
-  const a = String(actual).toLowerCase();
-  const e = String(expected).toLowerCase();
+  // "opus[1m]" 의 대괄호는 컨텍스트 크기 표시라 모델 비교에서 뺀다.
+  const a = String(actual).toLowerCase().replace(/\[[^\]]*\]$/, "");
+  const e = String(expected).toLowerCase().replace(/\[[^\]]*\]$/, "");
+  if (!a) return false;
   if (a === e || a.includes(e) || e.includes(a)) return true;
   // 산정 등급 이상 상위 Claude 모델(예: opus → claude-fable-5-2, 또는 같은 계열 상위 버전)은 허용한다.
   const ca = parseClaudeRankAndVer(a);
@@ -464,7 +467,10 @@ function effortMatches(actual, expected, tier) {
         reason: `[난이도 가드] 보안검수(${rec.tier}) Codex 워커는 astra 계열 모델만 허용됩니다: '${parsedArgs.model}'.`,
       };
     }
-    const expectedEffort = (isAgy && rec.tier === "security-audit") ? "xhigh" : rec.effort;
+    // rec.effort 는 Codex 값이다. Claude 워커는 claudeEffort 와 비교하고, 그 값이 없는 옛 기록만 rec.effort 로 본다.
+    const expectedEffort = (isAgy && rec.tier === "security-audit")
+      ? "xhigh"
+      : (parsedArgs.agent === "claude" && rec.claudeEffort !== undefined) ? rec.claudeEffort : rec.effort;
     if (parsedArgs.effort && expectedEffort && !effortMatches(parsedArgs.effort, expectedEffort, rec.tier)) {
       return {
         deny: true,

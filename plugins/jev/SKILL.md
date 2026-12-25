@@ -30,7 +30,7 @@ node $J ask    --questions q.json --state-file s.txt   # 여러 질문을 한 �
 |---|---|
 | `TYPESAFE_API_KEY` 있음 | Jev (TypeSafe) — 지금까지와 같음 |
 | 없고 `OPENAI_API_KEY` 있음 | [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions) `POST /v1/decisions` |
-| 둘 다 없음 | exit 3 (`tier` 는 키가 없어도 standard 로 떨어지고 exit 0) |
+| 둘 다 없음 | exit 3 (`tier` 는 `tier:` 선언·보안검수가 아니면 오류를 내고 exit 1) |
 | `JEV_BACKEND=jev\|decisions` | 그쪽으로 강제. 그 키가 없으면 exit 3, 값이 틀리면 exit 2 |
 
 `node $J check` 가 `{key, backend, model, endpoint}` 를 보여 준다. Decisions 환경변수:
@@ -107,10 +107,37 @@ Jev 백엔드가 **크레딧 부족**으로 실패하고 `OPENAI_API_KEY` 가 �
 node $J tier --state-file spec.md
 ```
 
-명세를 `light / standard / heavy / critical` 로 가르고 호스트별 설정을 함께 돌려준다. Codex 는
-모델과 reasoning effort(사용자 2026-11-18: light gpt-6-luna medium / standard gpt-6.2-sol low / heavy gpt-6.2-sol medium / critical gpt-6.2-sol high),
-Claude 는 구현 에이전트 모델(haiku / sonnet / opus / opus, opus 는 Opus 5.6 · sonnet 은 Sonnet 5.6)이다. 등급이 호스트와 무관하므로 Codex 토큰이 떨어져 Claude 로 역전해도 같은 등급이
-이어진다. 등급 질문의 선택지 설명은 `TIER_CRITERIA`에 있다.
+명세를 `light / standard / heavy / critical` 로 가르고 호스트별 모델과 추론 강도(effort)를 함께 돌려준다.
+둘은 따로 정한다. 등급은 호스트와 무관하므로 Codex 한도가 떨어져 Claude 로 옮겨도 이어진다. 표의 원본은
+`jev.mjs` 의 `TIER_MAP`·`SECURITY_AUDIT_MAP` 이고, 선택지 설명은 `TIER_CRITERIA` 에 있다.
+
+| 등급 | Codex | Claude | 맞는 일 |
+|---|---|---|---|
+| light | luna medium | Haiku | 기계적인 작은 수정 |
+| light-high | luna high | Haiku | light 재시도 |
+| standard | astra low | Sonnet 5.6 medium | 일반 구현 |
+| heavy | astra medium | Opus 5.6 medium | 여러 모듈에 걸친 구현 |
+| critical | astra medium | Opus 5.6 medium | 위험한 구현 |
+| astra-medium | astra medium | Opus 5.6 medium | critical 재시도 |
+| sol-high · sol-xhigh · astra-high | astra high | Opus 5.6 high | 이어지는 재시도 |
+| astra-xhigh | astra xhigh | Opus 5.6 xhigh | 마지막 단계 |
+| `--security-audit` | astra high | Fable 5.2 high | 보안검수 |
+
+Jev 가 고르는 첫 등급은 light·standard·heavy·critical 넷뿐이다. 실패하면 표 순서대로 한 단계씩 올라가 끝에서
+멈춘다(`nextTier`, `TIER_LADDER`). 등급 이름은 식별자일 뿐 모델이나 effort 를 뜻하지 않는다.
+**Opus 5.6 은 medium 이 기본이고** 재시도에서만 high 이상으로 올린다. 표에는 계열만 정해 두고 버전은 모델 캐시에서
+읽으므로, 위 버전은 2026-12-25 기준이다. `jev-models.json` 으로 등급을 덮어쓸 때는 `{"model":"opus","effort":"medium"}`
+처럼 effort 도 적는다. 빠뜨리면 그 등급의 Claude effort 는 정하지 않은 것으로 본다.
+
+### Claude 모델 가용성
+
+- **Fable 5.2**: 2026-12-25 에 Claude Code CLI 로 `claude-fable-5-2` 를 한 번 호출해 정상 응답을 확인했다. 한 계정에서 확인한
+  결과이며 다른 요금제·지역에서도 된다는 뜻은 아니다. Orca 워커로 띄우는 것은 확인하지 않았다.
+- **jev 는 모델을 호출해 보지 않는다.** 보안검수에는 캐시에 있는 Claude 계열 가운데 가장 높은 것을 고른다. 목록에 있어도
+  실제 호출은 거부될 수 있고, 그때 다른 모델로 자동으로 바꾸지 않는다.
+- **쓸 수 없을 때**: `JEV_CLAUDE_TOP_MODEL=claude-opus-5-6` 으로 보안검수 모델을 바꾸고 등급을 다시 산정한다. 이때는
+  Fable 이 아니라 Opus 로 검수했다고 보고에 적는다.
+- Claude Code 의 `opus[1m]` 같은 컨텍스트 표시는 난이도 가드가 모델 비교에서 뺀다.
 
 `tier(state, options)`는 `files`가 배열이거나 `size`가 `true`이거나 `extra`가 문자열일 때 옵션 모드로 동작한다.
 코드 펜스 밖의 독립된 `tier:` 선언(예: `tier: critical`)을 먼저 적용한다. 선언이 없고 변경 경로의 낱말이 `criticalByPath()` 규칙에
@@ -120,22 +147,21 @@ Claude 는 구현 에이전트 모델(haiku / sonnet / opus / opus, opus 는 Opu
 
 `extra`를 넘겼고 첫 확신이 0.5 미만이면 `state` 뒤에 `extra`를 붙여 한 번 되묻는다.
 둘째 확신이 0.5 이상이면 그 답에 같은 등급 규칙을 적용한다. 둘째 확신이 0.5 미만이거나 호출이 실패하면
-`standard`를 반환한다. `size: true`일 때는 같은 요청에서 작업 크기를 0~3 단계로 묻는다. 유효한 정수
+오류를 낸다. `size: true`일 때는 같은 요청에서 작업 크기를 0~3 단계로 묻는다. 유효한 정수
 답이 없으면 `size`는 `null`이며 크기는 등급에 영향을 주지 않는다.
 
 기존 호출 방식에서는 `JEV_TIER_MIN_CONF`가 `lowConfidence` 표시와 `critical` 제한에 쓰인다. 옵션 모드에서는
 확신 표시에만 쓰인다. 값은 앞뒤 공백을 제외한 0~1의 십진 표기이며 기본값은 0.8이다. 모델 판단이 필요한 경우
-키가 없거나 첫 호출이 실패하거나 첫 등급 답의 형식이 틀리면 `standard`로 돌아간다.
+키가 없거나 첫 호출이 실패하거나 첫 등급 답의 형식이 틀리면 오류를 내고(CLI 는 exit 1) 등급을 지어내지 않는다.
+이때는 다시 실행하거나 명세에 `tier: <등급>` 을 선언한다.
 `tierRecord(result, { inputChars })`는 첫 답과 되물은 답, 최종 등급, 확률 분포, 제한 사유 등을 로컬 시각과 함께
 객체로 반환한다. 호출자가 기록 파일에 쓸 때 이 객체를 사용할 수 있다.
 
-dual-track의 `start`가 이 명령을 쓴다. 등급 판정용 요약(`buildTierBrief`)은 Python 게이트(`allowed_paths.py`·pytest)뿐 아니라 Rust 게이트(`<접두>-allowed-paths`·`cargo test --test <이름>`·크레이트 단위 `cargo test`·`.rs` 시험 경로)에서도 바꿀 파일과 시험을 읽는다. 낮은 등급이 실패하면 한 단계씩 올리는
-사다리가 붙어 있어 오판의 비용은 한 판이다. Jev 가 고르는 첫 등급은 위 넷뿐이고, 사다리(`nextTier`, `TIER_LADDER`)는 끝에서 멈추는 10단계다:
-light(luna medium) → light-high(luna high) → standard(astra low) → heavy(astra medium) → critical(astra medium) → astra-medium(astra medium) → sol-high(astra high) → sol-xhigh(astra high) →
-astra-high(astra high) → astra-xhigh(astra xhigh). 자리 이름은 effort 가 아닌 식별자다. light-high 의 Claude 모델은 light 와 같은 haiku, critical 이후 단계는 critical 과 같은 opus 다.
+dual-track의 `start`가 이 명령을 쓴다. 등급 판정용 요약(`buildTierBrief`)은 Python 게이트(`allowed_paths.py`·pytest)와 Rust 게이트(`<접두>-allowed-paths`·`cargo test`·`.rs` 시험 경로)에서 바꿀 파일과 시험을 읽는다.
+
 새 배정 때 같은 작업과 역할을 맡길 계정·공급자가 둘 이상이면 Claude·ChatGPT/Codex·Antigravity 등에서 주간 초기화 시각(`resetsAt`)이 가장 가까운 후보부터 쓴다. 5시간 창에 여유가 있고 잔량이 작업 도중 끊길 수준(예: 5% 미만)이 아닌 후보만 고른다. 교차 검수는 다른 계열을 우선하고, 같은 계열 안에서는 주간 초기화가 가까운 순서로 고른다.
 
-**호스트별 예외 (2026-12-06 사용자 결정).** 설정 파일(`tier-guard.json`의 `exemptHosts`, 기본값 `["opencode"]`)에 포함된 호스트(OpenCode)는 `jev`(`tier`, `review-tier`, 모델 자동 선택) 및 난이도 산정 강제 훅의 예외로 취급하며, 같은 모델끼리 신규 세션을 띄워 구현·검수를 진행하는 것을 허용한다(다른 계열 교차 검수를 강제하지 않는다). 반면 Claude Code(`--host claude`)·Codex(`--host codex`)·Antigravity(`~/.gemini/config/hooks.json`, `--host antigravity`, `PreToolUse` `run_command`)는 모두 `PreToolUse` 가드로 강제되며 기존 `jev` 난이도 산정·강제 훅·dual-track의 다른 계열 교차 검수 규칙을 그대로 따른다. 호스트 판정은 `DOTSKILLS_HOST` 환경변수를 읽지 않고 각 호스트 훅 등록 명령의 `--host` 고정 인자와 stdin 입력 모양(`snake_case` vs `camelCase` `toolCall`, `transcript_path`/`transcriptPath`) 교차 검증으로만 수행한다.
+**호스트별 예외 (2026-12-06 사용자 결정).** 설정 파일(`tier-guard.json`의 `exemptHosts`, 기본값 `["opencode"]`)에 포함된 호스트(OpenCode)는 `jev`(`tier`, `review-tier`, 모델 자동 선택) 및 난이도 산정 강제 훅의 예외로 취급하며, 같은 모델끼리 신규 세션을 띄워 구현·검수를 진행하는 것을 허용한다(다른 계열 교차 검수를 강제하지 않는다). 반면 Claude Code·Codex·Antigravity(`~/.gemini/config/hooks.json`, `PreToolUse` `run_command`)는 모두 `PreToolUse` 가드로 강제되며 기존 `jev` 난이도 산정·강제 훅·dual-track의 다른 계열 교차 검수 규칙을 그대로 따른다. 호스트 판정은 `DOTSKILLS_HOST` 환경변수를 읽지 않고 stdin 입력 모양(`snake_case` vs `camelCase` `toolCall`, `transcript_path`/`transcriptPath`)과 실행 환경으로 한다.
 진행 중인 세션은 이어 간다. 지휘자 계정의 대체 후보가 둘 이상일 때, 주간 잔량이 `max(3%, 20% × 남은 시간 / 168h)` 또는 5시간 잔량이 `max(5%, 15% × 남은 분 / 300m)` 아래면 지휘 외 새 세션은 다른 계정의 동급 모델에 맡긴다. 검수 모델의 등급은 유지한다.
 
 **여유 한도 2단계 활용(결정 27).** 연결된 계정·풀에 여유가 있을 때만 쓴다. 여유는 `주간 잔여% - (남은 초기화 시간 / 전체 주기 × 100) >= 25%p` 이면서 5시간 창에 여유가 있는 경우이고, 초기화 시각이 가까운 쪽부터 쓴다.
@@ -184,7 +210,7 @@ node $J review-tier 검수요청.txt --root <프로젝트> # 프로젝트 설정
 
 규칙·경로·과제군에 안 걸린 요청과 모호한 요청만 Jev 에 `noul`(안전 경계인가)을 한 번 묻는다. 정형 요청이면 본문 전체가 아니라 [A] 줄과 경로 요약만 보낸다. 0.7 이상일 때만 올린다(0.3 이하는 명확히 아님. 0.3~0.7 애매 구간·실패·형식 오류는, 일반 낱말만 걸린 요청이면 위의 애매 정책(설정 `confirm` 이면 승급)을 따르고 규칙에 아무것도 안 걸린 요청이면 올리지 않으며, `note` 에 적는다. `--no-jev` 로 끈다). **서버 응답은 믿지 않는 입력이다:** 확률·confidence 가 0 이상 1 이하의 유한수가 아니거나 probabilities 가 배열이 아니면(범위 밖·문자열·null·객체) 예외 없이 답 형식 오류로 보고 `source: "fallback"` 으로 규칙 표만 쓴다(`normalizeDecisionAnswer` 가 Decisions 의 모든 호출에서 같은 검사를 한다). 거짓 양성의 비용은 승인 뒤 xhigh 한 번이다.
 
-출력 예(실제 fsafe1b 계약 요청, 안전 경계): `{"taskId":"fsafe1b","safety":true,"source":"rule","basis":"a-lines","matched":["delete"],"weak":["game-folder-write"],"model":"gemini-4-neon-high","tier":"high","confirmOnApprove":true,"confirmModel":"gemini-4-neon-xhigh","reason":"…","cli":{"command":"agy","args":["--model","gemini-4-neon-high","-p"],"promptPosition":"last","childEnvRemove":["GEMINI_API_KEY","GOOGLE_API_KEY"]}}`. 반대 예: 오류 코드 envelope 한 줄을 바꾼 appcore1eb 요청은 `"safety":false,"basis":"structured-none","weak":["apply-restore","ledger"]` 이다(본문 설명 줄의 낱말은 참고로만 남는다). `-p` 는 프롬프트를 값으로 받으므로 `args` 뒤에 프롬프트를 마지막 인자로 붙인다. 자식 환경에서는 `childEnvRemove` 의 키를 **대소문자를 가리지 않고** 지운다(`reviewerEnv`, Windows 환경 변수는 대소문자를 구분하지 않아 `gemini_api_key` 도 같은 키다) — 구독만 쓴다.
+출력의 `cli` 는 실행할 명령이다. `-p` 가 프롬프트를 값으로 받으므로 `args` 뒤에 프롬프트를 마지막 인자로 붙이고, 자식 환경에서 `childEnvRemove` 의 키를 **대소문자를 가리지 않고** 지운다(`reviewerEnv`) — 구독만 쓴다.
 
 **Carbon 은 쓰지 않는다.** 근거(Neon 발표의 보안 지표): AutoBaxBench 모든 난이도에서 Carbon 이상(hard 76%), SEC-bench Pro 90.5%, CWE-bench 에서 Carbon +3.4%, high 에서 작업당 비용이 Carbon 보다 32% 낮다. 이 수치는 발표 자료 기준이며 우리 과제로 재 보지는 않았다.
 
@@ -208,25 +234,9 @@ node $J review-tier 검수요청.txt --root <프로젝트> # 프로젝트 설정
 **429·529 는 알아서 재시도한다.** 지수 백오프로 세 번까지(Decisions 는 429·5xx). 다른 오류는 요청이 틀린 것이라
 재시도하지 않는다. 단, 크레딧 부족으로 판정된 실패는 대체가 가능하면 재시도 없이 바로 Decisions 로 넘긴다.
 
-## 변명과 실제
+## 자주 틀리는 것
 
-> 형식 출처: addyosmani/agent-skills(MIT)의 Rationalizations·Red Flags·Verification 절. 줄은 우리 기록에서 새로 썼다.
-
-| 변명 | 실제 | 근거 |
-|---|---|---|
-| 하위 에이전트의 모델을 비워 두면 알아서 정해진다 | 비우면 메인 모델로 돈다. 일마다 등급을 받아 모델을 지정한다 | 2026-10-31 하위 에이전트가 전부 model 을 비워 Opus 로 돌았다(알림 기준 865k·335k·339k·228k 토큰). 사용자 "오늘 하루만 claude ultra 토큰을 70%썼어" |
-| 동시 수만 줄이면 한도는 지켜진다 | 수가 아니라 일마다 모델과 추론 강도를 맞춘다 | 2026-11-11 지휘가 "동시에 2개까지"로 줄이려 하자 사용자 "상황에 맞춰서 모델과 추론을 변경해줘... 그걸위한 jev의 모델 규칙이 있잖아" |
-| 상위 모델을 상속해 돌렸지만 JEV 배치로 적는다 | 모델을 비워 상속한 실행은 JEV 배치로 보고하지 않는다. 낮은 확신의 대체는 확정 등급과 구분해 적는다 | 2026-11-01 사용자 "하위에이전트 모델은 JEV한테 맡기고 있는거 맞지?" 재확인 |
-| 싸고 빠르니 정확한 글자 확인도 Jev 에 묻는다 | 거친 시각·분류 판단에만 쓴다. 정확한 글자 확인은 약하고 text·transcribe·extract 질문은 400 으로 막힌다 | 2026-10-25 실측: 그림당 약 2.4k input 토큰·약 0.2 s, 글자와 장식 구분은 강했으나 정확한 글자 확인은 약했다 |
-
-## 위험 신호
-
-- 하위 에이전트 호출에 model 이 없다
-- 보고에 "등급·모델" 줄이 없다
-- confidence 가 낮은데 확정처럼 쓴다
-
-## 증거
-
-- [ ] `jev tier` 결과 한 줄
-- [ ] 실제 지정한 모델·추론
-- [ ] 낮은 확신 판단의 처리(재질문·사람 확인) 기록
+- 하위 에이전트의 모델을 비우면 메인 모델로 돈다. 과제마다 등급을 받아 모델과 effort 를 지정하고, 보고에 실제로 쓴 값을 적는다.
+- 한도는 동시 실행 수가 아니라 과제마다 맞는 모델과 effort 로 아낀다.
+- 모델을 상속해 돌린 실행은 Jev 배치로 보고하지 않는다. 확신이 낮은 판단은 확정처럼 쓰지 말고 어떻게 처리했는지 적는다.
+- 정확한 글자 확인에는 쓰지 않는다. text·transcribe·extract 질문은 400 으로 막힌다.

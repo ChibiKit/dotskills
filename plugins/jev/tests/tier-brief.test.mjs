@@ -38,6 +38,25 @@ test("TIER_MAP.codex: 계열·effort 규칙표(고정 모델명 없음)", () => 
   });
 });
 
+test("TIER_MAP.claude: Opus 는 medium 이 기본이고 승급 뒤에만 오른다", () => {
+  const opus = effort => ({ model: "opus", effort });
+  assert.deepEqual(jev.TIER_MAP.claude, {
+    light: { model: "haiku" },
+    "light-high": { model: "haiku" },
+    standard: { model: "sonnet", effort: "medium" },
+    heavy: opus("medium"),
+    critical: opus("medium"),
+    "astra-medium": opus("medium"),
+    "sol-high": opus("high"),
+    "sol-xhigh": opus("high"),
+    "astra-high": opus("high"),
+    "astra-xhigh": opus("xhigh"),
+  });
+  const rank = { medium: 2, high: 3, xhigh: 4 };
+  const ranks = jev.TIER_LADDER.map(t => rank[jev.TIER_MAP.claude[t].effort] ?? 0);
+  assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b), "사다리를 오를 때 effort 가 내려가지 않는다");
+});
+
 test("승급 사다리: 10단계를 한 칸씩 올라가고 끝에서 멈춘다", () => {
   const order = ["light", "light-high", "standard", "heavy", "critical", "astra-medium", "sol-high", "sol-xhigh", "astra-high", "astra-xhigh"];
   assert.equal(order.length, 10);
