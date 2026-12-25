@@ -464,6 +464,23 @@ test("worker-start --retry-of: 산정된 effort 를 적지 않으면 이전 세�
     // 지시문 속 글자는 옵션으로 치지 않는다
     assert.equal(denied('--task up1 --agent claude --retry-of ctx_1 --spec "다음엔 --effort high 로"'), true);
     assert.equal(denied('--task up1 --agent claude --spec "--retry-of 설명을 고친다"'), false);
+    // 따옴표로 감싼 값 사이에 있어도, 옵션과 값을 어떻게 감싸도 놓치지 않는다
+    for (const args of [
+      '--task "up1" --agent claude --retry-of "ctx_1"',
+      "--task 'up1' --agent claude --retry-of 'ctx_1'",
+      '--task "up1" --agent claude --retry-of="ctx_1" --spec "a b"',
+      '--task up1 --agent claude "--retry-of" ctx_1',
+      `--task up1 --agent claude --spec "it's" --retry-of ctx_1 --name 'x y'`,
+      '--task up1 --agent claude --spec "큰 \\"따옴표\\" 글" --retry-of ctx_1',
+      '--task up1 --agent claude --spec "" --retry-of ctx_1 --name "x"',
+      '--task up1 --agent claude --spec "닫지 않은 따옴표 --retry-of ctx_1',
+    ]) {
+      assert.match(check(args).reason ?? "", /--retry-of/, args);
+    }
+    assert.equal(denied('--task "up1" --agent "claude" --retry-of "ctx_1" --effort "high"'), false);
+    assert.equal(denied('--task "up1" --agent "claude" --retry-of "ctx_1" --effort="medium"'), true);
+    assert.equal(denied('--task "up1" --agent "claude" --effort \'high\' --spec "a \\"b\\" c" --retry-of "ctx_1"'), false);
+    assert.equal(denied('--task up1 --agent claude --spec "예: \\"--retry-of ctx_1\\" 를 설명"'), false);
 
     assert.equal(denied("--task up1 --agent claude --retry-of ctx_1 --effort medium"), true);
     assert.equal(denied("--task up1 --agent claude --retry-of ctx_1 --effort high"), false);

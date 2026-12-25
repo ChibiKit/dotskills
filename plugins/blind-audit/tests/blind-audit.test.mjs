@@ -234,8 +234,10 @@ test("2-2. 라운드 상한: 검수라는 말이 스펙 파일 본문에만 있�
     const audits = ["보안검수를 진행한다.", "백지 검수 3차", "백지 교차검수 R3", "보안·품질 교차 검수", "Run a security audit.", "Do a blind cross-review."]
       .map((text, i) => write(`audit${i}.md`, `# 작업\n${text}\n`));
     const plain = write("plain.md", "# 작업\n버튼 색을 바꾼다.\n");
-    const huge = write("huge.md", `${"가".repeat(1024 * 1024)}\n보안검수\n`);
-    const all = [...audits, plain, huge, "missing.md"];
+    const filler = "가".repeat(1024 * 1024);
+    const hugeAudit = write("huge-audit.md", `${filler}\n보안검수\n`);
+    const hugeFix = write("huge-fix.md", `${filler}\n버튼 색을 바꾼다.\n`);
+    const all = [...audits, plain, hugeAudit, hugeFix, "missing.md", "-"];
 
     // 상한에 닿기 전에는 어떤 스펙도 새로 막지 않는다
     cmdRecordRound(tmp, { round: 1, critical: 1, high: 0, files: ["a.js"] });
@@ -250,8 +252,12 @@ test("2-2. 라운드 상한: 검수라는 말이 스펙 파일 본문에만 있�
     assert.equal(start(`--task fix9 --spec-file="${path.join(tmp, audits[0])}"`).deny, true, "절대 경로");
     assert.equal(start(`--task fix9 --spec-file ${plain} --spec-file ${audits[0]}`).deny, true, "여러 번 준 스펙");
     assert.equal(start('--task fix9 --spec "백지 교차검수 R3"').deny, true, "명령줄 본문");
-    // 다 읽지 못한 스펙은 검수가 아니라고 볼 수 없다
-    for (const f of [huge, "missing.md"]) assert.match(start(`--task fix9 --spec-file ${f}`).reason ?? "", /확인하지 못한 스펙/, f);
+    // 크기는 판정에 영향을 주지 않는다
+    assert.equal(start(`--task fix9 --spec-file ${hugeAudit}`).deny, true);
+    assert.equal(start(`--task fix9 --spec-file ${hugeFix}`).deny, false);
+    // 읽을 수 없는 스펙(없는 파일·표준입력)은 검수가 아니라고 볼 수 없다
+    assert.match(start("--task fix9 --spec-file=-").reason ?? "", /확인하지 못한 스펙/);
+    for (const f of ["missing.md", "-", '"-"', `${plain} --spec-file -`]) assert.match(start(`--task fix9 --spec-file ${f}`).reason ?? "", /확인하지 못한 스펙/, f);
     // 검수와 무관한 작업은 상한 뒤에도 배정된다
     assert.equal(start(`--task fix9 --spec-file ${plain}`).deny, false);
   } finally {

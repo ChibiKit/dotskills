@@ -20,7 +20,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Notes for releases b
 - `jev` tier guard: Claude workers were checked against the Codex effort, so a correct Claude effort could be blocked. They are now checked against the Claude effort.
 - `jev` tier guard: model names with a context suffix, such as `opus[1m]`, are no longer rejected as a different model.
 - `jev` tier guard: `worker-start --retry-of` without `--effort` is blocked when the new tier sets one. It used to keep the previous session's effort silently.
-- `blind-audit`: the round limit also applies when only the text of `--spec-file` says the task is a review.
+- `blind-audit`: the round limit also applies when only the text of `--spec-file` says the task is a review, or when that text cannot be read before the command runs (`--spec-file -`).
 - `blind-audit`: `override --dm` and `review-handoff --owner-override` accept only active decisions or corrections that exist in decision memory. Any text used to be accepted.
 
 ### Upgrade note

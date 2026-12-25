@@ -183,6 +183,36 @@ function isDispatchCommand(cmd) {
   );
 }
 
+/** 명령줄을 셸처럼 낱말로 나눈다(따옴표·역슬래시 처리). 따옴표가 닫히지 않으면 closed 가 false 다. */
+function shellWords(cmd) {
+  const words = [];
+  let word = null, quote = "";
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (quote) {
+      if (c === quote) quote = "";
+      else if (c === "\\" && quote === '"' && /["\\]/.test(cmd[i + 1] ?? "")) word += cmd[++i];
+      else word += c;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      word ??= "";
+    } else if (/\s/.test(c)) {
+      if (word !== null) words.push(word);
+      word = null;
+    } else if (c === "\\" && /["'\\\s]/.test(cmd[i + 1] ?? "")) {
+      const next = cmd[++i];
+      if (next !== "\n") word = (word ?? "") + next;   // 역슬래시 줄바꿈은 줄 잇기다
+    } else word = (word ?? "") + c;
+  }
+  if (word !== null) words.push(word);
+  return { words, closed: !quote };
+}
+
+/** 낱말 목록에서 옵션 값을 모두 찾는다("--x v" 와 "--x=v"). 값이 없으면 빈 문자열이다. */
+function optionValues(words, name) {
+  return words.flatMap((w, i) => w === name ? [words[i + 1] ?? ""] : w.startsWith(`${name}=`) ? [w.slice(name.length + 1)] : []);
+}
+
 function parseShellModelArgs(cmd) {
   const s = String(cmd || "");
   const m = /(?:^|\s)(?:--model|-m)(?:=|\s+)["']?([^\s"']+)["']?/.exec(s);
@@ -469,16 +499,17 @@ function effortMatches(actual, expected, tier) {
     }
     // rec.effort 는 Codex 값이다. Claude 워커는 claudeEffort 와 비교하고, 그 값이 없는 옛 기록만 rec.effort 로 본다.
     // 재시도는 적지 않은 effort 를 이전 세션에서 물려받는다. 새로 산정한 값이 있으면 명령에 적게 한다.
-    // 지시문 속 글자를 옵션으로 읽지 않도록 빈칸이 든 따옴표 문자열은 뺀다.
-    const bare = cmd.replace(/"[^"]*\s[^"]*"|'[^']*\s[^']*'/g, '""');
-    if (/(?:^|\s)--retry-of(?:=|\s)/.test(bare)) {
-      const given = parseShellModelArgs(bare);
+    // 지시문 속 글자를 옵션으로 읽지 않도록 셸처럼 나눠서 본다. 따옴표가 안 맞으면 나눈 결과를 믿지 않고 빈칸으로만 나눈다.
+    const { words, closed } = shellWords(cmd);
+    const args = closed ? words : cmd.split(/\s+/).map(w => w.replace(/["']/g, ""));
+    if (optionValues(args, "--retry-of").length) {
+      const efforts = optionValues(args, "--effort");
       const isClaude = parsedArgs.agent === "claude";
       const allowed = (parsedArgs.agent
         ? [isAgy && rec.tier === "security-audit" ? "xhigh" : isClaude && rec.claudeEffort !== undefined ? rec.claudeEffort : rec.effort]
         : [rec.effort, rec.claudeEffort]).filter(Boolean);
-      const stated = given.effort || (isAgy && given.model);   // Antigravity 는 모델 이름에 강도가 들어 있다
-      if (allowed.length && (!stated || (given.effort && !allowed.some(e => effortMatches(given.effort, e, rec.tier))))) {
+      const stated = efforts.length || (isAgy && optionValues(args, "--model").some(Boolean));   // Antigravity 는 모델 이름에 강도가 들어 있다
+      if (allowed.length && (!stated || !efforts.every(given => given && allowed.some(e => effortMatches(given, e, rec.tier))))) {
         return {
           deny: true,
           reason: `[난이도 가드] 과제 '${taskId}' (${rec.tier})의 --retry-of 재시도는 산정 effort 를 적어야 합니다(적지 않으면 이전 세션 값을 물려받음): ${[...new Set(allowed)].map(e => `--effort ${e}`).join(" 또는 ")}`,

@@ -144,24 +144,20 @@ function isSecurityWorkerStart(cmd) {
 }
 
 const AUDIT_TEXT = /\bsecreview|\bblind[\s-]*audit\b|\bsecurity[\s-]*(?:audit|review)\b|\bblind[\s-]*(?:cross[\s-]*)?review\b|(?:보안|백지)(?:\s*·\s*품질)?\s*(?:교차\s*)?(?:모델\s*)?(?:재\s*)?검수/i;
-const MAX_SPEC_BYTES = 1024 * 1024;
 
 /**
  * 명령줄이나 --spec-file 본문이 검수를 말하는지 본다.
- * @returns {"yes"|"no"|"unread"} unread 는 스펙이 없거나 너무 커서 확인하지 못한 경우다.
+ * @returns {"yes"|"no"|"unread"} unread 는 표준입력이거나 파일을 읽을 수 없어 확인하지 못한 경우다.
  */
 function auditMention(cmd, cwd, repoRoot) {
   if (AUDIT_TEXT.test(cmd)) return "yes";
   let unread = false;
   for (const m of cmd.matchAll(/(?:^|\s)--spec-file(?:=|\s+)(?:"([^"]*)"|'([^']*)'|([^\s"']+))/g)) {
     let file = (m[1] ?? m[2] ?? m[3] ?? "").trim();
-    if (!file || file === "-") continue;   // 표준 입력의 글은 명령줄에 있을 때만 볼 수 있다
+    if (!file || file === "-") { unread = true; continue; }   // 표준입력의 글은 실행 전에 볼 수 없다
     if (process.platform === "win32") file = file.replace(/^\/([a-z])\//i, "$1:/");   // Git Bash 경로
     try {
-      const resolved = path.resolve(cwd || repoRoot, file);
-      const stat = fs.statSync(resolved);
-      if (!stat.isFile() || stat.size > MAX_SPEC_BYTES) unread = true;
-      else if (AUDIT_TEXT.test(fs.readFileSync(resolved, "utf8"))) return "yes";
+      if (AUDIT_TEXT.test(fs.readFileSync(path.resolve(cwd || repoRoot, file), "utf8"))) return "yes";
     } catch { unread = true; }
   }
   return unread ? "unread" : "no";
@@ -660,7 +656,7 @@ export function checkBlindAuditGates(payload, opts = {}) {
         // 본문에 검수라는 말만 있는 수정 작업도 있으므로 다른 검수 관문은 더하지 않고 라운드 상한만 본다.
         const mention = auditMention(norm.cmd, norm.cwd, repoRoot);
         const rRounds = mention === "no" ? null : checkAuditConvergence(repoRoot, profile, head);
-        if (rRounds) reasons.push(mention === "yes" ? rRounds : `${rRounds}\n확인하지 못한 스펙(없거나 1MB 초과)이라 검수로 보고 막았습니다. 검수가 아니면 읽을 수 있는 --spec-file 경로를 주십시오.`);
+        if (rRounds) reasons.push(mention === "yes" ? rRounds : `${rRounds}\n확인하지 못한 스펙(표준입력이거나 읽을 수 없는 파일)이라 검수로 보고 막았습니다. 검수가 아니면 읽을 수 있는 --spec-file 경로를 주십시오.`);
       }
     }
   }
