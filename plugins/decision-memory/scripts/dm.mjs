@@ -37,6 +37,7 @@ try {
     add: ['db', 'project', 'cwd', 'text', 'quote', 'scope', 'ref', 'agent', 'command', 'pid', 'notify', 'job', ...(replaceable ? ['replaces'] : []), ...(correction ? enforceOptions : [])],
     search: ['db', 'project', 'cwd', 'limit', 'kind', 'all'],
     'list-pending': ['db', 'project', 'cwd'],
+    show: ['db', 'project', 'cwd'],
     close: ['db', 'project', 'cwd'],
     supersede: ['db', 'project', 'cwd', 'old', 'by', 'text', 'quote', 'scope'],
     check: ['db', 'project', 'cwd', 'json'],
@@ -45,7 +46,7 @@ try {
   };
   if (!Object.hasOwn(options, command) || Object.keys(v).some(key => !options[command].includes(key))) throw new Error('명령 또는 옵션이 올바르지 않습니다.');
   const expected = ['add', 'search', 'close'].includes(command) ? 2 : 1;
-  if (p.length !== expected) throw new Error('명령의 인자가 올바르지 않습니다.');
+  if (command === 'show' ? p.length < 2 : p.length !== expected) throw new Error('명령의 인자가 올바르지 않습니다.');
   const ref = correction ? correctionRef(v, enforceDetail) : v.ref;
   // 프로젝트 선택 규칙(모든 명령 공통): --project 명시 > 작업 폴더(--cwd, 없으면 process.cwd())의 git 저장소 식별자 > default.
   const { resolveProject, projectId } = await import('../lib/project.mjs');
@@ -94,7 +95,12 @@ try {
       } finally { store.close(); }
     }
   } else {
-    const readOnly = command === 'search' || command === 'list-pending';
+    const readOnly = ['search', 'show', 'list-pending'].includes(command);
+    // 종류를 적지 않은 번호는 결정과 정정을 모두 본다.
+    const shown = command === 'show' ? p.slice(1).flatMap(value => {
+      const target = parseTarget(value, '볼 기록');
+      return value.includes(':') ? [target] : [target, { ...target, kind: 'correction' }];
+    }) : [];
     const searchOptions = { limit: v.limit, kind: v.kind, all: v.all };
     if (command === 'search') validateSearch(p[1], searchOptions);
     let output = [];
@@ -107,6 +113,7 @@ try {
           if (replaceable) output = { ...output, ...await followUp(store, output) };
         }
         else if (command === 'search') output = store.search(p[1], searchOptions);
+        else if (command === 'show') output = shown.map(store.find).filter(Boolean);
         else if (command === 'list-pending') output = store.listPending();
         else if (command === 'close') output = store.closePending(p[1]);
         else if (v.by !== undefined) {

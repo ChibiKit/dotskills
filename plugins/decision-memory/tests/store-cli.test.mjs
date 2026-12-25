@@ -336,3 +336,16 @@ test("store API: resolveDbPath 는 순수 함수(C: 허용·홈 기본값), open
   assert.equal(hits[0].id, id);
   store.close();
 });
+
+test("show: 번호로 결정·정정을 찾고, 없으면 빈 배열이며 DB 를 만들지 않는다", () => {
+  const db = path.join(mk(), "show.db");
+  assert.deepEqual(dm(["--db", db, "show", "1"]).json, []);
+  assert.equal(fs.existsSync(db), false);
+  dm(["--db", db, "add", "decision", "--text", "첫 결정"]);
+  dm(["--db", db, "add", "decision", "--text", "둘째 결정", "--replaces", "1"]);
+  dm(["--db", db, "add", "correction", "--text", "첫 정정", "--enforce", "none", "시험"]);
+  const show = (...ids) => dm(["--db", db, "show", ...ids]).json.map(r => `${r.kind}:${r.id}:${r.status}`);
+  assert.deepEqual(show("1"), ["decision:1:superseded", "correction:1:active"]);
+  assert.deepEqual(show("decision:2", "correction:1", "99"), ["decision:2:active", "correction:1:active"]);
+  for (const bad of [["show"], ["show", "e1"], ["show", "0"], ["show", "1", "--limit", "3"]]) assert.equal(dm(["--db", db, ...bad]).code, 1, bad.join(" "));
+});

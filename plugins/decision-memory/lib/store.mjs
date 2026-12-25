@@ -183,6 +183,11 @@ export function openStore(dbPath, { readOnly = false } = {}) {
       retire(old, by);
       return { ...by, replaces: old };
     }),
+    /** 번호로 기록 하나를 찾는다. 없으면 null. 옛 DB 의 정정에는 상태가 없고 모두 활성이다. */
+    find(target) {
+      const found = row(target);
+      return found ? { kind: target.kind, id: found.id, ts: found.ts, text: found.text, status: found.status ?? 'active' } : null;
+    },
     /** 대체 사슬의 끝. 없는 번호면 null. */
     latest(target) {
       const seen = new Set();
