@@ -24,6 +24,7 @@ import {
   stampPath,
   suiteIds,
 } from "../lib/blind-worker.mjs";
+import { dmRecordError } from "../lib/dm-record.mjs";
 import { hasNonEmptySection, validateSingleHighIssueContent } from "./gates.mjs";
 
 function flagAll(args, name) {
@@ -298,6 +299,8 @@ export function cmdPruneWorktrees(repoRoot, {
 
 export function cmdOverride(repoRoot, { gate, dm, reason }) {
   if (!gate || !dm) throw new Error("--gate 와 --dm 은 필수입니다.");
+  const dmError = dmRecordError(repoRoot, [dm]);
+  if (dmError) throw new Error(dmError);
   const file = overridesPath(repoRoot);
   const data = readJsonSafe(file, { overrides: [] });
   const list = Array.isArray(data.overrides) ? data.overrides : [];
@@ -486,6 +489,8 @@ export async function cmdReviewHandoff(repoRoot, {
     if (!trimmedReason) {
       throw new Error("연속 REVISE 이력을 리셋하려면 --reason \"<근본원인 요약>\" 이 반드시 필요합니다(빈 사유 거부).");
     }
+    const dmError = ownerOverride ? dmRecordError(resolvedRepo, [ownerOverride], env) : null;
+    if (dmError) throw new Error(dmError);
     streaks[fileKey] = {
       count: 0,
       lastResetAt: new Date().toISOString(),

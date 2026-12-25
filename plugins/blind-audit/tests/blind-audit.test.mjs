@@ -6,6 +6,8 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { checkBlindAuditGates } from "../scripts/gates.mjs";
+import { openStore } from "../../decision-memory/lib/store.mjs";
+import { projectId } from "../../decision-memory/lib/project.mjs";
 import { cmdOverride, cmdPruneWorktrees, cmdRecordRound, cmdRegister, cmdReviewHandoff, cmdVerify, extractRoundNumber, resolveCodexExecutable } from "../scripts/blind-audit.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -14,6 +16,19 @@ const REPO_ROOT = path.resolve(PLUGIN_ROOT, "..", "..");
 const HOOK = path.join(PLUGIN_ROOT, "hooks-handlers", "on-pre-dispatch.mjs");
 const PJ_SESSION_START = path.join(REPO_ROOT, "plugins", "project-journal", "hooks-handlers", "on-session-start.mjs");
 const PJ_COMPACT = path.join(REPO_ROOT, "plugins", "project-journal", "hooks-handlers", "on-compact.mjs");
+
+// 이 PC 의 실제 결정 기록을 읽지 않도록 시험 전용 저장소를 쓴다.
+const DM_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "ba-dm-"));
+process.env.DOTSKILLS_HOME = DM_HOME;
+delete process.env.DM_DB;
+delete process.env.DM_CLI;
+test.after(() => fs.rmSync(DM_HOME, { recursive: true, force: true }));
+
+/** 시험용 결정 기록을 하나 만들고 번호를 돌려준다. */
+function addRecord(project, kind = "decision") {
+  const store = openStore(path.join(DM_HOME, "decision-memory", `${project}.db`));
+  try { return store.add(kind, { text: "시험용 기록" }).id; } finally { store.close(); }
+}
 
 function git(args, cwd) {
   return execFileSync("git", args, { cwd, encoding: "utf8", windowsHide: true }).trim();
@@ -126,7 +141,7 @@ test("1. contract-regression-gate: 스탬프 없으면 차단, verify 후 통과
     git(["commit", "-m", "second"], tmp);
     assert.equal(checkBlindAuditGates({ tool_name: "Bash", cwd: tmp, tool_input: { command: "git push" } }).deny, true);
 
-    cmdOverride(tmp, { gate: "contract-regression-gate", dm: "dm-301", reason: "테스트" });
+    cmdOverride(tmp, { gate: "contract-regression-gate", dm: `dm-${addRecord(projectId(tmp))}`, reason: "테스트" });
     assert.equal(checkBlindAuditGates({ tool_name: "Bash", cwd: tmp, tool_input: { command: "git push" } }).deny, false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -154,7 +169,7 @@ test("2. audit-convergence-gate: 2회 연속 미감소 또는 동일 파일 재�
     assert.match(repDeny.reason, /audit-convergence-gate/);
 
     // --dm 오버라이드 통과
-    cmdOverride(tmp, { gate: "audit-convergence-gate", dm: "dm-302", reason: "구조 결정 완료" });
+    cmdOverride(tmp, { gate: "audit-convergence-gate", dm: `dm-${addRecord(projectId(tmp))}`, reason: "구조 결정 완료" });
     assert.equal(checkBlindAuditGates({ tool_name: "Bash", cwd: tmp, tool_input: { command: cmd } }).deny, false);
 
     // 동일 회차(34차) 병렬 형제 워크트리(secreview34-astra)가 있을 때 --task-title / --spec-file 만 있는 34차 neon 은 오탐하지 않는다
@@ -204,9 +219,113 @@ test("2-1. audit-convergence-gate 라운드 상한: 기본 2회, 수렴하면 �
     assert.equal(check().deny, false);
     fs.writeFileSync(profileFile, JSON.stringify(DEFAULT_PROFILE), "utf8");
     assert.equal(check().deny, true);
-    cmdOverride(tmp, { gate: "audit-convergence-gate", dm: "dm-303", reason: "구조 결정 완료" });
+    cmdOverride(tmp, { gate: "audit-convergence-gate", dm: `dm-${addRecord(projectId(tmp))}`, reason: "구조 결정 완료" });
     assert.equal(check().deny, false);
   } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("2-2. 라운드 상한: 검수라는 말이 스펙 파일 본문에만 있어도 적용한다", () => {
+  const tmp = initTempRepo(DEFAULT_PROFILE);
+  try {
+    const start = args => checkBlindAuditGates({ tool_name: "Bash", cwd: tmp, tool_input: { command: `orca orchestration worker-start ${args}` } });
+    const write = (name, text) => { fs.writeFileSync(path.join(tmp, name), text, "utf8"); return name; };
+    const audits = ["보안검수를 진행한다.", "백지 검수 3차", "백지 교차검수 R3", "보안·품질 교차 검수", "Run a security audit.", "Do a blind cross-review."]
+      .map((text, i) => write(`audit${i}.md`, `# 작업\n${text}\n`));
+    const plain = write("plain.md", "# 작업\n버튼 색을 바꾼다.\n");
+    const huge = write("huge.md", `${"가".repeat(1024 * 1024)}\n보안검수\n`);
+    const all = [...audits, plain, huge, "missing.md"];
+
+    // 상한에 닿기 전에는 어떤 스펙도 새로 막지 않는다
+    cmdRecordRound(tmp, { round: 1, critical: 1, high: 0, files: ["a.js"] });
+    for (const f of all) assert.equal(start(`--task fix9 --spec-file ${f}`).deny, false, f);
+
+    cmdRecordRound(tmp, { round: 2, critical: 0, high: 1, files: ["b.js"] });
+    for (const f of audits) {
+      const r = start(`--task fix9 --spec-file ${f}`);
+      assert.equal(r.deny, true, f);
+      assert.match(r.reason, /라운드 상한/);
+    }
+    assert.equal(start(`--task fix9 --spec-file="${path.join(tmp, audits[0])}"`).deny, true, "절대 경로");
+    assert.equal(start(`--task fix9 --spec-file ${plain} --spec-file ${audits[0]}`).deny, true, "여러 번 준 스펙");
+    assert.equal(start('--task fix9 --spec "백지 교차검수 R3"').deny, true, "명령줄 본문");
+    // 다 읽지 못한 스펙은 검수가 아니라고 볼 수 없다
+    for (const f of [huge, "missing.md"]) assert.match(start(`--task fix9 --spec-file ${f}`).reason ?? "", /확인하지 못한 스펙/, f);
+    // 검수와 무관한 작업은 상한 뒤에도 배정된다
+    assert.equal(start(`--task fix9 --spec-file ${plain}`).deny, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("2-3. 본문에 검수라는 말이 있어도 높음 이상 단독 수정 게이트를 그대로 거친다", () => {
+  const tmp = initTempRepo(DEFAULT_PROFILE);
+  try {
+    fs.writeFileSync(path.join(tmp, "fix.md"), "보안검수에서 나온 결함을 고친다.\n\n- [높음] 원인 A\n- [높음] 원인 B\n", "utf8");
+    const r = checkBlindAuditGates({ tool_name: "Bash", cwd: tmp, tool_input: { command: "orca orchestration worker-start --task fix9 --worktree new-child --spec-file fix.md" } });
+    assert.equal(r.deny, true);
+    assert.match(r.reason, /single-high-issue-gate/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("override 는 실제로 있는 결정·정정 번호만 받는다", async () => {
+  const tmp = initTempRepo(DEFAULT_PROFILE);
+  try {
+    const push = () => checkBlindAuditGates({ tool_name: "Bash", cwd: tmp, tool_input: { command: "git push" } }).deny;
+    const override = dm => cmdOverride(tmp, { gate: "contract-regression-gate", dm, reason: "시험" });
+    const file = path.join(tmp, ".dotskills", "audit-overrides.json");
+    const byHand = dm => fs.writeFileSync(file, JSON.stringify({ overrides: [{ gate: "contract-regression-gate", dm, commit: git(["rev-parse", "HEAD"], tmp) }] }), "utf8");
+
+    // 저장소가 없거나, 번호가 없거나, 번호 꼴이 아니면 받지 않고 파일도 남기지 않는다
+    assert.throws(() => override("1"), /결정/);
+    const project = projectId(tmp), own = addRecord(project);
+    for (const bad of ["999999", "dm-999999", "e1", "item1-release", "승인", "0", "-1", `${own}x`, `decision:${own} 외`, `correction:${own}`]) {
+      assert.throws(() => override(bad), /결정/, bad);
+    }
+    assert.equal(fs.existsSync(file), false);
+    // 파일을 손으로 써도 통과하지 못한다
+    for (const bad of ["dm-999999", "승인", true, { id: own }]) { byHand(bad); assert.equal(push(), true, JSON.stringify(bad)); }
+    fs.rmSync(file);
+
+    // 저장소 DB 의 결정·정정과 공용(default) DB 의 결정은 받는다
+    const correction = addRecord(project, "correction");
+    addRecord("default"); addRecord("default"); const shared = addRecord("default");
+    for (const ok of [String(own), `#${own}`, `dm-${own}`, `dm #${own}`, `decision:${own}`, `correction:${correction}`, `dm-${shared}`]) {
+      override(ok);
+      assert.equal(push(), false, ok);
+      fs.rmSync(file);
+    }
+    // 새 결정으로 대체된 옛 결정은 더는 승인이 아니다
+    override(String(own));
+    const store = openStore(path.join(DM_HOME, "decision-memory", `${project}.db`));
+    const newer = store.add("decision", { text: "바뀐 결정", replaces: { kind: "decision", id: own } }).id;
+    store.close();
+    assert.equal(push(), true);
+    fs.rmSync(file);
+    // 검증·실패 기록 번호는 승인이 아니다
+    for (let i = 0; i < 5; i++) addRecord(project, "failure");
+    assert.throws(() => override("5"), /결정/);
+
+    // 결정 기억을 읽지 못하면 막는다
+    override(String(newer));
+    process.env.DM_CLI = path.join(tmp, "no-such-dm.mjs");
+    assert.equal(push(), true);
+    assert.throws(() => override(String(newer)), /결정/);
+    delete process.env.DM_CLI;
+    assert.equal(push(), false);
+
+    // REVISE 차단기의 --owner-override 도 같은 확인을 거친다
+    fs.writeFileSync(path.join(tmp, "h.md"), "- [높음] 원인 A\n", "utf8");
+    const review = ownerOverride => cmdReviewHandoff(tmp, { file: path.join(tmp, "h.md"), ownerOverride, reason: "재설계", env: { ...process.env, JEV_MODEL_CACHE_FILE: cacheFile }, runner: () => JSON.stringify({ verdict: "APPROVE", summary: "승인", blockers: [], warnings: [] }) });
+    const cacheFile = path.join(tmp, "models.json");
+    fs.writeFileSync(cacheFile, JSON.stringify({ openai: { astra: "gpt-6.3-astra" } }), "utf8");
+    await assert.rejects(review("dm-999999"), /결정/);
+    await review(`dm-${newer}`);
+  } finally {
+    delete process.env.DM_CLI;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
@@ -234,7 +353,7 @@ test("3. scope-freeze-gate: [중간]/[낮음] 지시서 및 forbiddenNewPatterns
     assert.equal(badCommit.deny, true);
     assert.match(badCommit.reason, /scope-freeze-gate/);
 
-    cmdOverride(tmp, { gate: "scope-freeze-gate", dm: "dm-303", reason: "예외 승인" });
+    cmdOverride(tmp, { gate: "scope-freeze-gate", dm: `dm-${addRecord(projectId(tmp))}`, reason: "예외 승인" });
     assert.equal(checkBlindAuditGates({ tool_name: "Bash", cwd: tmp, tool_input: { command: "git commit -m test" } }, { env }).deny, false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -424,7 +543,7 @@ test("6. 봇 CWD 해소(audit-registry) + handoff-review-gate + review-handoff �
     assert.match(sendTampered.reason, /일치하는 사전 검토 스탬프가 없습니다/);
 
     // (6) --dm 오버라이드 통과
-    cmdOverride(repo, { gate: "handoff-review-gate", dm: "dm-401", reason: "사용자 직접 승인" });
+    cmdOverride(repo, { gate: "handoff-review-gate", dm: `dm-${addRecord(projectId(repo))}`, reason: "사용자 직접 승인" });
     const sendOverride = checkBlindAuditGates({
       tool_name: "Bash",
       cwd: botCwd,

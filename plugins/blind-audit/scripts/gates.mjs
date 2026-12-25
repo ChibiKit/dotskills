@@ -17,6 +17,7 @@ import {
   stampPath,
   suiteIds,
 } from "../lib/blind-worker.mjs";
+import { dmRecordError } from "../lib/dm-record.mjs";
 import { extractRoundNumber } from "./blind-audit.mjs";
 
 function normalizeToolCall(payload) {
@@ -124,13 +125,15 @@ function hasOverride(repoRoot, gateName, head) {
   try {
     const data = JSON.parse(fs.readFileSync(file, "utf8"));
     const list = Array.isArray(data?.overrides) ? data.overrides : [];
-    return list.some(o => {
+    const matching = list.filter(o => {
       if (!o || !o.dm) return false;
       const gateMatch = o.gate === gateName || o.gate === "*" || o.gate === "all";
       if (!gateMatch) return false;
       if (o.commit && head && o.commit !== head) return false;
       return true;
     });
+    // 파일은 손으로도 쓸 수 있으므로, 적힌 번호가 결정 기억에 실제로 있는지 여기서도 본다.
+    return matching.length > 0 && dmRecordError(repoRoot, matching.map(o => o.dm)) === null;
   } catch {
     return false;
   }
@@ -138,6 +141,30 @@ function hasOverride(repoRoot, gateName, head) {
 
 function isSecurityWorkerStart(cmd) {
   return /--security-audit\b|\bsecreview|\bblind-audit\b|보안\s*검수|백지\s*검수/i.test(cmd);
+}
+
+const AUDIT_TEXT = /\bsecreview|\bblind[\s-]*audit\b|\bsecurity[\s-]*(?:audit|review)\b|\bblind[\s-]*(?:cross[\s-]*)?review\b|(?:보안|백지)(?:\s*·\s*품질)?\s*(?:교차\s*)?(?:모델\s*)?(?:재\s*)?검수/i;
+const MAX_SPEC_BYTES = 1024 * 1024;
+
+/**
+ * 명령줄이나 --spec-file 본문이 검수를 말하는지 본다.
+ * @returns {"yes"|"no"|"unread"} unread 는 스펙이 없거나 너무 커서 확인하지 못한 경우다.
+ */
+function auditMention(cmd, cwd, repoRoot) {
+  if (AUDIT_TEXT.test(cmd)) return "yes";
+  let unread = false;
+  for (const m of cmd.matchAll(/(?:^|\s)--spec-file(?:=|\s+)(?:"([^"]*)"|'([^']*)'|([^\s"']+))/g)) {
+    let file = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+    if (!file || file === "-") continue;   // 표준 입력의 글은 명령줄에 있을 때만 볼 수 있다
+    if (process.platform === "win32") file = file.replace(/^\/([a-z])\//i, "$1:/");   // Git Bash 경로
+    try {
+      const resolved = path.resolve(cwd || repoRoot, file);
+      const stat = fs.statSync(resolved);
+      if (!stat.isFile() || stat.size > MAX_SPEC_BYTES) unread = true;
+      else if (AUDIT_TEXT.test(fs.readFileSync(resolved, "utf8"))) return "yes";
+    } catch { unread = true; }
+  }
+  return unread ? "unread" : "no";
 }
 
 function checkContractRegression(repoRoot, profile, head) {
@@ -630,6 +657,10 @@ export function checkBlindAuditGates(payload, opts = {}) {
       } else {
         const rSingle = checkSingleHighIssueWorkerStart(repoRoot, norm.cmd, head, norm.cwd);
         if (rSingle) reasons.push(rSingle);
+        // 본문에 검수라는 말만 있는 수정 작업도 있으므로 다른 검수 관문은 더하지 않고 라운드 상한만 본다.
+        const mention = auditMention(norm.cmd, norm.cwd, repoRoot);
+        const rRounds = mention === "no" ? null : checkAuditConvergence(repoRoot, profile, head);
+        if (rRounds) reasons.push(mention === "yes" ? rRounds : `${rRounds}\n확인하지 못한 스펙(없거나 1MB 초과)이라 검수로 보고 막았습니다. 검수가 아니면 읽을 수 있는 --spec-file 경로를 주십시오.`);
       }
     }
   }
