@@ -102,7 +102,9 @@ const PRINCIPLES_BODY = [
   "- Ruthless simplification: prefer removing over adding; keep a single source of truth; eliminate dead branches and redundant abstractions.",
   "- Prove, don't assume: run the obvious checks, inspect real outputs end-to-end, label every claim proven vs guessed.",
   "- Perfect a small slice end-to-end first, then scale.",
-  "- Treat these as thinking pointers, not a rigid checklist — do not turn one-off observations into permanent rules; prune stale rules and code before adding new ones.",
+  "- Treat these as thinking pointers, not a rigid checklist — do not turn one-off observations into permanent rules; before adding a rule, delete the stale or duplicate ones it replaces.",
+  "- Delegate with the goal, how to verify it, and the boundaries; leave the steps to the worker.",
+  "- Match review to risk: re-check a small fix once and stop. Give important changes a blind cross-review, at most 2 rounds; then log non-blocking leftovers as follow-ups and take unresolved blockers to the user.",
   "- When asked to audit, simplify, or rescue a messy/vibecoded project, load the `master-prompt` skill for the full protocol.",
 ].join("\n");
 

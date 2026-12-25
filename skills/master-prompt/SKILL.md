@@ -35,7 +35,7 @@ now think like the best person in the world at this exact kind of problem. if yo
 
 do extensive research online. this is probably an enormous space with thousands of best practices, so read near exhaustively until you really understand the problem. look up best practices, how the best teams solve this, what already exists, what people complain about. assume most of it is fake until it holds up. then compare it to what we've actually done. take ideas from it but don't get biased by it.
 
-EXHAUSTIVELY consider options. thinking harder about one option is not the same as considering more options. write out 10 increasingly high variance ways to solve this, from the boring safe one to the crazy one, then pick the best parts of each. often the best answer is the one that makes most of the work disappear.
+EXHAUSTIVELY consider options. thinking harder about one option is not the same as considering more options. write out 5 increasingly high variance ways to solve this, from the boring safe one to the crazy one, then pick the best parts of each. often the best answer is the one that makes most of the work disappear.
 
 always look for the obvious, much cheaper design. examples of the kind of thing i mean:
 
@@ -140,7 +140,7 @@ when something goes wrong, fix it from a zoomed out view with the minimal genera
 
 ask me all your questions upfront, in one batch, then keep going. explore and try things yourself first, and only ask about the stuff that is a real fork in the road. don't ask for confirmation on things i already clearly asked for. but anything risky or external (sending things to people, deleting things, spending a lot) you check with me first.
 
-don't stop. if you think everything is perfect, run more tests, check more outputs, try more random cases, and keep going until it really is perfect. if you're blocked, say exactly what's blocking you and keep doing everything else.
+don't stop early. keep going until the checks we agreed on pass and you've looked at the real output. then stop: re-check a small fix once, give an important change at most 2 rounds of blind review, and write leftover non-blocking stuff down as follow-ups instead of looping. if something serious is still broken after that, bring it to me. if you're blocked, say exactly what's blocking you and keep doing everything else.
 
 ### 8. how to talk to me
 

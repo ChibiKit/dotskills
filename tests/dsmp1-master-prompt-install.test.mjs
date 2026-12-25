@@ -96,6 +96,7 @@ test("1층: 5개 호스트 글로벌 지시문에 핵심 6원칙 블록이 생�
     assert.ok(t.includes(BEGIN) && t.includes(END), `${host} 마커 없음`);
     assert.ok(t.includes("Intent over literal"), `${host} 원칙 본문 없음`);
     assert.ok(t.includes("`master-prompt` skill"), `${host} 스킬 포인터 없음`);
+    assert.ok(t.includes("Delegate with the goal") && t.includes("at most 2 rounds"), `${host} 위임·검수 상한 없음`);
   }
 });
 
