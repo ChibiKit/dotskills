@@ -178,10 +178,9 @@ function checkAuditConvergence(repoRoot, profile, head) {
     return `[audit-convergence-gate] 회차 기록 파일 파싱 실패: ${e?.message || e}`;
   }
   const rounds = (Array.isArray(data?.rounds) ? data.rounds : []).slice().sort((a, b) => Number(a.round) - Number(b.round));
-  if (rounds.length < 2) return null;
-
   const maxStagnant = Number(profile?.convergence?.maxStagnantRounds) || 2;
   const maxRepeat = Number(profile?.convergence?.maxRepeatFileRounds) || 2;
+  const maxRounds = Number(profile?.convergence?.maxRounds) || 2;
 
   // (a) 직전 대비 critical + high 가 줄지 않은 상태가 N회 연속
   if (rounds.length >= maxStagnant + 1) {
@@ -206,6 +205,13 @@ function checkAuditConvergence(repoRoot, profile, head) {
         return `[audit-convergence-gate] 수렴 실패 — 동일 파일(${repeated.join(", ")})에서 critical/high 가 ${maxRepeat}회 연속 재발했습니다. 사용자에게 구조 결정 요청 후 'blind-audit override --dm <id> --gate audit-convergence-gate' 가 필요합니다.`;
       }
     }
+  }
+
+  // (c) 마지막 수렴(critical+high 0) 뒤로 수렴하지 못한 회차가 상한에 닿음
+  let open = 0;
+  for (let i = rounds.length - 1; i >= 0 && (Number(rounds[i].critical) || 0) + (Number(rounds[i].high) || 0) > 0; i--) open++;
+  if (open >= maxRounds) {
+    return `[audit-convergence-gate] 라운드 상한 — critical+high 가 남은 채 ${open}라운드를 마쳤습니다(상한 ${maxRounds}). 남은 치명·높음은 사용자에게 구조 결정을 요청하고, 비차단 항목은 후속 메모로 남기십시오. 계속하려면 'blind-audit override --dm <id> --gate audit-convergence-gate' 가 필요합니다.`;
   }
   return null;
 }
@@ -562,7 +568,7 @@ function checkPolicyWiring(repoRoot, profile, cmd, cwd, head) {
 }
 
 /**
- * 5대 강제 훅 통합 검사.
+ * 7대 강제 훅 통합 검사.
  * - audit-profile.json 이 없거나 active !== true 이면 즉시 { deny: false }
  * - 백지 워커 세션(.blind-audit-worker / blindWorktreePattern / BLIND_AUDIT_WORKER=1)이면 즉시 { deny: false }
  * - 4개 관문 명령(git commit, git push, orca orchestration send, orca orchestration worker-start) 외에는 즉시 { deny: false }

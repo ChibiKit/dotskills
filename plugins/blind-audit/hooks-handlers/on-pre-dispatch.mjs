@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * PreToolUse(Bash|shell|run_command) — blind-audit 5대 관문 검사.
+ * PreToolUse(Bash|shell|run_command) — blind-audit 7대 관문 검사.
  * - audit-profile.json 이 없거나 active !== true 면 즉시 통과한다.
  * - 백지 워커 세션이면 즉시 통과한다.
  */

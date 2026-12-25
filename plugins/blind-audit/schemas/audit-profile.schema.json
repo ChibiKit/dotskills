@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "blind-audit profile",
-  "description": "저장소별 <repo>/.dotskills/audit-profile.json 설정 스키마. active: true 인 저장소에서만 5대 강제 훅이 동작합니다.",
+  "description": "저장소별 <repo>/.dotskills/audit-profile.json 설정 스키마. active: true 인 저장소에서만 7대 강제 훅이 동작합니다.",
   "type": "object",
   "required": ["active"],
   "properties": {
     "active": {
       "type": "boolean",
-      "description": "true 일 때만 5대 강제 훅이 활성화됩니다."
+      "description": "true 일 때만 7대 강제 훅이 활성화됩니다."
     },
     "blindWorktreePattern": {
       "oneOf": [
@@ -80,7 +80,13 @@
       "type": "object",
       "properties": {
         "maxStagnantRounds": { "type": "integer", "minimum": 2, "default": 2 },
-        "maxRepeatFileRounds": { "type": "integer", "minimum": 2, "default": 2 }
+        "maxRepeatFileRounds": { "type": "integer", "minimum": 2, "default": 2 },
+        "maxRounds": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 2,
+          "description": "마지막 수렴(critical+high 0) 뒤로 치명·높음이 남은 회차의 상한. 닿으면 다음 보안검수 배정을 막는다."
+        }
       }
     },
     "handoffReview": {

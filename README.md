@@ -170,11 +170,18 @@ available in Claude Code, Codex CLI, Antigravity and Grok CLI.
    the session.
 3. Give the reviewer the requirements and the diff, not the implementer's summary.
 4. Send confirmed problems back, then review the fix in another new session.
+5. Stop after two rounds. Log non-blocking leftovers as follow-ups, and take any
+   critical or high finding that is still open to the person who owns the decision.
+
+Save this for changes that carry real risk. For a small fix, checking the changed
+lines once is enough.
 
 This works without further setup. To have hooks enforce the review steps, add
 `.dotskills/audit-profile.json` to the project. Start from the
 [example profile](plugins/blind-audit/examples/audit-profile.example.json) and
-replace its test commands with your own.
+replace its test commands with your own. The two-round limit is
+`convergence.maxRounds`. When it is reached, the hook blocks further security-audit
+workers until a recorded decision overrides it.
 
 ### Level 3: Three-layer parallel orchestration
 

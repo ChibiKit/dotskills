@@ -19,7 +19,8 @@
   ],
   "convergence": {
     "maxStagnantRounds": 2,
-    "maxRepeatFileRounds": 2
+    "maxRepeatFileRounds": 2,
+    "maxRounds": 2
   },
   "handoffReview": {
     "enabled": true,

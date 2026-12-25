@@ -8,7 +8,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-pre-dispatch.mjs\"",
             "timeout": 5,
-            "statusMessage": "백지 검수 5대 관문 확인"
+            "statusMessage": "백지 검수 7대 관문 확인"
           }
         ]
       }

@@ -134,7 +134,8 @@ test("1. contract-regression-gate: 스탬프 없으면 차단, verify 후 통과
 });
 
 test("2. audit-convergence-gate: 2회 연속 미감소 또는 동일 파일 재발 시 차단, 개선 시 통과, --dm 오버라이드 통과", () => {
-  const tmp = initTempRepo(DEFAULT_PROFILE);
+  // 라운드 상한은 다음 시험이 본다. 여기서는 정체·재발 판정만 보려고 넉넉히 둔다.
+  const tmp = initTempRepo({ ...DEFAULT_PROFILE, convergence: { ...DEFAULT_PROFILE.convergence, maxRounds: 9 } });
   try {
     cmdVerify(tmp);
     const spec = path.join(tmp, "spec.md");
@@ -167,6 +168,44 @@ test("2. audit-convergence-gate: 2회 연속 미감소 또는 동일 파일 재�
     } finally {
       if (fs.existsSync(wtSibling)) fs.rmSync(wtSibling, { recursive: true, force: true });
     }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("2-1. audit-convergence-gate 라운드 상한: 기본 2회, 수렴하면 다시 세고, 설정·--dm 으로만 넘는다", () => {
+  const tmp = initTempRepo(DEFAULT_PROFILE);
+  try {
+    cmdVerify(tmp);
+    const spec = path.join(tmp, "spec.md");
+    fs.writeFileSync(spec, "## 확정 불변 원칙\n- 원칙\n\n## 미활성/범위 외 기능\n- 없음\n", "utf8");
+    const check = () => checkBlindAuditGates({ tool_name: "Bash", cwd: tmp, tool_input: { command: `orca orchestration worker-start --security-audit --task sec35 --spec-file "${spec}"` } });
+
+    // 1라운드에 치명·높음이 남으면 2라운드는 허용한다
+    cmdRecordRound(tmp, { round: 1, critical: 3, high: 2, files: ["a.js"] });
+    assert.equal(check().deny, false);
+    // 줄었고 파일도 다르지만 2라운드 뒤에도 남았으면 3라운드는 막는다
+    cmdRecordRound(tmp, { round: 2, critical: 0, high: 1, files: ["b.js"] });
+    const capped = check();
+    assert.equal(capped.deny, true);
+    assert.match(capped.reason, /audit-convergence-gate\] 라운드 상한.*상한 2/);
+
+    // 2라운드에서 치명·높음이 0 이면(비차단만 남음) 막지 않고, 이후 횟수는 처음부터 센다
+    cmdRecordRound(tmp, { round: 2, critical: 0, high: 0, files: [] });
+    assert.equal(check().deny, false);
+    cmdRecordRound(tmp, { round: 3, critical: 0, high: 2, files: ["c.js"] });
+    assert.equal(check().deny, false);
+    cmdRecordRound(tmp, { round: 4, critical: 0, high: 1, files: ["d.js"] });
+    assert.equal(check().deny, true);
+
+    // 프로파일로 상한을 바꿀 수 있고, 사용자 결정으로 넘을 수 있다
+    const profileFile = path.join(tmp, ".dotskills", "audit-profile.json");
+    fs.writeFileSync(profileFile, JSON.stringify({ ...DEFAULT_PROFILE, convergence: { ...DEFAULT_PROFILE.convergence, maxRounds: 3 } }), "utf8");
+    assert.equal(check().deny, false);
+    fs.writeFileSync(profileFile, JSON.stringify(DEFAULT_PROFILE), "utf8");
+    assert.equal(check().deny, true);
+    cmdOverride(tmp, { gate: "audit-convergence-gate", dm: "dm-303", reason: "구조 결정 완료" });
+    assert.equal(check().deny, false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
