@@ -442,6 +442,45 @@ test("worker-start: Claude 워커는 Claude effort 와 비교하고 [1m] 표시�
   }
 });
 
+test("worker-start --retry-of: 산정된 effort 를 적지 않으면 이전 세션 값을 물려받으므로 차단한다", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tg-retry-"));
+  try {
+    const save = (taskId, rec) => saveTierRecord({ taskId, cwd: tmp, model: "gpt-6.3-astra", claudeModel: "claude-opus-5-6", ...rec }, { dotHome: tmp });
+    save("up1", { tier: "sol-high", effort: "high", claudeEffort: "high" });
+    save("std1", { tier: "standard", effort: "low", claudeModel: "claude-sonnet-5-6", claudeEffort: "medium" });
+    save("lt1", { tier: "light", model: "gpt-6-luna", effort: "medium", claudeModel: "claude-haiku-5-5", claudeEffort: null });
+    save("sec1", { tier: "security-audit", effort: "high", claudeModel: "claude-fable-5-2", claudeEffort: "high", agyModel: "gemini-4-neon-xhigh" });
+    const check = args => checkToolDispatch({
+      tool_name: "Bash", cwd: tmp, transcript_path: path.join(tmp, ".claude", "projects", "r.jsonl"),
+      tool_input: { command: `orca orchestration worker-start ${args}` },
+    }, { dotHome: tmp });
+    const denied = args => check(args).deny;
+
+    assert.match(check("--task up1 --agent claude --retry-of ctx_1").reason ?? "", /--retry-of.*--effort high/);
+    assert.equal(denied("--task up1 --agent codex --retry-of=ctx_1"), true);
+    assert.equal(denied("--task up1 --retry-of ctx_1"), true);
+    assert.equal(denied("--task std1 --agent claude --retry-of ctx_1 --model claude-sonnet-5-6"), true);
+    assert.equal(denied("--task sec1 --agent antigravity --retry-of ctx_1"), true);
+    // 지시문 속 글자는 옵션으로 치지 않는다
+    assert.equal(denied('--task up1 --agent claude --retry-of ctx_1 --spec "다음엔 --effort high 로"'), true);
+    assert.equal(denied('--task up1 --agent claude --spec "--retry-of 설명을 고친다"'), false);
+
+    assert.equal(denied("--task up1 --agent claude --retry-of ctx_1 --effort medium"), true);
+    assert.equal(denied("--task up1 --agent claude --retry-of ctx_1 --effort high"), false);
+    assert.equal(denied("--task up1 --agent claude --retry-of ctx_1 --model opus[1m] --effort high"), false);
+    assert.equal(denied("--task std1 --retry-of ctx_1 --effort medium"), false);
+    assert.equal(denied("--task std1 --retry-of ctx_1 --effort high"), true);
+    assert.equal(denied("--task sec1 --agent codex --retry-of ctx_1 --effort xhigh"), false);
+    // Antigravity 는 모델 이름에 강도가 들어 있고, haiku 에는 정한 강도가 없다
+    assert.equal(denied("--task sec1 --agent antigravity --retry-of ctx_1 --model gemini-4-neon-xhigh"), false);
+    assert.equal(denied("--task lt1 --agent claude --retry-of ctx_1"), false);
+    // 새 세션은 종전과 같다
+    assert.equal(denied("--task up1 --agent claude"), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("보안검수(--security-audit / tier: security-audit): 승급 사다리 없이 최상위 모델을 직배정하고 tier-guard 를 통과한다", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tg-secaudit-"));
   try {

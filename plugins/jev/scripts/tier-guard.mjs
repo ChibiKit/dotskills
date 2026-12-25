@@ -468,6 +468,24 @@ function effortMatches(actual, expected, tier) {
       };
     }
     // rec.effort 는 Codex 값이다. Claude 워커는 claudeEffort 와 비교하고, 그 값이 없는 옛 기록만 rec.effort 로 본다.
+    // 재시도는 적지 않은 effort 를 이전 세션에서 물려받는다. 새로 산정한 값이 있으면 명령에 적게 한다.
+    // 지시문 속 글자를 옵션으로 읽지 않도록 빈칸이 든 따옴표 문자열은 뺀다.
+    const bare = cmd.replace(/"[^"]*\s[^"]*"|'[^']*\s[^']*'/g, '""');
+    if (/(?:^|\s)--retry-of(?:=|\s)/.test(bare)) {
+      const given = parseShellModelArgs(bare);
+      const isClaude = parsedArgs.agent === "claude";
+      const allowed = (parsedArgs.agent
+        ? [isAgy && rec.tier === "security-audit" ? "xhigh" : isClaude && rec.claudeEffort !== undefined ? rec.claudeEffort : rec.effort]
+        : [rec.effort, rec.claudeEffort]).filter(Boolean);
+      const stated = given.effort || (isAgy && given.model);   // Antigravity 는 모델 이름에 강도가 들어 있다
+      if (allowed.length && (!stated || (given.effort && !allowed.some(e => effortMatches(given.effort, e, rec.tier))))) {
+        return {
+          deny: true,
+          reason: `[난이도 가드] 과제 '${taskId}' (${rec.tier})의 --retry-of 재시도는 산정 effort 를 적어야 합니다(적지 않으면 이전 세션 값을 물려받음): ${[...new Set(allowed)].map(e => `--effort ${e}`).join(" 또는 ")}`,
+        };
+      }
+      return { deny: false };
+    }
     const expectedEffort = (isAgy && rec.tier === "security-audit")
       ? "xhigh"
       : (parsedArgs.agent === "claude" && rec.claudeEffort !== undefined) ? rec.claudeEffort : rec.effort;

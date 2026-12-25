@@ -137,6 +137,8 @@ Jev 가 고르는 첫 등급은 light·standard·heavy·critical 넷뿐이다. �
   실제 호출은 거부될 수 있고, 그때 다른 모델로 자동으로 바꾸지 않는다.
 - **쓸 수 없을 때**: `JEV_CLAUDE_TOP_MODEL=claude-opus-5-6` 으로 보안검수 모델을 바꾸고 등급을 다시 산정한다. 이때는
   Fable 이 아니라 Opus 로 검수했다고 보고에 적는다.
+- Orca `worker-start --retry-of` 는 적지 않은 effort 를 이전 세션에서 물려받는다. 난이도 가드는 산정한 effort 를 `--effort` 로 적지 않은
+  재시도를 막는다. Antigravity 는 모델 이름에 강도가 있으므로 `--model` 로 적는다.
 - Claude Code 의 `opus[1m]` 같은 컨텍스트 표시는 난이도 가드가 모델 비교에서 뺀다.
 
 `tier(state, options)`는 `files`가 배열이거나 `size`가 `true`이거나 `extra`가 문자열일 때 옵션 모드로 동작한다.
