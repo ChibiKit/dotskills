@@ -9,6 +9,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Notes for releases b
 - `jev tier` returns a reasoning effort for Claude as well as a model. Opus and Sonnet start at medium, and Opus goes to high or xhigh only when a failed task is retried.
 - `blind-audit`: `convergence.maxRounds` (default 2) limits how many review rounds can end with critical or high findings still open. The next security-audit worker is then blocked until a recorded decision overrides it. The count restarts after a round with none.
 - `parallel-orchestration`: guidance for worker briefs (goal, verification, boundaries), review depth by risk, one-line instructions for visual work, and choosing model and effort separately.
+- `dm show <number>...` looks up decisions and corrections by number and prints their status.
 
 ### Changed
 - The principles block that `install` writes to global instruction files now covers delegation and review limits, and asks for stale rules to be removed before new ones are added. The security, no-guessing and memory blocks are unchanged.
@@ -18,9 +19,13 @@ Versions follow [Semantic Versioning](https://semver.org/). Notes for releases b
 ### Fixed
 - `jev` tier guard: Claude workers were checked against the Codex effort, so a correct Claude effort could be blocked. They are now checked against the Claude effort.
 - `jev` tier guard: model names with a context suffix, such as `opus[1m]`, are no longer rejected as a different model.
+- `jev` tier guard: `worker-start --retry-of` without `--effort` is blocked when the new tier sets one. It used to keep the previous session's effort silently.
+- `blind-audit`: the round limit also applies when only the text of `--spec-file` says the task is a review.
+- `blind-audit`: `override --dm` and `review-handoff --owner-override` accept only active decisions or corrections that exist in decision memory. Any text used to be accepted.
 
 ### Upgrade note
 - Projects with an active `.dotskills/audit-profile.json` get the two-round limit on upgrade. Set `convergence.maxRounds` to choose another value.
+- Existing `blind-audit` overrides whose `dm` value is not a real decision number stop working. Overrides now need the `decision-memory` plugin.
 
 ## 1.41.0
 
