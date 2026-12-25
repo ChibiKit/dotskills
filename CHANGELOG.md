@@ -1,0 +1,31 @@
+# Changelog
+
+Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
+[releases page](https://github.com/ChibiKit/dotskills/releases).
+
+## 1.42.0
+
+### Added
+- `jev tier` returns a reasoning effort for Claude as well as a model. Opus and Sonnet start at medium, and Opus goes to high or xhigh only when a failed task is retried.
+- `blind-audit`: `convergence.maxRounds` (default 2) limits how many review rounds can end with critical or high findings still open. The next security-audit worker is then blocked until a recorded decision overrides it. The count restarts after a round with none.
+- `parallel-orchestration`: guidance for worker briefs (goal, verification, boundaries), review depth by risk, one-line instructions for visual work, and choosing model and effort separately.
+
+### Changed
+- The principles block that `install` writes to global instruction files now covers delegation and review limits, and asks for stale rules to be removed before new ones are added. The security, no-guessing and memory blocks are unchanged.
+- `master-prompt` stops when the agreed checks pass instead of looping until everything is "perfect".
+- The `blind-audit`, `jev` and `project-journal` skills now match what the code does, and repeated procedure text was removed.
+
+### Fixed
+- `jev` tier guard: Claude workers were checked against the Codex effort, so a correct Claude effort could be blocked. They are now checked against the Claude effort.
+- `jev` tier guard: model names with a context suffix, such as `opus[1m]`, are no longer rejected as a different model.
+
+### Upgrade note
+- Projects with an active `.dotskills/audit-profile.json` get the two-round limit on upgrade. Set `convergence.maxRounds` to choose another value.
+
+## 1.41.0
+
+### Added
+- Grok CLI is now the fifth supported host, alongside Claude Code, Codex, Antigravity and OpenCode. `install`, `doctor` and `uninstall` cover its skills (`~/.grok/skills`) and hooks (`~/.grok/hooks/dotskills.json`). `~/.grok/config.toml` is never read or written.
+
+### Fixed
+- `decision-memory` Stop hook: decisions quoted in mail between agents no longer ask you to record a decision. Decisions and corrections the owner writes are still caught.

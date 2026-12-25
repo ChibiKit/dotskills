@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "project-journal",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "세션이 끊겨도 남는 프로젝트 기록. 요약이 아니라 기록을 남기고, 완료 항목은 기계적으로 이관하며, 기록이 뒤처지면 종료를 막는다. 컨텍스트 초과로 세션이 초기화될 때의 유실을 줄인다.",
   "author": {
     "name": "ChibiKit",
