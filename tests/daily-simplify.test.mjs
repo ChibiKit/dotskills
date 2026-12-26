@@ -71,6 +71,42 @@ test("지도는 경로가 사라졌을 때만 문서 변경으로 분리한다",
   assert.deepEqual(JSON.parse(scan()), [{ kind: "docs", count: 1, first: map }]);
 });
 
+test("지도에서 일반 이름은 건너뛰고 확장자가 없어도 슬래시가 있는 경로는 센다", t => {
+  const { write, commit, scan } = fixture(t);
+  write("MODULE_MAP.md", "### `Overview`\n- `temporary`\n");
+  write("lib/MODULE_MAP.md", "- `bin/start`\n");
+  write("src/MODULE_MAP.md", "- 파일: `tools/build`\n");
+  commit();
+  for (const dir of ["", "lib/", "src/"]) write(dir + "MODULE_MAP.md", "# Map\n");
+  commit();
+  assert.deepEqual(JSON.parse(scan()), [{ kind: "docs", count: 2, first: "lib/MODULE_MAP.md" }]);
+});
+
+test("Git 줄·열 번호 설정과 관계없이 시험 glob을 읽는다", t => {
+  const { git, write, commit, scan } = fixture(t);
+  git("config", "grep.lineNumber", "true");
+  git("config", "grep.column", "true");
+  write("run.ts", "import { check } from './cases/login';\n");
+  write("cases/login.ts", "export function check() {}\n");
+  write("config.ts", "export const include = ['cases/*.ts'];\n");
+  commit();
+  write("run.ts", "");
+  commit();
+  assert.equal(scan(), "");
+});
+
+test("긴 glob을 무시하고 다음 glob과 미사용 후보도 검사한다", t => {
+  const { write, commit, scan } = fixture(t);
+  write("run.ts", "import { check } from './cases/login';\nimport { parse } from './wire';\n");
+  write("cases/login.ts", "export function check() {}\n");
+  write("wire.ts", "export function parse() {}\n");
+  write("config.ts", "export const include = ['" + "a".repeat(65536) + "/*.ts', 'cases/*.ts'];\n");
+  commit();
+  write("run.ts", "");
+  commit();
+  assert.deepEqual(JSON.parse(scan()), [{ kind: "unused?", count: 1, first: "wire.ts" }]);
+});
+
 test("선언 편집·재수출·다른 파일의 참조·시험 glob·Rust mod·미확인 대상은 보류한다", t => {
   const { write, commit, scan } = fixture(t);
   for (const name of ["kept", "barrel", "used", "cases/odd", "missing", "gone"]) {

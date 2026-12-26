@@ -43,6 +43,7 @@ const blob = (rev, file) => git("cat-file", "blob", rev + ":" + file);
 // A rewritten list often removes an entire line and puts every path back in a new order.
 function mapPaths(text) {
   const paths = new Set();
+  const looksLikePath = /\/|\.[\w-]+$/;
   let dir = ".", fence = false;
   for (const line of text.split(/\r?\n/)) {
     if (/^\s*(?:```|~~~)/.test(line)) { fence = !fence; continue; }
@@ -50,15 +51,15 @@ function mapPaths(text) {
     const section = line.match(/^###\s+`([^`]+)`/);
     if (section) {
       dir = path.normalize(section[1].replace(/\/(?:\*\*)?$/, ""));
-      paths.add(dir);
+      if (looksLikePath.test(section[1])) paths.add(dir);
       continue;
     }
     const list = line.match(/^\s*[-*]\s*(?:파일|files?)\s*:\s*(.*)$/i);
-    const entry = line.match(/^\s*[-*]\s+`?([\w./-]+\.[\w-]+)`?(?:\s|$)/u);
-    if (entry) paths.add(path.join(dir, entry[1]));
+    const entry = line.match(/^\s*[-*]\s+`?([\w./-]+)`?(?:\s|$)/u);
+    if (entry && looksLikePath.test(entry[1])) paths.add(path.join(dir, entry[1]));
     if (list) for (const [, name] of list[1].replace(/\([^)]*\)/g, "").matchAll(/`([^`]+)`/g)) {
       const file = name.split("(")[0].trim();
-      if (/\.[\w-]+$/.test(file)) paths.add(path.join(dir, file));
+      if (looksLikePath.test(file)) paths.add(path.join(dir, file));
     }
   }
   return paths;
@@ -109,11 +110,15 @@ function grep(...args) {
 let globs;
 function discoveredByGlob(file) {
   if (!globs) {
-    const patterns = grep("-h", "-o", "-E", String.raw`["'][^"'[:space:]]*[*][^"'[:space:]]*["']`, head, "--",
+    const patterns = grep("--no-line-number", "--no-column", "-h", "-o", "-E", String.raw`["'][^"'[:space:]]*[*][^"'[:space:]]*["']`, head, "--",
       "*.json", "*.toml", "*.yaml", "*.yml", "*.[cm]js", "*.js", "*.ts", "*.mts", "*.cts") ?? "";
     globs = new Set(patterns.split("\n").filter(p => /[./]/.test(p)).map(p => p.slice(1, -1).replace(/^\.\//, "")));
   }
-  for (const glob of globs) if (path.matchesGlob(file, "**/" + glob)) return true;
+  for (const glob of globs) {
+    const pattern = "**/" + glob;
+    try { if (pattern.length <= 65_536 && path.matchesGlob(file, pattern)) return true; }
+    catch { /* Ignore this invalid pattern and check the rest. */ }
+  }
   return false;
 }
 

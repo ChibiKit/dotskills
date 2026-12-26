@@ -9,7 +9,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Notes for releases b
 - The five hosts share three additional principles adapted from [Ponytail 5](https://github.com/DietrichGebert/ponytail). They cover minimal changes, checks for nontrivial logic and explicit trade-offs. No new skills or hooks are installed.
 
 ### Fixed
-- `daily-simplify` separates removed map paths from code candidates, checks local module references against HEAD and groups repeated statements by language and operands.
+- `daily-simplify` reports removed `MODULE_MAP.md` paths as documentation changes. It checks local module references against HEAD and groups repeated statements by language and operands.
+- Test discovery now ignores Git line and column numbers and skips invalid or oversized glob patterns without stopping the scan.
 
 ## 1.43.0
 
