@@ -1,6 +1,6 @@
 // master-prompt 2단 배포 시험: 임시 HOME 에 설치해
 //  1층 — 5개 호스트 글로벌 지시문(CLAUDE.md·AGENTS.md·GEMINI.md·OpenCode AGENTS.md·Grok AGENTS.md)에
-//         핵심 6원칙 마커 블록 삽입·기존 내용/다른 마커 블록 보존·재실행 멱등·dry-run,
+//         핵심 원칙 마커 블록 삽입·기존 내용/다른 마커 블록 보존·재실행 멱등·dry-run,
 //  2층 — 5개 호스트 skills/master-prompt/SKILL.md 배치,
 //  웹 — <DOTSKILLS_HOME>/MASTER_PROMPT.md 영문 정본 동기화
 // 를 확인한다.
@@ -86,7 +86,7 @@ test("dry-run 은 1층·2층·웹 어디에도 쓰지 않는다", () => {
   assert.equal(fs.existsSync(webFile(home)), false);
 });
 
-test("1층: 5개 호스트 글로벌 지시문에 핵심 6원칙 블록이 생긴다", () => {
+test("1층: 다섯 호스트에 같은 핵심 원칙과 최소 해법·검증·타협 지침을 설치한다", () => {
   const home = freshHome("tier1");
   const res = run(home);
   assert.equal(res.ok, true, res.notes.join("\n"));
@@ -97,6 +97,11 @@ test("1층: 5개 호스트 글로벌 지시문에 핵심 6원칙 블록이 생�
     assert.ok(t.includes("Intent over literal"), `${host} 원칙 본문 없음`);
     assert.ok(t.includes("`master-prompt` skill"), `${host} 스킬 포인터 없음`);
     assert.ok(t.includes("Delegate with the goal") && t.includes("at most 2 rounds"), `${host} 위임·검수 상한 없음`);
+    const block = t.slice(t.indexOf(BEGIN), t.indexOf(END) + END.length);
+    assert.equal(block, upsertPrinciplesBlock("").trimEnd(), host);
+    assert.match(block, /reuse.*standard library.*existing dependenc.*one-liner.*minimal diff/i);
+    assert.match(block, /test.*self-check.*trust boundar.*data loss.*security/i);
+    assert.match(block, /shortcut: <[^>]+>, <[^>]+>.*skipped checks.*risks/i);
   }
 });
 

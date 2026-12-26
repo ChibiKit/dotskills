@@ -1,11 +1,10 @@
 /**
  * master-prompt — 2단 마스터 프롬프트 배포.
  *
- * 단일 원본은 저장소 `skills/master-prompt/SKILL.md` 다(frontmatter + 영문 정본 전체).
- * 이 모듈은 그 하나의 원본에서 세 가지 산출물을 만든다. 정본 본문을 다른 곳에 또 적지
- * 않는다(한 사실은 한 곳 — SKILL.md 에서 frontmatter 만 떼면 웹 복붙본이 된다).
+ * 상시 지시문은 이 모듈의 PRINCIPLES_BODY에서, 온디맨드 스킬과 웹 복붙본은
+ * 저장소 `skills/master-prompt/SKILL.md`에서 가져온다.
  *
- *   1층(상시 주입)  : 다섯 호스트의 글로벌 지시문 파일에 핵심 6원칙을 마커 기반 멱등
+ *   1층(상시 주입)  : 다섯 호스트의 글로벌 지시문 파일에 핵심 원칙을 마커 기반 멱등
  *                     블록으로 최상단에 배치·갱신한다. 기존 사용자 내용과 다른 마커
  *                     블록(예: censor_unlock-prevention)은 건드리지 않는다.
  *       - Claude Code  : ~/.claude/CLAUDE.md
@@ -93,13 +92,16 @@ const ABSORB_HEADINGS = [
 // 프로젝트 전용·일회성 규칙의 헤딩. 저장소에는 이름을 두지 않고 state/local.json 의 projectRuleHeadings 로 받는다.
 // 기본은 건드리지 않는다. --prune-project-rules 일 때만 흡수하고 해당 프로젝트로 이관하라고 안내한다.
 
-// 1층 핵심 6원칙(영문 초압축 ~180토큰). 누더기 코드 상시 방어 — 전체 프로토콜은 스킬에 있다.
+// The three lines after "Ruthless simplification" adapt Ponytail 5 (DietrichGebert/ponytail, MIT). See NOTICE.
 const PRINCIPLES_BODY = [
   "## Core working principles (dotskills)",
   "",
   "- Intent over literal: prioritize recent user prompts; find the 10% north star behind what was typed, not the literal words.",
   "- Zoom out and fix root causes one level up — never layer patches on symptoms.",
   "- Ruthless simplification: prefer removing over adding; keep a single source of truth; eliminate dead branches and redundant abstractions.",
+  "- Choose the first solution that works: build nothing → reuse existing code → standard library → existing dependency → readable one-liner → minimal diff. Add no unrequested abstractions, options or dependencies.",
+  "- Run at least one test or self-check for nontrivial logic (branches, loops, parsers, payments, security). Never skip trust boundary validation, data loss prevention or security checks.",
+  "- Comment deliberate trade-offs as `shortcut: <limit>, <when to upgrade>`. End the report with 1–2 lines on skipped checks and remaining risks.",
   "- Prove, don't assume: run the obvious checks, inspect real outputs end-to-end, label every claim proven vs guessed.",
   "- Perfect a small slice end-to-end first, then scale.",
   "- Treat these as thinking pointers, not a rigid checklist — do not turn one-off observations into permanent rules; before adding a rule, delete the stale or duplicate ones it replaces.",
@@ -263,7 +265,7 @@ export function installMasterPrompt({
     };
   }
 
-  // ---- 1층: 다섯 호스트 글로벌 지시문 파일에 핵심 6원칙 블록 삽입·갱신 ----
+  // ---- 1층: 다섯 호스트 글로벌 지시문 파일에 핵심 원칙 블록 삽입·갱신 ----
   const globalFiles = globalInstructionFiles({ home, env }).filter(([host]) => hosts.includes(host));
   const pruneHeadings = pruneProjectRules ? loadLocalState({ env, home }).projectRuleHeadings : [];
   const tier1 = [];

@@ -3,6 +3,14 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## 1.43.1
+
+### Changed
+- The five hosts share three additional principles adapted from [Ponytail 5](https://github.com/DietrichGebert/ponytail). They cover minimal changes, checks for nontrivial logic and explicit trade-offs. No new skills or hooks are installed.
+
+### Fixed
+- `daily-simplify` separates removed map paths from code candidates, checks local module references against HEAD and groups repeated statements by language and operands.
+
 ## 1.43.0
 
 ### Added

@@ -1,6 +1,6 @@
 {
   "name": "dotskills",
-  "version": "1.43.0",
+  "version": "1.43.1",
   "private": true,
   "description": "Portable skills, hooks and local memory for coding agents.",
   "license": "MIT",

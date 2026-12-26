@@ -30,6 +30,15 @@ skills/task-observer/  (Creative Commons Attribution 4.0 International)
   Details: skills/task-observer/SOURCE.md.
 
 ------------------------------------------------------------------------
+Core working principles in scripts/lib/master-prompt-install.mjs  (MIT License)
+
+  Three rules on choosing a minimal change, checking risky logic and
+  documenting trade-offs are adapted from Ponytail 5.
+  https://github.com/DietrichGebert/ponytail
+  Copyright (c) 2026 DietrichGebert
+  The permission notice and disclaimer in LICENSE apply.
+
+------------------------------------------------------------------------
 Korean writing rules  (MIT License)
 
   Some rules for spotting machine-written Korean are derived from the

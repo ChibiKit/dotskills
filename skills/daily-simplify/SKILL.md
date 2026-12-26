@@ -1,6 +1,6 @@
 ---
 name: daily-simplify
-version: 1.0.0
+version: 1.0.1
 description: 요청받은 일일 읽기 전용 점검에서 코드·플레이키 테스트·규칙·성능 개선 후보만 제안한다. 예약은 automation.md를 참고한다.
 ---
 
