@@ -1,0 +1,5 @@
+{
+  "name": "daily-simplify",
+  "tier": "optional",
+  "default": "off"
+}

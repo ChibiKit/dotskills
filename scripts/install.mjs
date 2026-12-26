@@ -194,7 +194,10 @@ if (isEnabled("gortex")) step(installGortex({ ...common, dotHome, skipDownload: 
 step(installTierGuardHooks({ ...common, plugins: ["jev", "verify-harness", "blind-audit"].filter(isEnabled) }));
 if (isEnabled("maintenance")) step(installPushCleanupHooks(common));
 if (isEnabled("context-mode")) step(installContextModeHooks(common));
-for (const name of ["task-observer", "humanizer-ko"]) if (isEnabled(name)) placeSkill({ skillName: name });
+for (const name of ["task-observer", "humanizer-ko", "visual-briefing", "daily-simplify"]) if (isEnabled(name)) placeSkill({ skillName: name });
+if (isEnabled("verify-harness") && hosts.includes("opencode")) {
+  placeSkill({ skillName: "verify-harness", source: path.join(ROOT, "plugins", "verify-harness"), hosts: ["opencode"] });
+}
 if (isEnabled("master-prompt")) step(installMasterPrompt({ ...common, pruneProjectRules: flags.has("--prune-project-rules") }));
 
 // 결정 훅과 로컬 플러그인의 훅. 옛 사본의 결정 훅을 먼저 멈춰, 두 벌이 함께 도는 순간이 없게 한다.

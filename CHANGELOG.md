@@ -3,6 +3,13 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## 1.43.0
+
+### Added
+- Optional `visual-briefing` compares verified changes on one page across all five hosts.
+- Optional `daily-simplify` filters Git changes and local CI and benchmark logs before model invocation. The read-only schedule template never runs automatically on install.
+- `verify-harness` includes adversarial self-checks and on-demand product, design and security boundary templates. OpenCode now receives the skill without hooks.
+
 ## 1.42.0
 
 ### Added
