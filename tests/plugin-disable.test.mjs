@@ -62,6 +62,42 @@ function active(name, { home, codex, account }) {
   return found.map((line) => line.replace(home, "~"));
 }
 /** 시험용 엔진은 실행되지 않아 doctor 의 종료 코드는 보지 않는다. */
+test("브리핑과 일일 점검은 다섯 호스트에 선택 설치하고 따로 끈다", () => sandbox(({ home, cli }) => {
+  const names = ["visual-briefing", "daily-simplify"];
+  const check = (enabled) => {
+    for (const host of [".claude", ".codex", ".gemini/config", ".config/opencode", ".grok"]) for (const name of names) {
+      const file = path.join(home, host, "skills", name, "SKILL.md");
+      if (!enabled.includes(name)) {
+        assert.equal(fs.existsSync(file), false, file);
+        continue;
+      }
+      const skill = read(file);
+      assert.ok(skill.replaceAll("\r\n", "\n").startsWith(`---\nname: ${name}\n`), file);
+      assert.match(skill, /^description: .+/m);
+      assert.equal(skill, read(path.join(ROOT, "skills", name, "SKILL.md")));
+    }
+  };
+  cli("install");
+  check([]);
+  cli("install", "--with", names.join(","));
+  check(names);
+  for (const host of [".claude", ".codex", ".gemini/config", ".config/opencode", ".grok"]) {
+    const dir = path.join(home, host, "skills");
+    for (const file of ["SKILL.md", "references/boundaries.md"]) {
+      const source = read(path.join(ROOT, "plugins", "verify-harness", file));
+      assert.ok(source);
+      assert.equal(read(path.join(dir, "verify-harness", file)), source, host);
+    }
+    for (const file of ["filter.mjs", "automation.md"]) {
+      assert.ok(read(path.join(dir, "daily-simplify", file)), host);
+    }
+  }
+  cli("disable", "visual-briefing");
+  check(["daily-simplify"]);
+  cli("disable", "daily-simplify");
+  check([]);
+}));
+
 const doctor = (cli) => JSON.parse(cli.any("doctor", "--json")).checks;
 
 const NAMES = ["project-journal", "jev", "gortex", "maintenance"];

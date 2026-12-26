@@ -5,6 +5,10 @@ description: "역방향 신뢰 피라미드(3~5단계) 보완 하네스. 릴리�
 
 # verify-harness
 
+**적대적 자가 검증** — 정상 경로가 통과하면 격리된 시험 환경에서 변경과 맞는 실패 조건을 고른다. 연속 클릭·동시 요청에도 한 번만 반영되는지, 취소 직후 재실행하거나 중단 후 재기동해도 이전 상태가 섞이지 않는지 확인한다. 기대값과 실제 상태, 재현 순서와 증거를 남긴다. 실행하지 못한 항목은 미검증으로 표시한다.
+
+작업 범위가 불명확할 때만 [제품·디자인·보안 경계](references/boundaries.md)를 읽는다. 아래 훅이 없는 호스트에서도 자가 검증 절차는 같다.
+
 에이전트에게 작업을 맡기기 전에 **실행·검증 경로와 문서가 실제 코드와 맞는지 확인**하고, **직접 실행한 증거로만 완료를 선언**하게 만드는 경량 검증 하네스입니다.
 기존 `project-journal`, `modular-build`, `decision-memory`, `parallel-orchestration`, `gstack`과 역할을 나누어 겹치지 않게 동작합니다.
 
@@ -23,7 +27,7 @@ description: "역방향 신뢰 피라미드(3~5단계) 보완 하네스. 릴리�
      ```
 
 2. **프로젝트 전용 검증 스킬 생성·갱신 (`create-verification-skill` / `maintain-verification-skill`)**
-   - 프로젝트에 `.claude/skills/verify-<project>/SKILL.md`가 없거나 구식이면 [create-verification.md](references/create-verification.md) 절차에 따라 생성·갱신합니다.
+   - 현재 호스트의 프로젝트 스킬 폴더에 `verify-<project>/SKILL.md`가 없거나 구식이면 [create-verification.md](references/create-verification.md) 절차에 따라 생성·갱신합니다.
    - 단위 테스트뿐 아니라 **실제 앱 기동 → 사용자처럼 조작/요청 → 종료 코드·로그·스크린샷 등 증거 수집 → 정리**까지 포함합니다.
 
 3. **증거 기반 완료 계약 (`prove-it-works`)**

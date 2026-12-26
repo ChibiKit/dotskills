@@ -1,4 +1,14 @@
 {
+  "daily-simplify": {
+    "hosts": {
+      "claude": "active",
+      "codex": "active",
+      "antigravity": "active",
+      "grok": "active",
+      "opencode": "active"
+    },
+    "required": false
+  },
   "gortex": {
     "hosts": {
       "claude": "active",
@@ -40,8 +50,21 @@
   "verify-harness": {
     "hosts": {
       "claude": "active",
-      "codex": "active"
+      "codex": "active",
+      "antigravity": "active",
+      "grok": "active",
+      "opencode": "active"
     },
     "required": true
+  },
+  "visual-briefing": {
+    "hosts": {
+      "claude": "active",
+      "codex": "active",
+      "antigravity": "active",
+      "grok": "active",
+      "opencode": "active"
+    },
+    "required": false
   }
 }

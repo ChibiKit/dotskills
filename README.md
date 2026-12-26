@@ -18,11 +18,13 @@ The installer detects which hosts you have and skips the rest. This is what
 | Feature | Claude Code | Codex CLI | Antigravity | OpenCode | Grok CLI |
 |---|---|---|---|---|---|
 | `context-mode` | Replaces large output with a summary | Adds a summary next to the output | Replaces large output with a summary | Replaces large output with a summary. Needs `opencode.json` | Replaces large output with a summary |
-| `verify-harness`, `blind-audit` | Skill and hooks | Skill and hooks | Skill and hooks | No | Skill and hooks |
+| `verify-harness` | Skill and hooks | Skill and hooks | Skill and hooks | Skill only | Skill and hooks |
+| `blind-audit` | Skill and hooks | Skill and hooks | Skill and hooks | No | Skill and hooks |
 | `maintenance`: worktree cleanup after a push | Yes | Yes | Yes | Yes. Needs `opencode.json` | Yes |
 | `maintenance`: temporary-folder cleanup at session start | Yes | Yes | No | No | No |
 | `project-journal`, `modular-build` | Skill and hooks | No | No | No | No |
 | `decision-memory` | Hooks and command line | Hooks and command line | Hooks and command line | Hooks and command line. Hooks need `opencode.json` | Hooks and command line |
+| Optional: `visual-briefing`, `daily-simplify` | Yes | Yes | Yes | Yes | Yes |
 | Optional: `humanizer-ko`, `master-prompt`, `task-observer` | Yes | Yes | Yes | Yes | Yes |
 | Optional: `parallel-orchestration` | Yes | Yes | No | No | No |
 | Your own plugins in `local-plugins` | Skill and hooks | Skill and hooks | Skill and hooks | Skill and hooks. Hooks need `opencode.json` | Skill and hooks |
@@ -111,6 +113,8 @@ Optional plugins are off by default:
 | `humanizer-ko` | Edits Korean prose that reads as machine-written. |
 | `parallel-orchestration` | Guides splitting work across agents. |
 | `master-prompt` | Adds a shared set of working rules to each host's global instructions. |
+| `visual-briefing` | Compares verified changes on one page. |
+| `daily-simplify` | Suggests cleanup from local evidence. The [optional schedule](skills/daily-simplify/automation.md) skips model calls when no candidates appear. |
 | `task-observer` | Turns recurring friction into skill improvements. |
 | `gortex` | Code graph tools. Downloads a third-party binary from GitHub. |
 | `jev` | Sends the text you submit for judgment to an external API. Requires your own key. |
