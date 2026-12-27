@@ -37,19 +37,15 @@ read_expected() {
     expected_x64=$digest_out
   fi
 }
-# Sets $size to the byte count of the cached binary (BSD wc pads it).
-cached_size() {
-  size=$(wc -c < "$cached") || size=""
-  size=${size##* }
-}
 # Sets $actual to the sha256 of $1, empty when no hash tool works.
+# Reads stdin: given a name with a backslash, sha256sum puts one before the digest.
 hash_file() {
   actual=""
   for tool in /usr/bin/sha256sum /bin/sha256sum /usr/bin/shasum /bin/shasum; do
     if [ -x "$tool" ]; then
       case "$tool" in
-        */shasum) digest=$("$tool" -a 256 "$1" 2>/dev/null) || return 0 ;;
-        *) digest=$("$tool" "$1" 2>/dev/null) || return 0 ;;
+        */shasum) digest=$("$tool" -a 256 2>/dev/null < "$1") || return 0 ;;
+        *) digest=$("$tool" 2>/dev/null < "$1") || return 0 ;;
       esac
       actual=${digest%% *}
       return 0
@@ -128,16 +124,8 @@ if [ -n "${IMPECCABLE_BIN:-}" ]; then
 fi
 if [ -n "$version" ] && [ -x "$cached" ]; then
   read_expected
-  cached_size
-  stamp=""
-  stamp_size=""
-  { IFS="$ws" read -r stamp stamp_size _ < "$cached.verified"; } 2>/dev/null || :
-  if [ -n "$stamp" ] && [ "$stamp_size" = "$size" ] && { [ "$stamp" = "$expected" ] || [ "$stamp" = "$expected_x64" ]; } && [ ! "$cached" -nt "$cached.verified" ]; then
-    exec "$cached" "$@"
-  fi
   hash_file "$cached"
   if [ -n "$actual" ] && { [ "$actual" = "$expected" ] || [ "$actual" = "$expected_x64" ]; }; then
-    { echo "$actual $size" > "$cached.verified"; } 2>/dev/null || :
     exec "$cached" "$@"
   fi
   echo "impeccable: cannot verify the cached engine $cached against $manifest; not using it" >&2
@@ -264,8 +252,6 @@ if [ -n "$version" ] && [ "$os" != unknown ] && [ "$arch" != unknown ]; then
       exit 127
     fi
     check_download "$cached"
-    cached_size
-    { echo "$actual $size" > "$cached.verified"; } 2>/dev/null || :
     exec "$cached" "$@"
   fi
   rm -f "$tmp" 2>/dev/null

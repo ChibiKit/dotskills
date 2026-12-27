@@ -24,10 +24,8 @@ rem   delayed expansion eating ! characters in user arguments.
 rem - IMPECCABLE_BIN is checked against the pinned manifest before execution.
 rem   No engine is selected from PATH or the current directory.
 rem - Downloads and the version-pinned cache are verified via certutil
-rem   against engine-checksums.txt next to this file, and fail closed; a
-rem   .verified stamp lets later runs skip hashing the cache while it holds
-rem   the manifest digest and the binary's size and is not older than the
-rem   binary. On ARM64 the arm64 asset is tried first and the x64 asset is the
+rem   against engine-checksums.txt next to this file before every run, and fail
+rem   closed. On ARM64 the arm64 asset is tried first and the x64 asset is the
 rem   fallback (Windows on ARM runs x64 binaries), each only when the manifest
 rem   has a line for it.
 if not defined IMPECCABLE_SKILL_DIR set "IMPECCABLE_SKILL_DIR=%~dp0.."
@@ -60,20 +58,6 @@ set "manifest=%~dp0engine-checksums.txt"
 if not defined version goto no_cache
 if not exist "%cached%" goto no_cache
 call :read_expected
-for %%f in ("%cached%") do set "size=%%~zf"
-set "stamp="
-if exist "%cached%.verified" for /f "usebackq tokens=1,2" %%s in ("%cached%.verified") do set "stamp=%%s"& set "stamp_size=%%t"
-if not defined stamp goto cache_hash
-if not "%stamp_size%"=="%size%" goto cache_hash
-if /I "%stamp%"=="%expected%" goto cache_stamp_matches
-if /I "%stamp%"=="%expected_x64%" goto cache_stamp_matches
-goto cache_hash
-:cache_stamp_matches
-rem Newest first: the stamp must be listed before the binary it vouches for.
-set "newest="
-for /f "delims=" %%f in ('dir /b /a:-d /o:-d "%cached%*" 2^>nul') do if not defined newest set "newest=%%f"
-if /I "%newest%"=="impeccable.exe.verified" goto cache_trusted
-:cache_hash
 call :sha256 "%cached%" "%TEMP%\impeccable-hash-%RANDOM%%RANDOM%.txt"
 if not defined actual goto cache_unverified
 if /I "%actual%"=="%expected%" goto cache_verified
@@ -82,8 +66,6 @@ if /I "%actual%"=="%expected_x64%" goto cache_verified
 echo impeccable: cannot verify the cached engine "%cached%" against "%manifest%"; not using it 1>&2
 goto no_cache
 :cache_verified
-(>"%cached%.verified" echo %actual% %size%) 2>nul
-:cache_trusted
 set "run=%cached%"
 goto run
 :no_cache
@@ -240,8 +222,6 @@ if errorlevel 1 goto place_failed
 call :discard_staging
 call :check_download "%cached%"
 if errorlevel 1 exit /b 127
-for %%f in ("%cached%") do set "size=%%~zf"
-(>"%cached%.verified" echo %actual% %size%) 2>nul
 set "run=%cached%"
 goto run
 

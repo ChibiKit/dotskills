@@ -6,7 +6,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Notes for releases b
 ## 1.44.0
 
 ### Added
-- Optional `impeccable` brings the [impeccable](https://github.com/pbakaus/impeccable) design skill (Apache-2.0) to all five hosts. Its hooks, live mode and remote debugging steps are removed, and its engine runs only after a SHA-256 check. If a host already has the skill, `install` keeps it on and updates it in every host. Your previous version of each changed file is saved in `state/disabled/`.
+- Optional `impeccable` brings the [impeccable](https://github.com/pbakaus/impeccable) design skill (Apache-2.0) to all five hosts. Its hooks, live mode and remote debugging steps are removed, and its engine is checked against a pinned SHA-256 before every run. If a host already has the skill, `install` keeps it on and updates it in every host. Your previous version of each changed file is saved in `state/disabled/`.
 - `impeccable` includes a guide to well-known companies' design systems, based on the [awesome-design-md](https://github.com/VoltAgent/awesome-design-md) catalog (MIT). No catalog files are bundled, because some of them do not allow redistribution.
 
 ### Fixed

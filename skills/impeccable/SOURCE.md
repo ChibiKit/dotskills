@@ -21,8 +21,11 @@ Apache-2.0 4(b)에 따라 고친 파일마다 고쳤다는 표시를 적었다.
 - `reference/`: `audit.md`, `colorize.md`, `critique.md`, `doctor.md`, `init.md`, `layout.md`, `polish.md`,
   `routing.md`, `typeset.md` 를 훅·live·CDP 연결 없이 쓰도록 고쳤다.
 - `reference/adapt.native.md`, `reference/audit.native.md`: 접는 기기를 부르는 말만 바꿨다. 지침은 같다.
+- `reference/extract.md`, `reference/harden.md`, `reference/optimize.md`: 불필요한 공백만 지웠다.
 - `scripts/impeccable`, `scripts/impeccable.cmd`: `IMPECCABLE_BIN` 을 포함한 모든 엔진을
-  `engine-checksums.txt` 의 sha256 과 맞춰 보고, PATH 와 현재 폴더에서는 엔진을 찾지 않는다.
+  실행할 때마다 `engine-checksums.txt` 의 sha256 과 맞춰 본다. 원본은 `.verified` 표식이 맞으면 캐시 검사를
+  건너뛰지만 이 사본은 표식을 쓰지 않는다. PATH 와 현재 폴더에서는 엔진을 찾지 않는다.
+- `scripts/command-metadata.json`: `live`, `generate` 항목과 live 언급을 지웠다. JSON 에는 주석을 달 수 없어 여기에만 적는다.
 
 ## 더한 파일
 
