@@ -24,7 +24,7 @@ The installer detects which hosts you have and skips the rest. This is what
 | `maintenance`: temporary-folder cleanup at session start | Yes | Yes | No | No | No |
 | `project-journal`, `modular-build` | Skill and hooks | No | No | No | No |
 | `decision-memory` | Hooks and command line | Hooks and command line | Hooks and command line | Hooks and command line. Hooks need `opencode.json` | Hooks and command line |
-| Optional: `visual-briefing`, `daily-simplify` | Yes | Yes | Yes | Yes | Yes |
+| Optional: `visual-briefing`, `daily-simplify`, `impeccable` | Yes | Yes | Yes | Yes | Yes |
 | Optional: `humanizer-ko`, `master-prompt`, `task-observer` | Yes | Yes | Yes | Yes | Yes |
 | Optional: `parallel-orchestration` | Yes | Yes | No | No | No |
 | Your own plugins in `local-plugins` | Skill and hooks | Skill and hooks | Skill and hooks | Skill and hooks. Hooks need `opencode.json` | Skill and hooks |
@@ -115,6 +115,7 @@ Optional plugins are off by default:
 | `master-prompt` | Adds a shared set of working rules to each host's global instructions. |
 | `visual-briefing` | Compares verified changes on one page. |
 | `daily-simplify` | Suggests cleanup from local evidence. The [optional schedule](skills/daily-simplify/automation.md) skips model calls when no candidates appear. |
+| `impeccable` | Designs, critiques and polishes user interfaces, and explains how to learn from well-known companies' design systems. Adds no hooks. The first run downloads a third-party engine of about 22 MB from GitHub and checks its SHA-256. |
 | `task-observer` | Turns recurring friction into skill improvements. |
 | `gortex` | Code graph tools. Downloads a third-party binary from GitHub. |
 | `jev` | Sends the text you submit for judgment to an external API. Requires your own key. |

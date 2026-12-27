@@ -64,6 +64,7 @@ function syncTree(srcDir, destDir, { dry, isOwned, keep }) {
     if (!dry) {
       fs.mkdirSync(path.dirname(d), { recursive: true });
       fs.writeFileSync(d, sb);
+      if (process.platform !== "win32") fs.chmodSync(d, fs.statSync(s).mode & 0o777);
     }
     written++;
   }

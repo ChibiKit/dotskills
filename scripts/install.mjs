@@ -194,7 +194,7 @@ if (isEnabled("gortex")) step(installGortex({ ...common, dotHome, skipDownload: 
 step(installTierGuardHooks({ ...common, plugins: ["jev", "verify-harness", "blind-audit"].filter(isEnabled) }));
 if (isEnabled("maintenance")) step(installPushCleanupHooks(common));
 if (isEnabled("context-mode")) step(installContextModeHooks(common));
-for (const name of ["task-observer", "humanizer-ko", "visual-briefing", "daily-simplify"]) if (isEnabled(name)) placeSkill({ skillName: name });
+for (const name of ["task-observer", "humanizer-ko", "visual-briefing", "daily-simplify", "impeccable"]) if (isEnabled(name)) placeSkill({ skillName: name });
 if (isEnabled("verify-harness") && hosts.includes("opencode")) {
   placeSkill({ skillName: "verify-harness", source: path.join(ROOT, "plugins", "verify-harness"), hosts: ["opencode"] });
 }

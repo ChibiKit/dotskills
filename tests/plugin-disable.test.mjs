@@ -62,8 +62,8 @@ function active(name, { home, codex, account }) {
   return found.map((line) => line.replace(home, "~"));
 }
 /** 시험용 엔진은 실행되지 않아 doctor 의 종료 코드는 보지 않는다. */
-test("브리핑과 일일 점검은 다섯 호스트에 선택 설치하고 따로 끈다", () => sandbox(({ home, cli }) => {
-  const names = ["visual-briefing", "daily-simplify"];
+test("브리핑·일일 점검·impeccable 은 다섯 호스트에 선택 설치하고 따로 끈다", () => sandbox(({ home, cli }) => {
+  const names = ["visual-briefing", "daily-simplify", "impeccable"];
   const check = (enabled) => {
     for (const host of [".claude", ".codex", ".gemini/config", ".config/opencode", ".grok"]) for (const name of names) {
       const file = path.join(home, host, "skills", name, "SKILL.md");
@@ -93,6 +93,8 @@ test("브리핑과 일일 점검은 다섯 호스트에 선택 설치하고 따�
     }
   }
   cli("disable", "visual-briefing");
+  check(["daily-simplify", "impeccable"]);
+  cli("disable", "impeccable");
   check(["daily-simplify"]);
   cli("disable", "daily-simplify");
   check([]);

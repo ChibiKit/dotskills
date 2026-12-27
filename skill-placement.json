@@ -16,6 +16,16 @@
     },
     "required": true
   },
+  "impeccable": {
+    "hosts": {
+      "claude": "active",
+      "codex": "active",
+      "antigravity": "active",
+      "grok": "active",
+      "opencode": "active"
+    },
+    "required": false
+  },
   "jev": {
     "hosts": {
       "claude": "active"
