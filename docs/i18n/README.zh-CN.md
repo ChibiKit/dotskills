@@ -7,7 +7,7 @@
 
 [![Release](https://img.shields.io/github/v/release/ChibiKit/dotskills?color=4f5d75)](https://github.com/ChibiKit/dotskills/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4f5d75)](../../LICENSE)
-[![Node.js 22.5+](https://img.shields.io/badge/node-%E2%89%A5%2022.5-4f5d75)](https://nodejs.org)
+[![Node.js 22.16+ or 24+](https://img.shields.io/badge/node-22.16%2B%20%7C%2024%2B-4f5d75)](https://nodejs.org)
 [![Hosts: 5](https://img.shields.io/badge/hosts-5-ef8354)](#支持的宿主)
 [![Docs: Wiki](https://img.shields.io/badge/docs-wiki-ef8354)](https://github.com/ChibiKit/dotskills/wiki)
 
@@ -28,7 +28,7 @@
 
 | 任务 | 使用前 | 使用后 |
 |---|---|---|
-| 阅读很长的测试或构建日志 | 日志占用上下文，直到宿主自身的上限 | 智能体只收到错误和简短摘要，全文随时可以搜索 |
+| 阅读很长的测试或构建日志 | 日志占用上下文，直到宿主自身的上限 | 智能体只收到错误和简短摘要，全文在保存期内（默认 48 小时）可以搜索 |
 | 回想以前的决定 | 翻旧对话或笔记 | 相关决定会加到你的提示中 |
 | 更改决定 | 旧决定反复出现 | `--replaces` 让旧决定失效，`dm.mjs check` 列出仍在引用它的未完成清单项 |
 | 开始新的 Claude Code 会话 | 重新解释试过什么 | 如果项目里有 `JOURNAL.md`，钩子会恢复其中的内容 |
@@ -49,18 +49,19 @@
 | `verify-harness` | ✅ | ✅ | ✅ | 仅技能 | ✅ ³ |
 | `blind-audit` | ✅ | ✅ | ✅ | — | ✅ ³ |
 | `maintenance`：推送后的工作树 | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
-| `maintenance`：旧临时文件夹 | ✅ | ✅ | — | — | — |
+| `maintenance`：旧临时文件夹 | ✅ | ✅ ⁴ | — | — | — |
 | `project-journal`、`modular-build` | ✅ | — | — | — | — |
-| 可选：按需使用的技能 ⁴ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 可选：按需使用的技能 ⁵ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 可选：`parallel-orchestration` | ✅ | ✅ | — | — | — |
-| 可选：`gortex` | ✅ | ✅ | ✅ | — | — |
+| 可选：`gortex` | ✅ | ✅ ⁴ | ✅ | — | — |
 | 可选：`jev` | ✅ | — | ✅ | — | ✅ ³ |
 | 你自己的插件 | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 ¹ OpenCode 的钩子需要已有的 `opencode.json`。如果没有，请新建一个内容为 `{}` 的文件。<br/>
 ² Codex 会保留原始输出，所以 `context-mode` 在那里不能节省上下文。<br/>
 ³ 在交互式会话中，Grok CLI 只在你信任的文件夹里运行钩子。每个项目运行一次 `/hooks-trust`。<br/>
-⁴ `daily-simplify`、`humanizer-ko`、`impeccable`、`master-prompt`、`task-observer`、`visual-briefing`。
+⁴ 在 Codex 中，这些钩子来自 dotskills 插件市场。先运行一次 `codex plugin marketplace add https://github.com/chibikit/dotskills.git`，再重新运行 `install`。<br/>
+⁵ `daily-simplify`、`humanizer-ko`、`impeccable`、`master-prompt`、`task-observer`、`visual-briefing`。
 
 | 平台 | 状态 | 引擎 |
 |---|---|---|
@@ -72,7 +73,8 @@
 
 ## 快速开始
 
-需要 Git 和 Node.js 22.5 或更高版本。如果要用 `context-mode` 和临时文件夹清理，还要安装
+需要 Git 和 Node.js。22.x 请用 22.16 或更高版本，否则请用 24 或更高版本。Node.js 23 缺少
+`decision-memory` 所需的 SQLite 全文搜索。如果要用 `context-mode` 和临时文件夹清理，还要安装
 [Rust](https://rustup.rs)：目前没有发布预编译的引擎，安装程序会在你的电脑上构建。其他核心插件只需要 Node.js。
 
 ```sh
@@ -142,8 +144,9 @@ dotskills install
 
 ```sh
 dm="$HOME/.dotskills/decision-memory/scripts/dm.mjs"
+# "add" prints the id of the new record. Use that id with --replaces.
 node "$dm" add decision --text "Use SQLite for local state"
-node "$dm" add decision --text "Use Postgres for shared state" --replaces 1
+node "$dm" add decision --text "Use Postgres for shared state" --replaces <id>
 node "$dm" search "state"
 node "$dm" check
 ```

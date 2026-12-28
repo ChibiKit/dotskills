@@ -7,7 +7,7 @@
 
 [![Release](https://img.shields.io/github/v/release/ChibiKit/dotskills?color=4f5d75)](https://github.com/ChibiKit/dotskills/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4f5d75)](../../LICENSE)
-[![Node.js 22.5+](https://img.shields.io/badge/node-%E2%89%A5%2022.5-4f5d75)](https://nodejs.org)
+[![Node.js 22.16+ or 24+](https://img.shields.io/badge/node-22.16%2B%20%7C%2024%2B-4f5d75)](https://nodejs.org)
 [![Hosts: 5](https://img.shields.io/badge/hosts-5-ef8354)](#지원-호스트)
 [![Docs: Wiki](https://img.shields.io/badge/docs-wiki-ef8354)](https://github.com/ChibiKit/dotskills/wiki)
 
@@ -29,9 +29,9 @@
 
 | 하는 일 | 전 | 후 |
 |---|---|---|
-| 긴 테스트·빌드 로그 읽기 | 호스트의 한도까지 로그가 컨텍스트를 차지합니다 | 에이전트는 오류와 짧은 요약만 받습니다. 원문은 언제든 검색할 수 있습니다 |
+| 긴 테스트·빌드 로그 읽기 | 호스트의 한도까지 로그가 컨텍스트를 차지합니다 | 에이전트는 오류와 짧은 요약만 받습니다. 원문은 보관 기간(기본 48시간) 안에 검색할 수 있습니다 |
 | 지난 결정 떠올리기 | 옛 대화나 메모를 뒤집니다 | 관련된 결정이 프롬프트에 붙습니다 |
-| 결정 바꾸기 | 옛 결정이 자꾸 되살아납니다 | `--replaces`로 옛 결정을 내리고, `dm.mjs check`로 아직 그 번호를 적어 둔 체크리스트 항목을 찾습니다 |
+| 결정 바꾸기 | 옛 결정이 자꾸 되살아납니다 | `--replaces`로 옛 결정을 내리고, `dm.mjs check`로 아직 옛 결정을 인용하는 미완료 체크리스트 항목을 찾습니다 |
 | Claude Code 새 세션 시작 | 무엇을 해 봤는지 다시 설명합니다 | 프로젝트에 `JOURNAL.md`가 있으면 훅이 내용을 되살립니다 |
 | 푸시 뒤 정리 | 병합된 워크트리를 직접 지웁니다 | 병합됐고 깨끗한 워크트리만 지웁니다. 확실하지 않으면 남깁니다 |
 | 여러 에이전트 설정 | 호스트마다 훅 설정을 고칩니다 | `install` 한 번으로 찾은 호스트를 모두 설정하고, `uninstall`로 되돌립니다 |
@@ -50,18 +50,19 @@
 | `verify-harness` | ✅ | ✅ | ✅ | 스킬만 | ✅ ³ |
 | `blind-audit` | ✅ | ✅ | ✅ | — | ✅ ³ |
 | `maintenance`: 푸시 뒤 워크트리 정리 | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
-| `maintenance`: 오래된 임시 폴더 정리 | ✅ | ✅ | — | — | — |
+| `maintenance`: 오래된 임시 폴더 정리 | ✅ | ✅ ⁴ | — | — | — |
 | `project-journal`, `modular-build` | ✅ | — | — | — | — |
-| 선택: 요청할 때만 쓰는 스킬 ⁴ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 선택: 요청할 때만 쓰는 스킬 ⁵ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 선택: `parallel-orchestration` | ✅ | ✅ | — | — | — |
-| 선택: `gortex` | ✅ | ✅ | ✅ | — | — |
+| 선택: `gortex` | ✅ | ✅ ⁴ | ✅ | — | — |
 | 선택: `jev` | ✅ | — | ✅ | — | ✅ ³ |
 | 직접 만든 플러그인 | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 ¹ OpenCode의 훅은 `opencode.json`이 이미 있어야 등록됩니다. 없으면 `{}`만 적은 파일을 만드십시오.<br/>
 ² Codex는 원래 출력을 그대로 두므로 `context-mode`를 써도 컨텍스트가 줄지 않습니다.<br/>
 ³ 대화형 세션의 Grok CLI는 신뢰한 폴더에서만 훅을 실행합니다. 프로젝트마다 `/hooks-trust`를 한 번 실행하십시오.<br/>
-⁴ `daily-simplify`, `humanizer-ko`, `impeccable`, `master-prompt`, `task-observer`, `visual-briefing`.
+⁴ Codex에서는 dotskills 플러그인 마켓플레이스가 이 훅을 제공합니다. `codex plugin marketplace add https://github.com/chibikit/dotskills.git`을 한 번 실행한 뒤 `install`을 다시 실행하십시오.<br/>
+⁵ `daily-simplify`, `humanizer-ko`, `impeccable`, `master-prompt`, `task-observer`, `visual-briefing`.
 
 | 플랫폼 | 상태 | 엔진 |
 |---|---|---|
@@ -73,7 +74,8 @@
 
 ## 빠른 시작
 
-Git과 Node.js 22.5 이상이 필요합니다. `context-mode`와 임시 폴더 정리까지 쓰려면
+Git과 Node.js가 필요합니다. Node.js는 22.x라면 22.16 이상, 아니면 24 이상을 쓰십시오. 23에는
+`decision-memory`에 필요한 SQLite 전문 검색이 없습니다. `context-mode`와 임시 폴더 정리까지 쓰려면
 [Rust](https://rustup.rs)도 설치하십시오. 미리 빌드한 엔진을 아직 배포하지 않아 설치기가 PC에서
 직접 빌드합니다. 나머지 코어 플러그인은 Node.js만 있으면 됩니다.
 
@@ -149,8 +151,9 @@ dotskills install
 
 ```sh
 dm="$HOME/.dotskills/decision-memory/scripts/dm.mjs"
+# "add" prints the id of the new record. Use that id with --replaces.
 node "$dm" add decision --text "Use SQLite for local state"
-node "$dm" add decision --text "Use Postgres for shared state" --replaces 1
+node "$dm" add decision --text "Use Postgres for shared state" --replaces <id>
 node "$dm" search "state"
 node "$dm" check
 ```
@@ -191,10 +194,10 @@ flowchart LR
 1단계부터 시작하십시오. 검수 없이 넘어간 실수나 기다리는 시간이 에이전트를 더 돌리는 비용보다 커지면 다음 단계로 올라갑니다.
 
 1. **에이전트 하나.** 코어 플러그인을 쓰는 에이전트 하나입니다. `install`만 하면 이 상태가 됩니다.
-2. **구현자와 백지 검수자.** 새로 연 두 번째 세션이 첫 세션의 생각을 모르는 채 diff를 검수합니다. 두 라운드에서
-   멈춥니다. `blind-audit`으로 이 절차를 강제할 수 있습니다.
+2. **구현자와 백지 검수자.** 새로 연 두 번째 세션이 첫 세션의 판단 과정을 모르는 상태에서 diff를 검수합니다.
+   두 차례 검수하면 끝냅니다. `blind-audit`으로 이 절차를 강제할 수 있습니다.
 3. **세 계층.** 사용자는 코디네이터 하나와 이야기합니다. 독립된 영역마다 오케스트레이터가 있고, 워커는 각자 다른 워크트리에서
-   일하며, 검수자는 라운드마다 새로 둡니다. dotskills는 방법을 안내할 뿐 에이전트를 대신 띄우지 않습니다.
+   일하며, 검수할 때마다 새 검수자를 둡니다. dotskills는 방법을 안내할 뿐 에이전트를 대신 띄우지 않습니다.
 
 ![사용자가 코디네이터와 이야기합니다. 코디네이터는 영역별 오케스트레이터에 일을 맡기고, 오케스트레이터는 격리된 워크트리에서 워커를 돌린 뒤 diff 를 매번 새 백지 검수자에게 보냅니다.](../diagrams/orchestration-3layer.svg)
 
@@ -202,7 +205,7 @@ flowchart LR
 |---|---|---|
 | 1. 에이전트 하나 | 생성한 표본 3개에서 바이트 93.5~96.1% 감소(Codex 제외). 보호한 폴더 100개 중 잘못 지운 것 0개 | 작업에 쓸 컨텍스트가 늘고 다시 설명할 일이 줄어듭니다 |
 | 2. 백지 검수자 | 벤치마크 없음 | 병합 전에 문제를 잡습니다. 검수에 토큰과 시간이 더 듭니다 |
-| 3. 세 계층 | 벤치마크 없음 | 독립된 작업이 기다리지 않고 겹쳐 돕니다. 전체 토큰은 대개 늘어납니다 |
+| 3. 세 계층 | 벤치마크 없음 | 독립된 작업을 기다리지 않고 동시에 진행합니다. 전체 토큰 사용량은 대개 늘어납니다 |
 
 ## 벤치마크
 

@@ -7,7 +7,7 @@ One install, five hosts, no required configuration.
 
 [![Release](https://img.shields.io/github/v/release/ChibiKit/dotskills?color=4f5d75)](https://github.com/ChibiKit/dotskills/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4f5d75)](LICENSE)
-[![Node.js 22.5+](https://img.shields.io/badge/node-%E2%89%A5%2022.5-4f5d75)](https://nodejs.org)
+[![Node.js 22.16+ or 24+](https://img.shields.io/badge/node-22.16%2B%20%7C%2024%2B-4f5d75)](https://nodejs.org)
 [![Hosts: 5](https://img.shields.io/badge/hosts-5-ef8354)](#supported-hosts)
 [![Docs: Wiki](https://img.shields.io/badge/docs-wiki-ef8354)](https://github.com/ChibiKit/dotskills/wiki)
 
@@ -27,7 +27,7 @@ dotskills handles this once, on your machine, for every agent it finds.
 
 | Task | Before | After |
 |---|---|---|
-| Read a long test or build log | The log takes up context, up to the host's own limit | The agent gets the errors and a short summary. The full text stays searchable |
+| Read a long test or build log | The log takes up context, up to the host's own limit | The agent gets the errors and a short summary. You can search the full text while it is stored, 48 hours by default |
 | Recall a past decision | Search old chats or notes | Related decisions are added to your prompt |
 | Change a decision | The old one keeps coming back | `--replaces` retires it, and `dm.mjs check` lists open checklist items that still cite it |
 | Start a new Claude Code session | Explain again what was tried | A hook restores the project's `JOURNAL.md`, if it has one |
@@ -49,18 +49,19 @@ The installer detects which hosts you have and skips the rest.
 | `verify-harness` | ✅ | ✅ | ✅ | Skill only | ✅ ³ |
 | `blind-audit` | ✅ | ✅ | ✅ | — | ✅ ³ |
 | `maintenance`: worktrees after a push | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
-| `maintenance`: old temporary folders | ✅ | ✅ | — | — | — |
+| `maintenance`: old temporary folders | ✅ | ✅ ⁴ | — | — | — |
 | `project-journal`, `modular-build` | ✅ | — | — | — | — |
-| Optional on-demand skills ⁴ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Optional on-demand skills ⁵ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Optional `parallel-orchestration` | ✅ | ✅ | — | — | — |
-| Optional `gortex` | ✅ | ✅ | ✅ | — | — |
+| Optional `gortex` | ✅ | ✅ ⁴ | ✅ | — | — |
 | Optional `jev` | ✅ | — | ✅ | — | ✅ ³ |
 | Your own plugins | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 ¹ Hooks in OpenCode need an existing `opencode.json`. Create one containing `{}` if you have none.<br/>
 ² Codex keeps the original output, so `context-mode` does not save context there.<br/>
 ³ In interactive sessions Grok CLI runs hooks only in folders you trust. Run `/hooks-trust` once per project.<br/>
-⁴ `daily-simplify`, `humanizer-ko`, `impeccable`, `master-prompt`, `task-observer`, `visual-briefing`.
+⁴ Codex gets these hooks from the dotskills plugin marketplace. Run `codex plugin marketplace add https://github.com/chibikit/dotskills.git` once, then `install` again.<br/>
+⁵ `daily-simplify`, `humanizer-ko`, `impeccable`, `master-prompt`, `task-observer`, `visual-briefing`.
 
 | Platform | Status | Engine |
 |---|---|---|
@@ -73,7 +74,8 @@ File locations and the limits of each host are in
 
 ## Quick Start
 
-You need Git and Node.js 22.5 or later. Install [Rust](https://rustup.rs) too if you want
+You need Git and Node.js 22.16 or later in the 22.x line, or 24 or later. Node.js 23 lacks the SQLite
+full-text search that `decision-memory` needs. Install [Rust](https://rustup.rs) too if you want
 `context-mode` and temporary-folder cleanup: no prebuilt engine is published yet, so the
 installer builds it on your machine. The other core plugins run on Node.js alone.
 
@@ -150,8 +152,9 @@ Decisions live in a local SQLite database, one per repository. All worktrees sha
 
 ```sh
 dm="$HOME/.dotskills/decision-memory/scripts/dm.mjs"
+# "add" prints the id of the new record. Use that id with --replaces.
 node "$dm" add decision --text "Use SQLite for local state"
-node "$dm" add decision --text "Use Postgres for shared state" --replaces 1
+node "$dm" add decision --text "Use Postgres for shared state" --replaces <id>
 node "$dm" search "state"
 node "$dm" check
 ```

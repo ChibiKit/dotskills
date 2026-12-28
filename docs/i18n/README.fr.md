@@ -7,7 +7,7 @@ Une installation, cinq hôtes, aucune configuration obligatoire.
 
 [![Release](https://img.shields.io/github/v/release/ChibiKit/dotskills?color=4f5d75)](https://github.com/ChibiKit/dotskills/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4f5d75)](../../LICENSE)
-[![Node.js 22.5+](https://img.shields.io/badge/node-%E2%89%A5%2022.5-4f5d75)](https://nodejs.org)
+[![Node.js 22.16+ or 24+](https://img.shields.io/badge/node-22.16%2B%20%7C%2024%2B-4f5d75)](https://nodejs.org)
 [![Hosts: 5](https://img.shields.io/badge/hosts-5-ef8354)](#hôtes-pris-en-charge)
 [![Docs: Wiki](https://img.shields.io/badge/docs-wiki-ef8354)](https://github.com/ChibiKit/dotskills/wiki)
 
@@ -29,7 +29,7 @@ tout cela en une fois, sur votre machine, pour chaque agent trouvé.
 
 | Tâche | Avant | Après |
 |---|---|---|
-| Lire un long log de test ou de build | Le log occupe le contexte, jusqu’à la limite de l’hôte | L’agent reçoit les erreurs et un court résumé. Le texte complet reste consultable par recherche |
+| Lire un long log de test ou de build | Le log occupe le contexte, jusqu’à la limite de l’hôte | L’agent reçoit les erreurs et un court résumé. Vous pouvez chercher dans le texte complet tant qu’il est conservé, 48 heures par défaut |
 | Retrouver une décision | Fouiller d’anciennes discussions ou notes | Les décisions liées sont ajoutées à votre prompt |
 | Changer une décision | L’ancienne revient sans cesse | `--replaces` la retire et `dm.mjs check` liste les tâches ouvertes de la checklist qui la citent encore |
 | Ouvrir une nouvelle session Claude Code | Réexpliquer ce qui a été essayé | Un hook restaure le `JOURNAL.md` du projet, s’il existe |
@@ -51,18 +51,19 @@ L’installateur détecte les hôtes présents et ignore les autres.
 | `verify-harness` | ✅ | ✅ | ✅ | Skill seule | ✅ ³ |
 | `blind-audit` | ✅ | ✅ | ✅ | — | ✅ ³ |
 | `maintenance` : worktrees après un push | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
-| `maintenance` : anciens dossiers temporaires | ✅ | ✅ | — | — | — |
+| `maintenance` : anciens dossiers temporaires | ✅ | ✅ ⁴ | — | — | — |
 | `project-journal`, `modular-build` | ✅ | — | — | — | — |
-| En option : skills à la demande ⁴ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| En option : skills à la demande ⁵ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | En option : `parallel-orchestration` | ✅ | ✅ | — | — | — |
-| En option : `gortex` | ✅ | ✅ | ✅ | — | — |
+| En option : `gortex` | ✅ | ✅ ⁴ | ✅ | — | — |
 | En option : `jev` | ✅ | — | ✅ | — | ✅ ³ |
 | Vos propres plugins | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 ¹ Les hooks d’OpenCode ont besoin d’un `opencode.json` existant. Si vous n’en avez pas, créez-en un qui contient `{}`.<br/>
 ² Codex conserve la sortie d’origine : `context-mode` n’y économise donc pas de contexte.<br/>
 ³ En session interactive, Grok CLI n’exécute les hooks que dans les dossiers de confiance. Lancez `/hooks-trust` une fois par projet.<br/>
-⁴ `daily-simplify`, `humanizer-ko`, `impeccable`, `master-prompt`, `task-observer`, `visual-briefing`.
+⁴ Dans Codex, ces hooks viennent du marketplace de plugins de dotskills. Lancez une fois `codex plugin marketplace add https://github.com/chibikit/dotskills.git`, puis relancez `install`.<br/>
+⁵ `daily-simplify`, `humanizer-ko`, `impeccable`, `master-prompt`, `task-observer`, `visual-briefing`.
 
 | Plateforme | État | Moteur |
 |---|---|---|
@@ -75,7 +76,8 @@ Les emplacements des fichiers et les limites de chaque hôte sont décrits dans
 
 ## Démarrage rapide
 
-Il vous faut Git et Node.js 22.5 ou plus récent. Installez aussi [Rust](https://rustup.rs) si vous voulez
+Il vous faut Git et Node.js : 22.16 ou plus récent dans la branche 22.x, sinon 24 ou plus récent. Il manque à
+Node.js 23 la recherche plein texte de SQLite dont `decision-memory` a besoin. Installez aussi [Rust](https://rustup.rs) si vous voulez
 `context-mode` et le nettoyage des dossiers temporaires : aucun moteur précompilé n’est encore publié, donc
 l’installateur le compile sur votre machine. Les autres plugins de base n’ont besoin que de Node.js.
 
@@ -153,8 +155,9 @@ Les décisions sont stockées dans une base SQLite locale, une par dépôt. Tous
 
 ```sh
 dm="$HOME/.dotskills/decision-memory/scripts/dm.mjs"
+# "add" prints the id of the new record. Use that id with --replaces.
 node "$dm" add decision --text "Use SQLite for local state"
-node "$dm" add decision --text "Use Postgres for shared state" --replaces 1
+node "$dm" add decision --text "Use Postgres for shared state" --replaces <id>
 node "$dm" search "state"
 node "$dm" check
 ```

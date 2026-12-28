@@ -7,7 +7,7 @@
 
 [![Release](https://img.shields.io/github/v/release/ChibiKit/dotskills?color=4f5d75)](https://github.com/ChibiKit/dotskills/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4f5d75)](../../LICENSE)
-[![Node.js 22.5+](https://img.shields.io/badge/node-%E2%89%A5%2022.5-4f5d75)](https://nodejs.org)
+[![Node.js 22.16+ or 24+](https://img.shields.io/badge/node-22.16%2B%20%7C%2024%2B-4f5d75)](https://nodejs.org)
 [![Hosts: 5](https://img.shields.io/badge/hosts-5-ef8354)](#対応ホスト)
 [![Docs: Wiki](https://img.shields.io/badge/docs-wiki-ef8354)](https://github.com/ChibiKit/dotskills/wiki)
 
@@ -29,7 +29,7 @@
 
 | 作業 | 導入前 | 導入後 |
 |---|---|---|
-| 長いテストログやビルドログを読む | ホスト側の上限までログがコンテキストを占めます | エージェントにはエラーと短い要約だけが届きます。全文はいつでも検索できます |
+| 長いテストログやビルドログを読む | ホスト側の上限までログがコンテキストを占めます | エージェントにはエラーと短い要約だけが届きます。全文は保存期間内（既定では 48 時間）に検索できます |
 | 過去の決定を思い出す | 古い会話やメモを探します | 関連する決定がプロンプトに追加されます |
 | 決定を変更する | 古い決定が何度も顔を出します | `--replaces` で古い決定を無効にし、`dm.mjs check` でまだその番号を参照している未完了のチェックリスト項目を探せます |
 | Claude Code で新しいセッションを始める | 試したことを説明し直します | プロジェクトに `JOURNAL.md` があれば、フックが内容を復元します |
@@ -50,18 +50,19 @@
 | `verify-harness` | ✅ | ✅ | ✅ | スキルのみ | ✅ ³ |
 | `blind-audit` | ✅ | ✅ | ✅ | — | ✅ ³ |
 | `maintenance`: プッシュ後のワークツリー | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
-| `maintenance`: 古い一時フォルダー | ✅ | ✅ | — | — | — |
+| `maintenance`: 古い一時フォルダー | ✅ | ✅ ⁴ | — | — | — |
 | `project-journal`、`modular-build` | ✅ | — | — | — | — |
-| 任意: 必要なときだけ使うスキル ⁴ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 任意: 必要なときだけ使うスキル ⁵ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 任意: `parallel-orchestration` | ✅ | ✅ | — | — | — |
-| 任意: `gortex` | ✅ | ✅ | ✅ | — | — |
+| 任意: `gortex` | ✅ | ✅ ⁴ | ✅ | — | — |
 | 任意: `jev` | ✅ | — | ✅ | — | ✅ ³ |
 | 自作プラグイン | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 ¹ OpenCode のフックには既存の `opencode.json` が必要です。なければ `{}` とだけ書いたファイルを作成してください。<br/>
 ² Codex は元の出力を残すため、`context-mode` を使ってもコンテキストは減りません。<br/>
 ³ 対話セッションの Grok CLI は、信頼したフォルダーでだけフックを実行します。プロジェクトごとに一度 `/hooks-trust` を実行してください。<br/>
-⁴ `daily-simplify`、`humanizer-ko`、`impeccable`、`master-prompt`、`task-observer`、`visual-briefing`。
+⁴ Codex では、これらのフックを dotskills のプラグインマーケットプレイスから入れます。`codex plugin marketplace add https://github.com/chibikit/dotskills.git` を一度実行してから、もう一度 `install` を実行してください。<br/>
+⁵ `daily-simplify`、`humanizer-ko`、`impeccable`、`master-prompt`、`task-observer`、`visual-briefing`。
 
 | プラットフォーム | 状況 | エンジン |
 |---|---|---|
@@ -73,7 +74,8 @@
 
 ## クイックスタート
 
-Git と Node.js 22.5 以降が必要です。`context-mode` と一時フォルダーの整理も使う場合は
+Git と Node.js が必要です。Node.js は 22.x なら 22.16 以降、それ以外は 24 以降を使ってください。23 には
+`decision-memory` に必要な SQLite の全文検索がありません。`context-mode` と一時フォルダーの整理も使う場合は
 [Rust](https://rustup.rs) も入れてください。ビルド済みのエンジンはまだ配布していないため、インストーラーが手元でビルドします。
 ほかのコアプラグインは Node.js だけで動きます。
 
@@ -149,8 +151,9 @@ dotskills install
 
 ```sh
 dm="$HOME/.dotskills/decision-memory/scripts/dm.mjs"
+# "add" prints the id of the new record. Use that id with --replaces.
 node "$dm" add decision --text "Use SQLite for local state"
-node "$dm" add decision --text "Use Postgres for shared state" --replaces 1
+node "$dm" add decision --text "Use Postgres for shared state" --replaces <id>
 node "$dm" search "state"
 node "$dm" check
 ```
