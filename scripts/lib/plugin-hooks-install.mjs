@@ -18,9 +18,9 @@ import { ALL_HOSTS } from "./machine.mjs";
 
 const DECISIONS = "decision-memory";
 // 결정 훅이 볼 도구만 적어, 읽기 도구마다 프로세스를 띄우지 않는다.
-const AGY_GATED = "run_command|write_to_file|replace_file_content|multi_replace_file_content";
+const AGY_GATED = "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content";
 // Grok 은 Claude 의 도구 이름을 자기 것으로 바꿔 견준다. write 는 이름표에 없어 따로 적는다.
-const GROK_GATED = "Edit|Write|write|MultiEdit|NotebookEdit|Task|Bash";
+const GROK_GATED = "Edit|Write|write|MultiEdit|NotebookEdit|Task|Bash|Shell|run_terminal_command|run_terminal_cmd|StrReplace|search_replace|hashline_edit|EditNotebook|apply_patch";
 const slash = (file) => file.replaceAll("\\", "/");
 export const bridgeFile = (dotHome) => path.join(dotHome, "hooks", "hook-bridge.mjs");
 /** OpenCode plugins/ 에 만드는 폴더 이름. 사용자가 손으로 만든 같은 이름의 플러그인과 겹치지 않게 앞에 붙인다. */
@@ -121,7 +121,8 @@ export function installPluginHooks({ root, home = os.homedir(), env = process.en
   const claudeDir = env.CLAUDE_HOME ? path.resolve(env.CLAUDE_HOME) : path.join(home, ".claude"), settings = path.join(claudeDir, "settings.json");
   const openCodeDir = env.OPENCODE_CONFIG_DIR ? path.resolve(env.OPENCODE_CONFIG_DIR) : path.join(home, ".config", "opencode"), openCodeConfig = path.join(openCodeDir, "opencode.json");
 
-  const installOne = ({ name, dir: source, local = false }) => {
+  const installOne = ({ name, dir: source, local = false, openCodeOnly = false }) => {
+    const targets = openCodeOnly ? hosts.filter(host => host === "opencode") : hosts;
     let declared, hooks, skipped;
     try { ({ declared, hooks, skipped } = readHooks(source)); } catch (error) { ok = false; notes.push(`오류: ${name} 의 hooks.json 을 읽지 못했습니다: ${error.message}`); return; }
     if (skipped.length) notes.push(`알림: ${name} 의 훅 가운데 명령이 아닌 것은 Codex·Antigravity·OpenCode·Grok 에 옮기지 않습니다: ${skipped.join(", ")}`);
@@ -131,7 +132,7 @@ export function installPluginHooks({ root, home = os.homedir(), env = process.en
     /** 같은 호스트의 project-journal 이 결정 요약을 넣으면 그 자리를 알려 요약이 두 번 실리지 않게 한다. */
     const journal = (dir) => (event) => (!local && dir && ["SessionStart", "PostCompact"].includes(event) ? ` --journal "${slash(dir)}"` : "");
 
-    if (hosts.includes("claude")) {
+    if (targets.includes("claude")) {
       const skill = at(path.join(home, ".claude", "skills"));
       if (!local) register(plugin, `Claude ${name} 훅 등록`, settings, nested(entriesFor(hooks, skill, journal(path.join(home, ".claude", "skills", "project-journal"))), skill));
       else if (declared) {
@@ -141,7 +142,7 @@ export function installPluginHooks({ root, home = os.homedir(), env = process.en
       }
     }
 
-    for (const dir of hosts.includes("codex") ? codexHomes({ home, env }).filter((item) => fs.existsSync(item)) : []) {
+    for (const dir of targets.includes("codex") ? codexHomes({ home, env }).filter((item) => fs.existsSync(item)) : []) {
       const config = path.join(dir, "config.toml");
       if (local && declared && fs.existsSync(config)) {
         const before = fs.readFileSync(config, "utf8"), after = disableCodexPlugins(before, new Set([name]));
@@ -154,14 +155,14 @@ export function installPluginHooks({ root, home = os.homedir(), env = process.en
       codexCommands.push(...register(plugin, `Codex ${name} 훅 등록`, path.join(dir, "hooks.json"), nested(entriesFor(hooks, skill, journal(journalDir)), skill)));
     }
 
-    const needsBridge = any && (["antigravity", "opencode", "grok"].some((host) => hosts.includes(host)));
+    const needsBridge = any && (["antigravity", "opencode", "grok"].some((host) => targets.includes(host)));
     try { if (needsBridge && syncFile(path.join(root, "scripts", "hook-bridge.mjs"), bridge, dry)) notes.push(`훅 다리 갱신: ${bridge}`); }
     catch (error) { ok = false; notes.push(`오류: 훅 다리를 놓지 못했습니다(${bridge}): ${error.message}`); return; }
 
     // 안쪽 훅의 시간 상한보다 조금 길게 잡아, 다리가 먼저 끊기지 않게 한다.
     const outerTimeout = (from) => 5 + Math.max(...hooks[from].flatMap((group) => group.hooks).map(timeoutOf));
 
-    if (hosts.includes("grok")) {
+    if (targets.includes("grok")) {
       const skill = at(path.join(grokHome({ home, env }), "skills")), file = slash(path.join(skill, "hooks", "hooks.json"));
       const group = (event, { timeout = outerTimeout(event), matcher } = {}) => [{ ...(matcher && { matcher }), hooks: [{ type: "command", command: `node "${slash(bridge)}" grok ${event} "${file}"`, timeout }] }];
       const saved = ["SessionStart", "UserPromptSubmit", "PostCompact"].filter((event) => hooks[event]);
@@ -174,7 +175,7 @@ export function installPluginHooks({ root, home = os.homedir(), env = process.en
       register(plugin, `Grok ${name} 훅 등록`, grokHooksFile({ home, env }), nested(wanted, skill));
     }
 
-    for (const dir of hosts.includes("antigravity") ? discoverAgyConfigDirs({ home, env }) : []) {
+    for (const dir of targets.includes("antigravity") ? discoverAgyConfigDirs({ home, env }) : []) {
       if (!fs.existsSync(dir) && !fs.existsSync(path.dirname(dir))) continue;
       const file = slash(path.join(at(path.join(dir, "skills")), "hooks", "hooks.json"));
       const handler = (event, from) => ({ type: "command", command: `node "${slash(bridge)}" antigravity ${event} "${file}"`, timeout: outerTimeout(from) });
@@ -193,8 +194,11 @@ export function installPluginHooks({ root, home = os.homedir(), env = process.en
       });
     }
 
-    if (hosts.includes("opencode") && fs.existsSync(openCodeConfig)) {
-      const folder = path.join(openCodeDir, "plugins", openCodeFolder(name)), hooksFile = slash(path.join(at(path.join(openCodeDir, "skills")), "hooks", "hooks.json"));
+    if (targets.includes("opencode") && fs.existsSync(openCodeConfig)) {
+      // standalone-skill-install은 OPENCODE_CONFIG_DIR과 관계없이 홈에 스킬을 배치한다.
+      const skillsRoot = openCodeOnly ? path.join(home, ".config", "opencode") : openCodeDir;
+      const folder = path.join(openCodeDir, "plugins", openCodeFolder(name));
+      const hooksFile = slash(path.join(at(path.join(skillsRoot, "skills")), "hooks", "hooks.json"));
       if (!any) {
         const index = path.join(folder, "index.js");
         // 다리를 부르는 index.js 만 설치기가 만든 것이다.

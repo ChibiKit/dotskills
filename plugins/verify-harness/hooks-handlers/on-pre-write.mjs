@@ -76,17 +76,17 @@ function* patchWrites(patch) {
 function* writes(data) {
   if (!data || typeof data !== "object") return;
   if (isPatch) {
-    for (const patch of [data.command, data.patch, data.input]) {
+    for (const patch of [data.command, data.patch, data.patchText, data.input]) {
       if (typeof patch === "string") yield* patchWrites(patch);
     }
     return;
   }
-  const filePath = [data.file_path, data.notebook_path, data.TargetFile, data.Path]
+  const filePath = [data.file_path, data.filePath, data.path, data.target_file, data.notebook_path, data.target_notebook, data.TargetFile, data.Path]
     .find(p => typeof p === "string" && p.trim());
   if (!filePath) return;
-  const chunks = [data.content, data.CodeContent, data.new_string, data.ReplacementContent,
+  const chunks = [data.content, data.contents, data.new_source, data.newString, data.CodeContent, data.new_string, data.ReplacementContent,
     data.Content, data.Replacement];
-  for (const [edits, key] of [[data.edits, "new_string"], [data.ReplacementChunks, "ReplacementContent"], [data.Edits, "Replacement"]]) {
+  for (const [edits, key] of [[data.edits, "newString"], [data.edits, "new_string"], [data.ReplacementChunks, "ReplacementContent"], [data.Edits, "Replacement"]]) {
     if (Array.isArray(edits)) for (const edit of edits) chunks.push(edit?.[key]);
   }
   yield [filePath, chunks.filter(c => typeof c === "string").join("\n")];

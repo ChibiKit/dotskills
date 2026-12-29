@@ -48,7 +48,7 @@ Das Installationsprogramm erkennt vorhandene Hosts und überspringt die übrigen
 |---|:---:|:---:|:---:|:---:|:---:|
 | `context-mode` | Ersetzt die Ausgabe | Fügt eine Zusammenfassung an ² | Ersetzt die Ausgabe | Ersetzt die Ausgabe | Ersetzt die Ausgabe |
 | `decision-memory` | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
-| `verify-harness` | ✅ | ✅ | ✅ | Nur Skill | ✅ ³ |
+| `verify-harness` | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
 | `blind-audit` | ✅ | ✅ | ✅ | — | ✅ ³ |
 | `maintenance`: Worktrees nach einem Push | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
 | `maintenance`: alte temporäre Ordner | ✅ | ✅ ⁴ | — | — | — |

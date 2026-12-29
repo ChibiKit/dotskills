@@ -90,7 +90,7 @@ export async function runHooks(hooksFile, event, input, { node = process.execPat
 
 // ── Antigravity ─────────────────────────────────────────────
 
-const AGY_TOOLS = { run_command: "Bash", write_to_file: "Write", replace_file_content: "Edit", multi_replace_file_content: "MultiEdit" };
+const AGY_TOOLS = { write_file: "Write", edit_file: "Edit", run_command: "Bash", write_to_file: "Write", replace_file_content: "Edit", multi_replace_file_content: "MultiEdit" };
 
 /** transcript 의 마지막 모델 답. 없으면 빈 글. */
 function lastAnswer(file) {
@@ -123,7 +123,7 @@ export async function antigravity(event, hooksFile, input) {
     const { name, args = {} } = input.toolCall ?? {};
     const { block } = await runHooks(hooksFile, "PreToolUse", {
       ...base, tool_name: AGY_TOOLS[name] ?? name,
-      tool_input: { ...args, ...(args.CommandLine && { command: args.CommandLine }), ...(args.TargetFile && { file_path: args.TargetFile }) },
+      tool_input: { ...args, ...(args.CommandLine && { command: args.CommandLine }), ...((args.TargetFile ?? args.Path) && { file_path: args.TargetFile ?? args.Path }) },
     });
     // 통과할 때 allow 를 적으면 사용자 승인까지 건너뛰므로 아무것도 적지 않는다.
     return block ? { decision: "deny", reason: block } : {};

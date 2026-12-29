@@ -202,7 +202,11 @@ if (isEnabled("master-prompt")) step(installMasterPrompt({ ...common, pruneProje
 
 // 결정 훅과 로컬 플러그인의 훅. 옛 사본의 결정 훅을 먼저 멈춰, 두 벌이 함께 도는 순간이 없게 한다.
 if (isEnabled("decision-memory")) step(retireLegacyDecisionHooks(common));
-const pluginHooks = installPluginHooks({ ...common, recorded: readManifest({ home, env })?.hooks, plugins: [...(isEnabled("decision-memory") ? [{ name: "decision-memory", dir: path.join(ROOT, "plugins", "decision-memory") }] : []), ...local.plugins] });
+const pluginHooks = installPluginHooks({ ...common, recorded: readManifest({ home, env })?.hooks, plugins: [
+  ...(isEnabled("decision-memory") ? [{ name: "decision-memory", dir: path.join(ROOT, "plugins", "decision-memory") }] : []),
+  ...(isEnabled("verify-harness") && hosts.includes("opencode") ? [{ name: "verify-harness", dir: path.join(ROOT, "plugins", "verify-harness"), local: true, openCodeOnly: true }] : []),
+  ...local.plugins,
+] });
 step(pluginHooks);
 if (!dry) writeHookRecords(pluginHooks.records, { home, env });
 

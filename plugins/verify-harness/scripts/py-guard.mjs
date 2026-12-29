@@ -325,9 +325,9 @@ export function checkPythonPolicy(payload, opts = {}) {
   const enforce = shouldEnforcePyGuard(cwd, cfg);
 
   // 1) 셸 도구 검사
-  if (["bash", "powershell", "shell", "run_command"].includes(toolLower)) {
+  if (["bash", "powershell", "shell", "shell_command", "exec_command", "run_command"].includes(toolLower)) {
     if (!enforce) return { deny: false };
-    const cmd = String(input.command ?? input.CommandLine ?? "");
+    const cmd = String(input.command ?? input.cmd ?? input.CommandLine ?? "");
     const hit = detectShellPythonViolation(cmd);
     if (hit) {
       if (hit.kind === "shell-write" && isPathAllowed(hit.target, cfg.allowPaths, cwd)) {
@@ -356,7 +356,7 @@ export function checkPythonPolicy(payload, opts = {}) {
   if (toolLower === "apply_patch") {
     paths.push(...extractApplyPatchPaths(input));
   } else {
-    for (const k of ["file_path", "filePath", "path", "notebook_path", "Path", "TargetFile", "target_file"]) {
+    for (const k of ["file_path", "filePath", "path", "notebook_path", "target_notebook", "Path", "TargetFile", "target_file"]) {
       if (typeof input[k] === "string" && input[k].trim()) paths.push(input[k].trim());
     }
   }

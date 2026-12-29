@@ -24,21 +24,30 @@ try { raw = await new Promise(r => { let s = ""; process.stdin.on("data", c => s
 let inp = {};
 try { inp = JSON.parse(raw) || {}; } catch { done(); }
 
-const ti = inp.tool_input;
-const file = ti && typeof ti.file_path === "string" ? ti.file_path
-  : (ti && typeof ti.notebook_path === "string" ? ti.notebook_path : null);
-if (!file) done();
+const ti = inp?.tool_input ?? inp?.toolCall?.args ?? inp?.input;
+const files = new Set();
+if (inp?.tool_name === "apply_patch") {
+  const patch = typeof ti === "string" ? ti : ti?.command ?? ti?.patch ?? ti?.patchText ?? ti?.input;
+  if (typeof patch === "string") {
+    for (const match of patch.matchAll(/^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm)) files.add(match[1].trim());
+  }
+} else {
+  const file = inp?.tool_response?.filePath ?? ti?.file_path ?? ti?.filePath ?? ti?.path ??
+    ti?.notebook_path ?? ti?.target_notebook ?? ti?.Path ?? ti?.TargetFile;
+  if (typeof file === "string" && file.trim()) files.add(file);
+}
+if (!files.size) done();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let mod;
 try { mod = await import(pathToFileURL(path.join(here, "..", "scripts", "journal.mjs")).href); } catch { done(); }
 if (typeof mod.findRoot !== "function") done();
 
-try {
+for (const file of files) try {
   const cwd = typeof inp.cwd === "string" ? inp.cwd : process.cwd();
   // 루트는 편집된 파일 기준으로 찾는다. cwd 밖의 파일을 고칠 때 그 파일의 프로젝트에 기록돼야 한다.
   const root = mod.findRoot(path.dirname(path.resolve(cwd, file)));
-  if (mod.isIgnoredPath(root, path.resolve(cwd, file))) done();   // 저널 자신·임시·도구 상태는 세지 않는다
+  if (mod.isIgnoredPath(root, path.resolve(cwd, file))) continue;   // 저널 자신·임시·도구 상태는 세지 않는다
   mod.trace(mod.paths(root), path.resolve(cwd, file), inp.tool_name || "edit", inp.session_id);
 } catch { /* 무시 */ }
 

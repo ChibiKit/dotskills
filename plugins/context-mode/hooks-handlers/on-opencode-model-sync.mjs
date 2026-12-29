@@ -32,13 +32,16 @@ const args = isAgy
   ? (inp.toolCall.args && typeof inp.toolCall.args === "object" ? inp.toolCall.args : {})
   : (inp.tool_input && typeof inp.tool_input === "object" ? inp.tool_input : {});
 
-const cmd = String(args.command ?? args.CommandLine ?? args.cmd ?? "");
-const filePath = String(args.file_path ?? args.TargetFile ?? args.target_file ?? args.path ?? "");
+const isPatch = (inp.tool_name ?? inp.tool) === "apply_patch";
+const patch = isPatch ? (typeof inp.tool_input === "string" ? inp.tool_input : args.command ?? args.patch ?? args.patchText ?? args.input) : "";
+const cmd = isPatch ? "" : String(args.command ?? args.CommandLine ?? args.cmd ?? "");
+const filePath = String(args.file_path ?? args.filePath ?? args.Path ?? args.TargetFile ?? args.target_file ?? args.path ?? "");
 
 const isOpencodeLaunch = Boolean(cmd && /(?:^|\s|["'\\/])opencode(?:\.exe)?(?:\s|["']|$)/i.test(cmd));
 const isOpencodeConfigEdit = Boolean(filePath && /(?:^|[\\/])opencode\.json$/i.test(filePath.trim()));
 
-if (!isOpencodeLaunch && !isOpencodeConfigEdit) {
+const patchesConfig = typeof patch === "string" && /^\*\*\* (?:Add File|Update File|Move to): (?:.*[\\/])?opencode\.json\s*$/im.test(patch);
+if (!isOpencodeLaunch && !isOpencodeConfigEdit && !patchesConfig) {
   allow();
 }
 

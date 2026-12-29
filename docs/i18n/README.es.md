@@ -48,7 +48,7 @@ El instalador detecta los hosts que tienes y omite los demás.
 |---|:---:|:---:|:---:|:---:|:---:|
 | `context-mode` | Sustituye la salida | Añade un resumen ² | Sustituye la salida | Sustituye la salida | Sustituye la salida |
 | `decision-memory` | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
-| `verify-harness` | ✅ | ✅ | ✅ | Solo la skill | ✅ ³ |
+| `verify-harness` | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
 | `blind-audit` | ✅ | ✅ | ✅ | — | ✅ ³ |
 | `maintenance`: worktrees tras un push | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
 | `maintenance`: carpetas temporales antiguas | ✅ | ✅ ⁴ | — | — | — |

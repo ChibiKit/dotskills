@@ -48,7 +48,7 @@ L’installateur détecte les hôtes présents et ignore les autres.
 |---|:---:|:---:|:---:|:---:|:---:|
 | `context-mode` | Remplace la sortie | Ajoute un résumé ² | Remplace la sortie | Remplace la sortie | Remplace la sortie |
 | `decision-memory` | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
-| `verify-harness` | ✅ | ✅ | ✅ | Skill seule | ✅ ³ |
+| `verify-harness` | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
 | `blind-audit` | ✅ | ✅ | ✅ | — | ✅ ³ |
 | `maintenance` : worktrees après un push | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
 | `maintenance` : anciens dossiers temporaires | ✅ | ✅ ⁴ | — | — | — |

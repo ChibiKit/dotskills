@@ -3,6 +3,16 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## 1.44.1
+
+### Fixed
+- CHI-107 checks added lines in Codex `apply_patch` requests and registers the Antigravity write and edit tools.
+- CHI-108 applies the existing write policies to additional path, replacement, batch edit and patch fields across Claude Code, Codex, Antigravity, OpenCode and Grok CLI. OpenCode now registers the verification hook when `opencode.json` exists.
+- The shell hook checks simple literal writes with redirection, heredocs, `tee`, `Set-Content` and `Out-File`. It does not evaluate shell expressions or interpret arbitrary scripts.
+- The decision hook recognizes additional Antigravity and Grok tool names. The module map and project journal handlers process multiple patch targets.
+
+Run `dotskills install` again to update the hook registrations, then restart your agent.
+
 ## 1.44.0
 
 ### Added

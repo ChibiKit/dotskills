@@ -353,13 +353,13 @@ test("py-guard 스코프: 일반 Python 프로젝트는 .py 작성 허용, Rust/
   }
 });
 
-test("apply_patch와 Antigravity 쓰기에서 파일별 추가 내용만 검사한다", t => {
+test("호스트별 쓰기와 셸 입력에 같은 정책을 적용한다", t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "vh-write-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   // .py도 하드코딩 검사까지 도달하도록 Python 구현 금지만 해제한다.
   fs.writeFileSync(path.join(home, "py-allow.json"), JSON.stringify({ scope: "off" }));
-  function run(payload) {
-    const result = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "hooks-handlers", "on-pre-write.mjs")], {
+  function run(payload, handler = "on-pre-write.mjs") {
+    const result = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "hooks-handlers", handler)], {
       input: JSON.stringify({ cwd: home, ...payload }),
       env: { ...process.env, DOTSKILLS_HOME: home }, encoding: "utf8",
     });
@@ -391,4 +391,37 @@ test("apply_patch와 Antigravity 쓰기에서 파일별 추가 내용만 검사�
     assert.equal(run({ toolCall: { name, args: { Path: "src/key.js", ...fields } } })?.decision, "deny");
   }
   assert.equal(run({ toolCall: { name: "write_file", args: { Path: "src/key.js", Content: "const x = 1" } } }), null);
+
+  const tool = (tool_name, tool_input) => ({ tool_name, tool_input });
+  for (const [host, payload] of [
+    ["Claude", (file_path, content) => tool("Write", { file_path, content })],
+    ["Codex", (file, text) => tool("apply_patch", { command: patch("*** Add File: " + file + "\n+" + text) })],
+    ["Antigravity", (Path, Replacement) => ({ toolCall: { name: "edit_file", args: { Path, Edits: [{ Replacement }] } } })],
+    ["OpenCode", (filePath, newString) => tool("multiedit", { filePath, edits: [{ newString }] })],
+    ["OpenCode patch", (file, text) => tool("apply_patch", { patchText: patch("*** Add File: " + file + "\n+" + text) })],
+    ["Grok", (path, contents) => tool("write", { path, contents })],
+  ]) {
+    for (const [file, content, expected] of [
+      ["sample.js", token, true], ["sample.py", token, true],
+      ["settings.json", '{"dir":"/Users/fictitious/work"}', true],
+      ["py-allow.json", "{}", true], ["sample.js", "const key = process.env.KEY", false],
+    ]) {
+      const out = run(payload(file, content));
+      assert.equal((out?.decision ?? out?.hookSpecificOutput?.permissionDecision) === "deny", expected, host + " " + file);
+    }
+  }
+  for (const [name, args, expected] of [
+    ["Bash", { command: "echo '" + token + "' > sample.js" }, true],
+    ["shell_command", { command: "cat > sample.js <<'EOF'\n" + token + "\nEOF" }, true],
+    ["exec_command", { cmd: "printf '%s' '" + token + "' | tee sample.js" }, true],
+    ["PowerShell", { command: "Set-Content -Path settings.json -Value '{\"dir\":\"/Users/fictitious/work\"}'" }, true],
+    ["PowerShell", { command: "'" + token + "' | Out-File -FilePath sample.js" }, true],
+    ["Bash", { command: "echo '{}' > py-allow.json" }, true],
+    ["Bash", { command: "echo 'const key = process.env.KEY' > sample.js" }, false],
+    ["Bash", { command: "echo '" + token + "'" }, false],
+    ["PowerShell", { command: "Get-Content settings.json" }, false],
+  ]) {
+    const out = run(tool(name, args), "on-pre-shell-py.mjs");
+    assert.equal(out?.hookSpecificOutput?.permissionDecision === "deny", expected, name);
+  }
 });

@@ -151,7 +151,7 @@ export function installTierGuardHooks({ root, home = os.homedir(), env = process
           syncDirRecursive(vhSrc, vhCodexDest, dry);
           if (!hasVhPluginCache) {
             want("Write|Edit|MultiEdit|NotebookEdit|apply_patch", `node "${path.join(vhCodexDest, "hooks-handlers", "on-pre-write.mjs").replace(/\\/g, "/")}"`);
-            want("Bash|PowerShell|shell", `node "${path.join(vhCodexDest, "hooks-handlers", "on-pre-shell-py.mjs").replace(/\\/g, "/")}"`);
+            want("Bash|PowerShell|shell|shell_command|exec_command", `node "${path.join(vhCodexDest, "hooks-handlers", "on-pre-shell-py.mjs").replace(/\\/g, "/")}"`);
           }
         }
         if (baSrc) {
@@ -176,7 +176,7 @@ export function installTierGuardHooks({ root, home = os.homedir(), env = process
       const slash = (file) => file.replace(/\\/g, "/"), bridge = path.join(dotskillsHome({ home, env }), "hooks", "hook-bridge.mjs");
       syncFile(path.join(root, "scripts", "hook-bridge.mjs"), bridge, dry);
       // jev 의 하위 에이전트 검사는 Claude 모델 이름을 견주므로 Antigravity 처럼 셸만 본다.
-      const guards = [["jev", jevSrc, "Bash"], ["verify-harness", vhSrc, "Edit|Write|write|MultiEdit|NotebookEdit|Bash"], ["blind-audit", baSrc, "Bash"]].filter(([, src]) => src);
+      const guards = [["jev", jevSrc, "Bash"], ["verify-harness", vhSrc, "Edit|Write|write|MultiEdit|NotebookEdit|Bash|Shell|run_terminal_command|run_terminal_cmd|StrReplace|search_replace|hashline_edit|EditNotebook|apply_patch"], ["blind-audit", baSrc, "Bash"]].filter(([, src]) => src);
       const wanted = guards.map(([name, src, matcher]) => {
         const dest = path.join(grokHome({ home, env }), "skills", name), updated = syncDirRecursive(src, dest, dry);
         if (updated) notes.push(`Grok ${name} 스킬 갱신: ${updated}개 파일`);

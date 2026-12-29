@@ -68,6 +68,10 @@ test("결정 훅이 네 호스트에 한 번씩 등록되고, 다시 설치해�
   const edit = { toolCall: { name: "write_to_file", args: { TargetFile: "a.txt" } } };
   assert.equal(agyRun("PreToolUse", edit).decision, "deny");
   assert.deepEqual(agyRun("PreToolUse", edit), {}, "통과할 때 allow 를 적지 않는다");
+  for (const name of ["write_file", "edit_file"]) {
+    assert.match(name, new RegExp("^(?:" + agy.PreToolUse[0].matcher + ")$"));
+    assert.equal(agyRun("PreToolUse", { conversationId: name, toolCall: { name, args: { Path: "a.txt" } } }).decision, "deny");
+  }
   assert.equal(agyRun("Stop", { terminationReason: "NO_TOOL_CALL" }).decision, "continue");
   assert.deepEqual(agyRun("Stop", { terminationReason: "USER_CANCELED" }), {});
   for (const [lastUserInput, decision] of [[mail({ from: "DISPATCH:CTX_1 (dispatch:ctx_1)", body: "정정 #1 반영, 앞으로 금지" }), undefined], [itemMail("그 서버는 건드리지 마"), "continue"]]) {
@@ -225,4 +229,21 @@ test("README 의 답변 언어 본보기를 그대로 따라 하면 규칙이 �
   cli("install");
   assert.match(shell(only(json(files.codex).hooks, "UserPromptSubmit", "skills/reply-language/"), {}).hookSpecificOutput.additionalContext, /日本語/);
   assert.match(shell(only(json(files.agy)["dotskills-reply-language"], "PreInvocation", "hook-bridge.mjs"), { cwd: work }).injectSteps[0].systemMessage.systemMessage, /日本語/);
+}));
+
+test("OpenCode 설치본에서 파일 편집 정책이 동작하고 끄면 등록을 지운다", () => sandbox(async ({ at, work, cli, files }) => {
+  cli("install", "--host", "opencode");
+  const folder = at(".config", "opencode", "plugins", "dotskills-verify-harness");
+  assert.match(JSON.stringify(json(files.openCode).plugins), /dotskills-verify-harness/);
+  const host = await openCode(folder, work);
+  try {
+    const edit = newString => host.hooks["execute.before"]({
+      sessionID: "s1", tool: "edit", input: { filePath: "sample.js", newString },
+    });
+    await assert.rejects(() => edit('key = "sk-' + "fake".repeat(7) + '"'), /하드코딩/);
+    await edit("const key = process.env.KEY");
+  } finally { await host.close(); }
+  cli("disable", "verify-harness");
+  assert.doesNotMatch(JSON.stringify(json(files.openCode).plugins), /dotskills-verify-harness/);
+  assert.equal(fs.existsSync(folder), false);
 }));

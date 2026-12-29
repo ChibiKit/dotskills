@@ -23,7 +23,7 @@ const INSTALL = [...SKILLS, ...PRIVATE.both, ...PRIVATE.installOnly];
 const COLLECT = [...SKILLS, ...HOOK_FILES.map((name) => [`.claude/hooks/${name}`, `scripts/${name}`, "maintenance"]), ...PRIVATE.both];
 
 /** 설치기가 OpenCode plugins/ 에 만드는 폴더: [폴더 이름, index.js 가 우리 것임을 알리는 글, 주인 플러그인] */
-export const OPENCODE_PLUGINS = [["context-mode", "context-mode-post-tool.mjs", "context-mode"], ["push-worktree-cleanup", "push-worktree-cleanup.mjs", "maintenance"], ["dotskills-decision-memory", "hook-bridge.mjs", "decision-memory"], ...PRIVATE.openCodePlugins];
+export const OPENCODE_PLUGINS = [["context-mode", "context-mode-post-tool.mjs", "context-mode"], ["push-worktree-cleanup", "push-worktree-cleanup.mjs", "maintenance"], ["dotskills-decision-memory", "hook-bridge.mjs", "decision-memory"], ["dotskills-verify-harness", "hook-bridge.mjs", "verify-harness"], ...PRIVATE.openCodePlugins];
 
 /** 저장소에 원본이 있는 스킬 이름(소문자). 같은 이름의 사본이 required-skills/ 에 있으면 옛 사본이 설치를 가로챈다. */
 export const mappedSkillNames = () => COLLECT.filter(([dest]) => dest.startsWith(SKILLS_DIR)).map(([dest]) => path.posix.basename(dest));

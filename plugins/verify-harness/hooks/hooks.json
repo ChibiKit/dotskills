@@ -25,7 +25,7 @@
         ]
       },
       {
-        "matcher": "Bash|PowerShell|shell",
+        "matcher": "Bash|PowerShell|shell|shell_command|exec_command",
         "hooks": [
           {
             "type": "command",

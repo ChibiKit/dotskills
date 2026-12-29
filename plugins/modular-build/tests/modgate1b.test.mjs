@@ -45,7 +45,7 @@ function fixture(t) {
       return result.output.trim();
     },
     hook: (file) => run(process.execPath, [path.join(root, hook)], {
-      input: JSON.stringify({ tool_input: { file_path: file } }),
+      input: JSON.stringify(typeof file === "string" ? { tool_input: { file_path: file } } : file),
     }),
   };
 }
@@ -394,3 +394,16 @@ for (const [reason, contents] of [
     assert.match(output.hookSpecificOutput?.additionalContext ?? "", /lang-map\.json/);
   });
 }
+
+test("패치로 바뀐 각 파일과 Antigravity 편집을 지도와 대조한다", t => {
+  const f = fixture(t);
+  f.project("src/a.js", "export {}");
+  f.project("src/b.js", "export {}");
+  const out = f.hook({ tool_name: "apply_patch", tool_input: {
+    command: "*** Begin Patch\n*** Update File: src/a.js\n*** Add File: src/b.js\n*** End Patch",
+  } });
+  const notes = JSON.parse(out.stdout).hookSpecificOutput.additionalContext;
+  assert.match(notes, /src\/a\.js/);
+  assert.match(notes, /src\/b\.js/);
+  assert.match(f.hook({ toolCall: { name: "edit_file", args: { Path: "src/a.js" } } }).stdout, /src\/a\.js/);
+});

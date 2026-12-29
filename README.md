@@ -46,7 +46,7 @@ The installer detects which hosts you have and skips the rest.
 |---|:---:|:---:|:---:|:---:|:---:|
 | `context-mode` | Replaces output | Adds a summary ² | Replaces output | Replaces output | Replaces output |
 | `decision-memory` | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
-| `verify-harness` | ✅ | ✅ | ✅ | Skill only | ✅ ³ |
+| `verify-harness` | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
 | `blind-audit` | ✅ | ✅ | ✅ | — | ✅ ³ |
 | `maintenance`: worktrees after a push | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
 | `maintenance`: old temporary folders | ✅ | ✅ ⁴ | — | — | — |
