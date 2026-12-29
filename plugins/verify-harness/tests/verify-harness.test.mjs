@@ -353,15 +353,43 @@ test("py-guard 스코프: 일반 Python 프로젝트는 .py 작성 허용, Rust/
   }
 });
 
+test("다섯 호스트에 Python 마커와 설치 설정 보호를 일관되게 적용한다", async t => {
+  const { checkPythonPolicy } = await import("../scripts/py-guard.mjs");
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "vh-policy-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const dotHome = path.join(cwd, "dot");
+  const markers = ["pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "Pipfile", "poetry.lock"];
+  const tools = {
+    Claude: file_path => ({ tool_name: "Edit", tool_input: { file_path } }),
+    Codex: file => ({ tool_name: "apply_patch", tool_input: { patch: "*** Add File: " + file } }),
+    Antigravity: Path => ({ toolCall: { name: "write_file", args: { Path } } }),
+    OpenCode: filePath => ({ tool: "write", input: { filePath } }),
+    Grok: path => ({ tool_name: "write", tool_input: { path } }),
+    Shell: file => ({ tool_name: "exec_command", tool_input: { cmd: "echo ok > " + file } }),
+  };
+  function expect(files, deny) {
+    for (const file of files) for (const [host, payload] of Object.entries(tools)) {
+      assert.equal(checkPythonPolicy({ cwd, ...payload(file) }, { dotHome }).deny, deny, host + " " + file);
+    }
+  }
+  expect(markers, true);
+  for (const file of markers) fs.writeFileSync(path.join(cwd, file), "");
+  expect(markers, false);
+  expect(["~/.claude/settings.json", "~/.codex/hooks.json", "~/.gemini/config/hooks.json",
+    "~/.config/opencode/opencode.json", "~/.grok/hooks/dotskills.json", "dot/hooks/hook-bridge.mjs", "dot/py-guard.json"], true);
+});
+
 test("호스트별 쓰기와 셸 입력에 같은 정책을 적용한다", t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "vh-write-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   // .py도 하드코딩 검사까지 도달하도록 Python 구현 금지만 해제한다.
-  fs.writeFileSync(path.join(home, "py-allow.json"), JSON.stringify({ scope: "off" }));
+  const dot = path.join(home, "dot");
+  fs.mkdirSync(dot);
+  fs.writeFileSync(path.join(dot, "py-allow.json"), JSON.stringify({ scope: "off" }));
   function run(payload, handler = "on-pre-write.mjs") {
     const result = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "hooks-handlers", handler)], {
       input: JSON.stringify({ cwd: home, ...payload }),
-      env: { ...process.env, DOTSKILLS_HOME: home }, encoding: "utf8",
+      env: { ...process.env, DOTSKILLS_HOME: dot, CODEX_HOME: path.join(home, "host") }, encoding: "utf8",
     });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout ? JSON.parse(result.stdout) : null;
@@ -377,7 +405,7 @@ test("호스트별 쓰기와 셸 입력에 같은 정책을 적용한다", t => 
   const moved = patch("*** Add File: note.md\n+ok\n*** Update File: old.txt\n*** Move to: src/key.py\n@@\n+" + token);
   assert.match(check({ command: moved.replaceAll("\n", "\r\n") }).permissionDecisionReason, /key\.py.*하드코딩/);
   assert.equal(check({ patch: patch('*** Update File: settings.json\n@@\n+{"dir":"/Users/fictitious/work"}') }).permissionDecision, "deny");
-  const policy = patch("*** Update File: py-allow.json\n@@\n+{}");
+  const policy = patch("*** Update File: dot/py-allow.json\n@@\n+{}");
   for (const input of [{ command: policy }, policy]) {
     assert.match(check(input).permissionDecisionReason, /py-allow-protected/);
   }
@@ -404,7 +432,7 @@ test("호스트별 쓰기와 셸 입력에 같은 정책을 적용한다", t => 
     for (const [file, content, expected] of [
       ["sample.js", token, true], ["sample.py", token, true],
       ["settings.json", '{"dir":"/Users/fictitious/work"}', true],
-      ["py-allow.json", "{}", true], ["sample.js", "const key = process.env.KEY", false],
+      ["dot/py-allow.json", "{}", true], ["sample.js", "const key = process.env.KEY", false],
     ]) {
       const out = run(payload(file, content));
       assert.equal((out?.decision ?? out?.hookSpecificOutput?.permissionDecision) === "deny", expected, host + " " + file);
@@ -416,7 +444,7 @@ test("호스트별 쓰기와 셸 입력에 같은 정책을 적용한다", t => 
     ["exec_command", { cmd: "printf '%s' '" + token + "' | tee sample.js" }, true],
     ["PowerShell", { command: "Set-Content -Path settings.json -Value '{\"dir\":\"/Users/fictitious/work\"}'" }, true],
     ["PowerShell", { command: "'" + token + "' | Out-File -FilePath sample.js" }, true],
-    ["Bash", { command: "echo '{}' > py-allow.json" }, true],
+    ["Bash", { command: "echo '{}' > dot/py-allow.json" }, true],
     ["Bash", { command: "echo 'const key = process.env.KEY' > sample.js" }, false],
     ["Bash", { command: "echo '" + token + "'" }, false],
     ["PowerShell", { command: "Get-Content settings.json" }, false],
@@ -424,4 +452,49 @@ test("호스트별 쓰기와 셸 입력에 같은 정책을 적용한다", t => 
     const out = run(tool(name, args), "on-pre-shell-py.mjs");
     assert.equal(out?.hookSpecificOutput?.permissionDecision === "deny", expected, name);
   }
+
+  fs.unlinkSync(path.join(dot, "py-allow.json"));
+  const cases = [
+    tool("Write", { file_path: "pyproject.toml" }),
+    tool("Edit", { file_path: "requirements.txt" }),
+    tool("apply_patch", patch("*** Add File: setup.py\n+x")),
+    { toolCall: { name: "write_file", args: { Path: "setup.cfg" } } },
+    { toolCall: { name: "edit_file", args: { Path: "Pipfile" } } },
+    tool("exec_command", { cmd: "echo ok > poetry.lock" }),
+  ];
+  function reason(payload) {
+    const out = run(payload, payload.tool_name === "exec_command" ? "on-pre-shell-py.mjs" : "on-pre-write.mjs");
+    if (!out) return "";
+    assert.equal(out.decision ?? out.hookSpecificOutput.permissionDecision, "deny");
+    return out.reason ?? out.hookSpecificOutput.permissionDecisionReason;
+  }
+  const shell = cmd => reason(tool("exec_command", { cmd }));
+  for (const payload of cases) assert.match(reason(payload), /마커.*사용자.*py-allow\.json/);
+  for (const cmd of ["touch ../requirements.txt", "cp temp setup.cfg", "mv temp 'dir with spaces/Pipfile'",
+    "Rename-Item -Path temp -NewName setup.py", "New-Item -ItemType File -Path poetry.lock",
+    "mv temp result.py", "Copy-Item temp result.pyw", "echo ok | tee pyproject.toml",
+    "DOTSKILLS_HOME=other node app", "$env:DOTSKILLS_HOME = 'other'"]) assert.match(shell(cmd), /사용자/, cmd);
+  for (const cmd of ["cat requirements.txt", "echo DOTSKILLS_HOME", "cp setup.cfg sample.cfg", "touch setup.py.txt"]) {
+    assert.equal(shell(cmd), "", cmd);
+  }
+  fs.writeFileSync(path.join(home, "Cargo.toml"), "");
+  assert.match(reason(tool("apply_patch", { patch: "*** Delete File: Cargo.toml" })), /Cargo/);
+  assert.match(shell("mv Cargo.toml old"), /Cargo/);
+  fs.writeFileSync(path.join(home, "setup.py"), "");
+  assert.equal(reason(tool("Edit", { file_path: "setup.py" })), "");
+  assert.equal(shell("echo ok >> setup.py"), "");
+  fs.unlinkSync(path.join(home, "Cargo.toml"));
+  for (const file of ["pyproject.toml", "requirements.txt", "setup.cfg", "Pipfile", "poetry.lock"]) {
+    fs.writeFileSync(path.join(home, file), "");
+  }
+  for (const payload of cases) assert.equal(reason(payload), "");
+  for (const file of ["dot/py-allow.json", "dot/config.json", "host/hooks.json", "host/config.toml",
+    "dot/plugins/verify-harness/py-guard.json", "dot/plugins/jev/hooks-handlers/on-pre-dispatch.mjs",
+    "host/skills/verify-harness/py-guard.json", "host/skills/jev/hooks-handlers/on-pre-dispatch.mjs"]) {
+    assert.match(reason(tool("Write", { file_path: file })), /사용자/, file);
+    assert.match(reason(tool("apply_patch", { patch: "*** Delete File: " + file })), /사용자/, file);
+    assert.match(shell("rm " + file), /사용자/, file);
+  }
+  assert.equal(reason(tool("Write", { file_path: "plugins/verify-harness/py-guard.json" })), "");
+  assert.equal(reason(tool("Edit", { file_path: "plugins/jev/hooks-handlers/on-pre-dispatch.mjs" })), "");
 });

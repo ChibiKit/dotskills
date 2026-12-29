@@ -36,6 +36,7 @@ description: "역방향 신뢰 피라미드(3~5단계) 보완 하네스. 릴리�
 
 4. **Rust 우선 구현 및 Python 강제 차단 (`py-guard`)**
    - 신규 기능 구현은 **Rust**가 기본이며, 외부에서 가져오는 툴도 Rust화가 불필요한 경우가 아닌 한 가급적 Rust로 이식합니다.
-   - `PreToolUse` 훅(`on-pre-write.mjs`, `on-pre-shell-py.mjs`, OpenCode `execute.before`)이 `.py`/`.pyi`/`.pyw` 파일 생성·수정, 셸 리다이렉션/인라인 Python 구현, `py-allow.json` 임의 수정을 강제 차단합니다.
+   - `PreToolUse` 훅과 OpenCode `execute.before`는 설치된 훅과 설정 파일, `py-allow.json`을 보호합니다. Python 차단이 켜져 있으면 새 Python 마커 생성과 `Cargo.toml` 삭제·이동, `.py`/`.pyi`/`.pyw` 작성과 인라인 Python 구현을 막습니다. 기존 마커는 `setup.py`도 수정할 수 있습니다.
+   - 셸에서는 명령에 직접 적은 경로와 설정 환경변수 변경을 검사합니다. 동적으로 계산한 경로까지 제한하려면 운영체제 권한으로 격리하세요.
    - **Python 실행 차단 (`blockPythonExec`):** `py-guard.json` 기본값은 `false`(꺼짐)이며, 전환 완료 후 `~/.dotskills/py-allow.json`에 `"blockPythonExec": true`, `"allowPaths": ["<ComfyUI_windows_portable>/ComfyUI"]`, 필요 시 `"allowModules": [...]`를 설정하면 확장자 무관 Python 실행(`python x.txt`, `python_embeded`로 비허용 스크립트 실행, `-m`, `cmd /c`, `powershell -c`, `.cmd`/`.bat`/`.ps1` 내부 호출 포함)까지 차단합니다. 인터프리터가 허용 경로에 있어도 실행 대상 스크립트/모듈 자체가 `allowPaths` 또는 `allowModules`에 없으면 차단됩니다(`allowPaths`에 상위 `E:/tools/ComfyUI` 전체를 넣으면 하위 `other-studio`까지 포함되므로 반드시 구체적 하위 경로만 지정).
    - **예외 절차:** Python 사용 예외가 꼭 필요한 경우 에이전트가 임의로 우회하지 말고 **사용자에게 직접 요청하여 승인을 받아야 합니다.**

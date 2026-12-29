@@ -3,6 +3,12 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## 1.44.3
+
+### Fixed
+- CHI-116 prevents agents from creating Python project markers while the Python guard is active. Existing markers remain editable. The guard also protects Cargo.toml from removal or relocation.
+- Shared write hooks protect installed hook files, policy settings and exceptions. Shell checks cover literal redirects, copies, moves, renames and overrides of hook configuration directories. Dynamic shell expressions still require operating-system controls.
+
 ## 1.44.2
 
 ### Fixed

@@ -13,6 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { changesPolicyEnv, isPolicyTarget, patchTargets, resolveTarget, shellTargets } from "./policy-targets.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(HERE, "..");
@@ -129,7 +130,7 @@ export function buildPyBanReason(target, kind = "py-ban") {
   }
   return (
     `error[py-ban]: '${target}' — Rust화가 불필요한 경우가 아닌 한 모든 작업과 외부 툴(가급적 Rust 이식)은 Rust로 구현해야 합니다. ` +
-    `Python(.py) 구현·인라인 실행 예외가 필요한 경우 임의로 작성하지 말고 사용자에게 직접 요청·승인받으십시오.`
+    `마커·설정·예외 파일을 변경해 우회하지 마십시오. 사용자에게 py-allow.json 예외 승인을 요청하십시오.`
   );
 }
 
@@ -137,19 +138,7 @@ export function buildPyBanReason(target, kind = "py-ban") {
  * apply_patch 본문에서 Delete File 을 제외한 Add/Update/Move 대상 경로를 추출한다.
  */
 export function extractApplyPatchPaths(input) {
-  const paths = [];
-  const scan = (val) => {
-    if (typeof val === "string") {
-      for (const line of val.split(/\r?\n/)) {
-        const m = /^\*\*\* (Add File|Update File|Move to): (.*)$/.exec(line);
-        if (m && m[2]?.trim()) paths.push(m[2].trim());
-      }
-    } else if (val && typeof val === "object") {
-      for (const v of Object.values(val)) scan(v);
-    }
-  };
-  scan(input);
-  return paths;
+  return Array.from(patchTargets(input)).filter(p => !p.remove).map(p => p.file);
 }
 
 /**
@@ -159,14 +148,13 @@ export function detectShellPythonViolation(command) {
   const cmd = String(command || "");
   if (!cmd.trim()) return null;
 
-  // 1) 리다이렉션 또는 파일 쓰기 cmdlet 으로 .py/.pyi/.pyw 생성·수정 시도
-  const writeToPy =
-    /(?:>{1,2}\s*|tee\s+(?:-a\s+)?|(?:Set-Content|Out-File|Add-Content|New-Item)\s+(?:[^\n|;]*?-Path\s+)?|(?:sc|ac)\s+)["']?([^\s"'|;&>]+\.py(?:i|w)?)["']?/i.exec(cmd);
-  if (writeToPy) {
-    return { kind: "shell-write", target: writeToPy[1] };
+  for (const { file, remove } of shellTargets(cmd, process.cwd())) {
+    if (!remove && isPythonSourcePath(file)) return { kind: "shell-write", target: file };
   }
+  return inlinePython(cmd);
+}
 
-  // 2) python -c / python - / python <<EOF 인라인 구현 시도
+function inlinePython(cmd) {
   const interp = /(?:^|[\s;&|('"\\/])(?:python(?:3(?:\.\d+)?)?|py)(?:\.exe)?(?=\s|$)/gi;
   for (const m of cmd.matchAll(interp)) {
     let rest = cmd.slice(m.index + m[0].length);
@@ -323,16 +311,41 @@ export function checkPythonPolicy(payload, opts = {}) {
   // 일반 Python 프로젝트(pyproject.toml/requirements.txt 등, Cargo.toml 없음)에서는
   // py-ban/exec 를 적용하지 않는다. py-allow.json 보호는 범위와 무관하게 유지한다.
   const enforce = shouldEnforcePyGuard(cwd, cfg);
+  const dotHome = path.dirname(cfg.configPath);
+  function protectedReason(label) {
+    return { deny: true, reason: "error[py-allow-protected]: " + label +
+      " — 마커 생성이나 설정·예외 파일 변경을 통한 우회는 금지합니다. 사용자에게 py-allow.json 예외 승인을 요청하십시오." };
+  }
+  function checkTargets(targets) {
+    for (const { file, remove } of targets) {
+      if (!file) continue;
+      const target = resolveTarget(file, cwd, dotHome);
+      if (isPolicyTarget(target, dotHome)) return protectedReason("설치된 훅·설정 보호");
+      if (!enforce) continue;
+      const name = path.basename(target).toLowerCase();
+      if (remove) {
+        if (name === "cargo.toml") return protectedReason("Cargo.toml 삭제·이동 금지");
+        continue;
+      }
+      if (PYTHON_MARKERS.some(m => m.toLowerCase() === name)) {
+        if (!fs.existsSync(target)) return protectedReason("Python 마커 파일 신규 생성 금지");
+        continue;
+      }
+      if (isPythonSourcePath(target) && !isPathAllowed(target, cfg.allowPaths, cwd)) {
+        return { deny: true, reason: buildPyBanReason(file) };
+      }
+    }
+  }
 
   // 1) 셸 도구 검사
   if (["bash", "powershell", "shell", "shell_command", "exec_command", "run_command"].includes(toolLower)) {
-    if (!enforce) return { deny: false };
     const cmd = String(input.command ?? input.cmd ?? input.CommandLine ?? "");
-    const hit = detectShellPythonViolation(cmd);
+    if (changesPolicyEnv(cmd)) return protectedReason("훅 환경변수 변경 금지");
+    const blocked = checkTargets(shellTargets(cmd, cwd));
+    if (blocked) return blocked;
+    if (!enforce) return { deny: false };
+    const hit = inlinePython(cmd);
     if (hit) {
-      if (hit.kind === "shell-write" && isPathAllowed(hit.target, cfg.allowPaths, cwd)) {
-        return { deny: false };
-      }
       return { deny: true, reason: buildPyBanReason(hit.target, hit.kind) };
     }
     if (cfg.blockPythonExec) {
@@ -352,26 +365,9 @@ export function checkPythonPolicy(payload, opts = {}) {
   ]);
   if (!fileTools.has(toolLower)) return { deny: false };
 
-  const paths = [];
   if (toolLower === "apply_patch") {
-    paths.push(...extractApplyPatchPaths(input));
-  } else {
-    for (const k of ["file_path", "filePath", "path", "notebook_path", "target_notebook", "Path", "TargetFile", "target_file"]) {
-      if (typeof input[k] === "string" && input[k].trim()) paths.push(input[k].trim());
-    }
+    return checkTargets(patchTargets(input)) ?? { deny: false };
   }
-
-  for (const p of paths) {
-    if (isPyAllowFile(p, { cwd, dotHome: opts.dotHome })) {
-      return {
-        deny: true,
-        reason: "error[py-allow-protected]: py-allow.json 은 에이전트가 직접 수정할 수 없습니다. Python 예외가 필요하면 사용자에게 요청하십시오.",
-      };
-    }
-    if (enforce && isPythonSourcePath(p) && !isPathAllowed(p, cfg.allowPaths, cwd)) {
-      return { deny: true, reason: buildPyBanReason(p, "py-ban") };
-    }
-  }
-
-  return { deny: false };
+  const keys = ["file_path", "filePath", "path", "notebook_path", "target_notebook", "Path", "TargetFile", "target_file"];
+  return checkTargets(keys.map(k => ({ file: typeof input[k] === "string" && input[k].trim() }))) ?? { deny: false };
 }

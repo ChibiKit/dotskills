@@ -242,6 +242,12 @@ test("OpenCode 설치본에서 파일 편집 정책이 동작하고 끄면 등�
     });
     await assert.rejects(() => edit('key = "sk-' + "fake".repeat(7) + '"'), /하드코딩/);
     await edit("const key = process.env.KEY");
+    const marker = () => host.hooks["execute.before"]({
+      sessionID: "s1", tool: "write", input: { filePath: "requirements.txt", content: "" },
+    });
+    await assert.rejects(marker, /마커.*사용자.*py-allow\.json/);
+    write(path.join(work, "requirements.txt"), "");
+    await marker();
   } finally { await host.close(); }
   cli("disable", "verify-harness");
   assert.doesNotMatch(JSON.stringify(json(files.openCode).plugins), /dotskills-verify-harness/);
