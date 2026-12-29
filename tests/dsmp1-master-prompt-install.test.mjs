@@ -94,6 +94,7 @@ test("1층: 다섯 호스트에 같은 핵심 원칙과 최소 해법·검증·�
     assert.ok(fs.existsSync(f), `${host} ${f} 없음`);
     const t = fs.readFileSync(f, "utf8");
     assert.ok(t.includes(BEGIN) && t.includes(END), `${host} 마커 없음`);
+    assert.equal(t.split("Continuous Rolling QA").length - 1, 1, host);
     assert.ok(t.includes("Intent over literal"), `${host} 원칙 본문 없음`);
     assert.ok(t.includes("`master-prompt` skill"), `${host} 스킬 포인터 없음`);
     assert.ok(t.includes("Delegate with the goal") && t.includes("at most 2 rounds"), `${host} 위임·검수 상한 없음`);

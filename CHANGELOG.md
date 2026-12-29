@@ -3,6 +3,15 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## 1.44.2
+
+### Fixed
+- CHI-112 checks the native toolchain before building the engine on Windows (MSVC), macOS and Linux. Git's link.exe does not count as an MSVC linker.
+- Interactive Windows installs can offer to install Visual Studio 2022 C++ Build Tools and the Windows SDK with winget. Unattended installs and recognized linker failures print recovery steps in Korean and English.
+
+### Changed
+- Added Continuous Rolling QA to the global principles and parallel-orchestration skill. Run independent checks while waiting for N+1, switch to the integrated build immediately, and carry over only unfinished checks and regression tests. Unaffected passes remain valid.
+
 ## 1.44.1
 
 ### Fixed

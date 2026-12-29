@@ -3,6 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { preflight, linkerFailure } from "./engine-toolchain.mjs";
 import { fetchPrebuiltEngine } from "./engine-prebuilt.mjs";
 
 const isBusy = error => ["EPERM", "EBUSY", "EACCES"].includes(error.code);
@@ -240,6 +241,11 @@ function buildEngine({ root, home, env }) {
   if (script) {
     try { fs.accessSync(path.resolve(root, cargo), fs.constants.R_OK); }
     catch (error) { return { missing: error.message }; }
+  } else {
+    const probe = run(["--version"]);
+    if (probe.error?.code === "ENOENT") return { missing: probe.error.message };
+    const error = preflight({ env, cwd: root });
+    if (error) return { error };
   }
   try { for (const file of [artifact, ...candidates()]) fs.rmSync(file, { force: true }); }
   catch (error) { return { error: `엔진 설치 실패: ${error.message}: ${artifact}` }; }
@@ -249,6 +255,8 @@ function buildEngine({ root, home, env }) {
     return { error: `엔진 빌드 실패: cargo 를 실행할 수 없다 (${result.error.message})` };
   }
   if (result.status !== 0) {
+    const error = linkerFailure([result.stderr, result.stdout].join("\n"));
+    if (error) return { error };
     const tail = (result.stderr || "").split(/\r?\n/).filter(line => line.trim()).slice(-5).join("\n");
     return { error: `엔진 빌드 실패(종료 ${result.status}): ${tail}` };
   }
