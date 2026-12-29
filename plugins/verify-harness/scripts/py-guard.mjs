@@ -356,7 +356,7 @@ export function checkPythonPolicy(payload, opts = {}) {
   if (toolLower === "apply_patch") {
     paths.push(...extractApplyPatchPaths(input));
   } else {
-    for (const k of ["file_path", "filePath", "path", "notebook_path", "TargetFile", "target_file"]) {
+    for (const k of ["file_path", "filePath", "path", "notebook_path", "Path", "TargetFile", "target_file"]) {
       if (typeof input[k] === "string" && input[k].trim()) paths.push(input[k].trim());
     }
   }

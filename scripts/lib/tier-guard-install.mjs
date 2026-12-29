@@ -93,7 +93,7 @@ export function installTierGuardHooks({ root, home = os.homedir(), env = process
         hooksObj["dotskills-rust-first-pyban"] = {
           PreToolUse: [
             {
-              matcher: "write_to_file|replace_file_content|multi_replace_file_content",
+              matcher: "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
               hooks: [{ type: "command", command: pyWriteCmd, timeout: 5 }],
             },
             {

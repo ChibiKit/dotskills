@@ -352,3 +352,43 @@ test("py-guard 스코프: 일반 Python 프로젝트는 .py 작성 허용, Rust/
     for (const d of [py, pyReq, rust, bare, dotAlways, dotOff]) fs.rmSync(d, { recursive: true, force: true });
   }
 });
+
+test("apply_patch와 Antigravity 쓰기에서 파일별 추가 내용만 검사한다", t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "vh-write-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  // .py도 하드코딩 검사까지 도달하도록 Python 구현 금지만 해제한다.
+  fs.writeFileSync(path.join(home, "py-allow.json"), JSON.stringify({ scope: "off" }));
+  function run(payload) {
+    const result = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "hooks-handlers", "on-pre-write.mjs")], {
+      input: JSON.stringify({ cwd: home, ...payload }),
+      env: { ...process.env, DOTSKILLS_HOME: home }, encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout ? JSON.parse(result.stdout) : null;
+  }
+  const token = 'key = "sk-' + "fake".repeat(7) + '"';
+  const patch = body => "*** Begin Patch\n" + body + "\n*** End Patch";
+  const check = tool_input => run({ tool_name: "apply_patch", tool_input })?.hookSpecificOutput;
+  const js = patch("*** Add File: src/key.js\n+" + token);
+  for (const input of [{ command: js }, { patch: js }, { input: js }, js]) {
+    assert.equal(check(input)?.permissionDecision, "deny");
+  }
+  assert.equal(check({ command: patch("*** Update File: src/key.js\n@@\n+++ " + token) }).permissionDecision, "deny");
+  const moved = patch("*** Add File: note.md\n+ok\n*** Update File: old.txt\n*** Move to: src/key.py\n@@\n+" + token);
+  assert.match(check({ command: moved.replaceAll("\n", "\r\n") }).permissionDecisionReason, /key\.py.*하드코딩/);
+  assert.equal(check({ patch: patch('*** Update File: settings.json\n@@\n+{"dir":"/Users/fictitious/work"}') }).permissionDecision, "deny");
+  const policy = patch("*** Update File: py-allow.json\n@@\n+{}");
+  for (const input of [{ command: policy }, policy]) {
+    assert.match(check(input).permissionDecisionReason, /py-allow-protected/);
+  }
+  assert.equal(check({ command: patch("*** Update File: src/key.js\n+++ " + token + "\n@@\n-" + token +
+    "\n " + token + "\n+const key = process.env.KEY\n*** Add File: note.md\n+" + token + "\n*** Delete File: old.py") }), undefined);
+
+  for (const [name, fields] of [
+    ["write_file", { Content: token }], ["edit_file", { Replacement: token }],
+    ["edit_file", { Edits: [{ Replacement: "ok" }, { Replacement: token }] }],
+  ]) {
+    assert.equal(run({ toolCall: { name, args: { Path: "src/key.js", ...fields } } })?.decision, "deny");
+  }
+  assert.equal(run({ toolCall: { name: "write_file", args: { Path: "src/key.js", Content: "const x = 1" } } }), null);
+});

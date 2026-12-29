@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * PreToolUse(Write|Edit|MultiEdit|NotebookEdit) — 하드코딩(비밀/토큰, 개인 PC 절대 경로 등)을 쓰기 전에 차단한다.
+ * PreToolUse(Claude·Codex·Antigravity 파일 쓰기) — 하드코딩(비밀/토큰, 개인 PC 절대 경로 등)을 쓰기 전에 차단한다.
  * 어떤 예외 입력에도 크래시하지 않고, 정상 작업은 조용히 통과한다.
  */
 import path from "node:path";
@@ -23,7 +23,9 @@ let inp = {};
 try { inp = JSON.parse(raw) || {}; } catch { allow(); }
 if (!inp || typeof inp !== "object" || Array.isArray(inp)) allow();
 
-const inp0 = inp;
+const isPatch = String(inp.tool_name ?? inp.tool ?? "").trim().toLowerCase() === "apply_patch";
+const input = inp.tool_input ?? inp.input;
+const inp0 = isPatch && typeof input === "string" ? { ...inp, tool_input: { command: input } } : inp;
 const isAgy = Boolean(inp0.toolCall && typeof inp0.toolCall === "object");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -50,41 +52,59 @@ try {
   if (pyRes?.deny) denyOut(pyRes.reason);
 } catch { /* 모듈 로드 실패 시 아래 검사 계속 */ }
 
-const data = isAgy
-  ? (inp0.toolCall.args && typeof inp0.toolCall.args === "object" ? inp0.toolCall.args : {})
-  : (inp0.tool_input && typeof inp0.tool_input === "object" ? inp0.tool_input : {});
-const filePath = typeof data.file_path === "string"
-  ? data.file_path
-  : (typeof data.notebook_path === "string"
-    ? data.notebook_path
-    : (typeof data.TargetFile === "string" ? data.TargetFile : ""));
-if (!filePath) allow();
+function* patchWrites(patch) {
+  let filePath = "";
+  let added = [];
+  let beforeHunk = false;
+  for (const line of patch.split(/\r?\n/)) {
+    const header = /^\*\*\* (?:Add File|Update File|Move to): (.+)$/.exec(line);
+    if (header || line.startsWith("*** Delete File:") || line === "*** End Patch") {
+      if (filePath && added.length) yield [filePath, added.join("\n")];
+      filePath = header?.[1].trim() ?? "";
+      added = [];
+      beforeHunk = line.startsWith("*** Update File:") || line.startsWith("*** Move to:");
+    } else if (line.startsWith("@@")) {
+      beforeHunk = false;
+    } else if (filePath && line.startsWith("+") && !(beforeHunk && /^\+\+\+\s/.test(line))) {
+      beforeHunk = false;
+      added.push(line.slice(1));
+    }
+  }
+  if (filePath && added.length) yield [filePath, added.join("\n")];
+}
 
-const chunks = [];
-if (typeof data.content === "string") chunks.push(data.content);
-if (typeof data.CodeContent === "string") chunks.push(data.CodeContent);
-if (typeof data.new_string === "string") chunks.push(data.new_string);
-if (typeof data.ReplacementContent === "string") chunks.push(data.ReplacementContent);
-if (Array.isArray(data.edits)) {
-  for (const e of data.edits) if (typeof e?.new_string === "string") chunks.push(e.new_string);
+function* writes(data) {
+  if (!data || typeof data !== "object") return;
+  if (isPatch) {
+    for (const patch of [data.command, data.patch, data.input]) {
+      if (typeof patch === "string") yield* patchWrites(patch);
+    }
+    return;
+  }
+  const filePath = [data.file_path, data.notebook_path, data.TargetFile, data.Path]
+    .find(p => typeof p === "string" && p.trim());
+  if (!filePath) return;
+  const chunks = [data.content, data.CodeContent, data.new_string, data.ReplacementContent,
+    data.Content, data.Replacement];
+  for (const [edits, key] of [[data.edits, "new_string"], [data.ReplacementChunks, "ReplacementContent"], [data.Edits, "Replacement"]]) {
+    if (Array.isArray(edits)) for (const edit of edits) chunks.push(edit?.[key]);
+  }
+  yield [filePath, chunks.filter(c => typeof c === "string").join("\n")];
 }
-if (Array.isArray(data.ReplacementChunks)) {
-  for (const e of data.ReplacementChunks) if (typeof e?.ReplacementContent === "string") chunks.push(e.ReplacementContent);
-}
-const text = chunks.join("\n");
-if (!text) allow();
 
 let mod;
 try {
   mod = await import(pathToFileURL(path.join(here, "..", "scripts", "hardcode-check.mjs")).href);
 } catch { allow(); }
 
-const hits = mod.findHardcoding(filePath, text);
-if (!hits.length) allow();
+for (const [filePath, text] of writes(isAgy ? inp0.toolCall.args : inp0.tool_input ?? inp0.input)) {
+  const hits = mod.findHardcoding(filePath, text);
+  if (!hits.length) continue;
 
-const reason =
-  `[하드코딩 금지 훅] ${path.basename(filePath)} 에서 하드코딩이 감지되어 쓰기를 차단했습니다.\n` +
-  hits.map(h => `- ${h.line}줄 (${h.rule}): ${h.sample}`).join("\n") +
-  `\n환경변수(process.env / os.environ / $env:), os.homedir(), 설정 파일, 또는 인자로 주입하십시오.`;
+  const reason =
+    `[하드코딩 금지 훅] ${path.basename(filePath)} 에서 하드코딩이 감지되어 쓰기를 차단했습니다.\n` +
+    hits.map(h => `- ${h.line}줄 (${h.rule}): ${h.sample}`).join("\n") +
+    `\n환경변수(process.env / os.environ / $env:), os.homedir(), 설정 파일, 또는 인자로 주입하십시오.`;
 
-denyOut(reason);
+  denyOut(reason);
+}
