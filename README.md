@@ -232,6 +232,31 @@ node benchmarks/run-bench.mjs
 Search times and cleanup results are in the
 [full output](https://github.com/ChibiKit/dotskills/wiki/Decision-Memory-and-Context-Mode#benchmarks).
 
+## Field measurements (96-day production log)
+
+Longitudinal session logs from late September through late December 2026 cover a large
+production monorepo (96 days, 10,000+ commits, 1M+ LOC). Average tokens per turn fell from
+446K–531K before adoption to 301K in early December, 242K in mid-December, and 210K in late
+December with full parallel work (53%–60% below the early range).
+
+| Measure | Mid December | Late December | Change |
+|---|---:|---:|---:|
+| Average turns per session | 142 | 55 | -61% |
+| Total tokens per commit | 10.30M | 7.48M | -27% |
+| Parallel sessions | 167 | 479 | 2.9× |
+| Commits | 556 | 734 | +32% |
+| Total token consumption | 5.72B | 5.49B | -4% |
+
+`context-mode` offloaded 87.3 MB of large command and test logs from the context window using
+SQLite.
+
+**Caveats.** These are observational measurements from real production use, not a controlled
+synthetic benchmark. They reflect workload changes and multi-model load distribution alongside
+`dotskills`. November is omitted from
+the table because old-log cleanup left too small a surviving sample. Finer-grained parallel
+sessions in late December slightly lowered prompt cache hit rate (98.4% to 95.5%), while
+per-turn and per-commit efficiency still improved substantially.
+
 ## Reply Language
 
 dotskills does not set the language your agent answers in. If replies come back in the wrong
