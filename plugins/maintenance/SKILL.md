@@ -8,6 +8,8 @@ description: Cleans up leftover dotskills temp folders at session start and remo
 - **Temp folders**: the SessionStart hook runs `dotskills tmp-clean --auto` in the background. Without the engine it does nothing. Preview with `dotskills tmp-clean --dry-run`.
 - **Worktrees**: after a push, merged and clean linked worktrees are removed (`scripts/push-worktree-cleanup.mjs`). Anything that cannot be judged is kept.
 
+These automations cover only part of the leftovers. The end-of-task cleanup rule (what to delete and what never to delete) is in `parallel-orchestration`, section 8.
+
 ## Protect a project
 
 | Declaration in the project root | tmp-clean | worktree cleanup |

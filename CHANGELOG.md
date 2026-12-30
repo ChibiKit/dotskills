@@ -3,6 +3,11 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## 1.44.4
+
+### Changed
+- Added Zero-Accumulation Post-Task Cleanup to the parallel-orchestration skill. Worker briefs now say what to delete and keep when a task ends. Leftovers are removed as soon as work is merged or closed. Active worktrees, user data, source assets, canonical anchors and the two newest releases are never deleted.
+
 ## 1.44.3
 
 ### Fixed
