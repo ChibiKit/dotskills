@@ -8,13 +8,13 @@
   "plugins": [
     {
       "name": "modular-build",
-      "version": "1.0.6",
+      "version": "1.0.7",
       "source": "./plugins/modular-build",
       "description": "프로젝트 강제 모듈화 규율 + MODULE_MAP.md 드리프트 기계 검사. 쓰기 훅이 임계 초과와 지도 누락을 잡는다."
     },
     {
       "name": "project-journal",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "source": "./plugins/project-journal",
       "description": "세션이 끊겨도 남는 프로젝트 기록. 흔적은 훅이 기계적으로 쌓고, 완료 항목은 이관되며, 기록이 뒤처지면 종료를 막는다."
     },
@@ -26,7 +26,7 @@
     },
     {
       "name": "parallel-orchestration",
-      "version": "1.1.4",
+      "version": "1.1.5",
       "source": "./plugins/parallel-orchestration",
       "description": "비충돌 작업을 PC 자원·타 세션 점검 하에 자동 병행 배치한다. Orca orchestration 스킬과 일반 멀티에이전트·워크트리 병행을 통합한다."
     },

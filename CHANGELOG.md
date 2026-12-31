@@ -3,6 +3,12 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## 1.44.7
+
+### Changed
+- Keep project rules and decisions in the root journal with author attribution. Coordinators check for private memory copies and archive older records without losing their contents.
+- Require coordinators and workers to read and reconcile the journal and module map. Coordinators also compare map entries with the code and design intent every 4–6 hours.
+
 ## 1.44.6
 
 ### Changed
