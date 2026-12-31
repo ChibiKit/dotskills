@@ -28,3 +28,25 @@ test("parallel orchestration detects pre-integration starvation and starts confl
   assert.match(rule, /Git 머지·충돌 해소·정적 점검 중 자원이 겹치지 않는 작업부터 즉시 착수/);
   assert.match(rule, /감시·최적화 오케스트레이터도.*점검/);
 });
+
+for (const name of ["project-journal", "parallel-orchestration", "modular-build"]) {
+  const skill = fs.readFileSync(path.join(ROOT, "plugins", name, "SKILL.md"), "utf8");
+  test(name + " keeps attributed project rules in one journal and checks both files", () => {
+    assert.match(skill, /규칙과 결정.*\[role\/agent\].*루트.*JOURNAL\.md.*에만 기록/);
+    assert.match(skill, /MEMORY\.md.*저장하지 않는다/);
+    assert.match(skill, /코디네이터와 워커.*착수 전.*JOURNAL\.md.*MODULE_MAP\.md.*먼저 읽/);
+    assert.match(skill, /마감 전.*두 파일.*최신.*확인/);
+  });
+
+  test(name + " specifies coordinator checks and lossless archival", () => {
+    assert.match(skill, /코디네이터.*0토큰 사전 점검.*4~6시간마다/);
+    assert.match(skill, /다른 에이전트.*MEMORY\.md.*즉시 차단.*JOURNAL\.md.*이관.*확인.*사본.*제거.*지시/);
+    assert.match(skill, /JOURNAL\.md.*중복.*충돌.*최신 정본/);
+    assert.match(skill, /완료 항목과 오래된 기록.*docs\/archive\/.*원문.*검증/);
+  });
+
+  test(name + " checks map coverage and design intent separately", () => {
+    assert.match(skill, /module-map\.mjs check.*워커.*MODULE_MAP\.md.*작성.*갱신/);
+    assert.match(skill, /실제 코드.*설계 의도.*교차 검증.*형식.*수정/);
+  });
+}
