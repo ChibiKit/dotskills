@@ -170,6 +170,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 
 ### `tests`
 - 파일: `push-worktree-cleanup.test.mjs`, `cli.test.mjs`, `dsmp1-master-prompt-install.test.mjs`, `engine-install.test.mjs`, `engine-toolchain.test.mjs`, `plugin-hooks-install.test.mjs`, `migrate.test.mjs`, `plugin-disable.test.mjs`, `daily-simplify.test.mjs`, `grok-host.test.mjs`, `engine-prev.test.mjs`, `dsinstfix1-tier-engine.test.mjs`, `install-preserved-same-version.test.mjs`, `local-plugin-hooks.test.mjs`, `install-sync.test.mjs`, `privacy-gate.test.mjs`, `dsinst1-tier-engine.test.mjs`, `gortex-install.test.mjs`, `registry.test.mjs`, `impeccable-skill.test.mjs`, `tmpc1-test-all.test.mjs`, `tconc1-test-all.test.mjs`, `dotskills-config.test.mjs`, `codex-sync.test.mjs`, `dsto1-task-observer-install.test.mjs`, `hook-order.test.mjs`, `engine-install-restore.test.mjs`, `protect-discover.test.mjs`, `engine-prebuilt.test.mjs`, `protect-marker.test.mjs`, `fake-cargo.cjs`, `tmpclean-worktree-parity.test.mjs`
+- 파일: `orchestration-compile-defense.test.mjs`
 
 ### `tests/support`
 - 파일: `hook-sandbox.mjs`, `fake-codex.mjs`

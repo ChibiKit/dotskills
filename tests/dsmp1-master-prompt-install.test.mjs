@@ -103,7 +103,20 @@ test("1층: 다섯 호스트에 같은 핵심 원칙과 최소 해법·검증·�
     assert.match(block, /reuse.*standard library.*existing dependenc.*one-liner.*minimal diff/i);
     assert.match(block, /test.*self-check.*trust boundar.*data loss.*security/i);
     assert.match(block, /shortcut: <[^>]+>, <[^>]+>.*skipped checks.*risks/i);
+    assert.match(block, /compile-time defense.*make illegal states unrepresentable.*even for small changes.*types.*fail to compile/i);
+    assert.match(block, /Rust:.*newtypes.*typestate.*exhaustive `match` without wildcard `_`.*`#\[must_use\]`.*`proptest`/);
+    assert.match(block, /TypeScript:.*branded types.*discriminated unions.*`never`/);
+    assert.match(block, /money\/billing.*units\/quantities.*state transitions.*external\/module boundaries.*Avoid over-typing simple function-local math or one-off UI display values/);
+    assert.match(block, /must not block urgent feature or hotfix PR merges.*narrow asynchronous cleanup PRs only when capacity and RAM are available/);
   }
+});
+
+test("master-prompt: compile-time defense guidance covers Rust and TypeScript", () => {
+  const text = fs.readFileSync(SKILL_SRC, "utf8");
+  assert.match(text, /make illegal states unrepresentable: even for small changes, encode invariants in the type system so invalid states fail to compile/i);
+  assert.match(text, /in Rust, use newtypes.*typestate.*exhaustive `match` without wildcard `_`.*`#\[must_use\]`.*`proptest`/);
+  assert.match(text, /in TypeScript, use branded types.*discriminated unions.*`never` checks for exhaustiveness/);
+  assert.match(text, /apply these safeguards most strictly to money\/billing, units\/quantities, state transitions, and external\/module boundaries; don't over-type simple function-local math or one-off UI display values/);
 });
 
 test("1층: 기존 사용자 내용과 다른 마커 블록(censor_unlock)을 보존한다", () => {
