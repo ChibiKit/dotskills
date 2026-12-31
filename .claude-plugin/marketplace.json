@@ -26,7 +26,7 @@
     },
     {
       "name": "parallel-orchestration",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "source": "./plugins/parallel-orchestration",
       "description": "비충돌 작업을 PC 자원·타 세션 점검 하에 자동 병행 배치한다. Orca orchestration 스킬과 일반 멀티에이전트·워크트리 병행을 통합한다."
     },
