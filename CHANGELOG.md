@@ -3,6 +3,12 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## 1.44.5
+
+### Changed
+- Added compile-time defense guidance to the global principles and `master-prompt`, including Rust and TypeScript patterns and proportional use at high-impact boundaries.
+- Added compile-time defense monitoring and periodic optimization to `parallel-orchestration`, with narrow asynchronous follow-ups that do not block urgent merges.
+
 ## 1.44.4
 
 ### Changed
