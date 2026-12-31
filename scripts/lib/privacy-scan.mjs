@@ -19,11 +19,11 @@ const PUBLIC_CONTACT = "norong.lee@chibikit.com";
 const contactStarts = (text) => [...text.matchAll(EMAIL)].filter(({ 0: found, index }) => found === PUBLIC_CONTACT && !/[\\/]/.test(text.charAt(index - 1) + text.charAt(index + found.length))).map((match) => match.index);
 
 const RULES = [
-  { id: "user-home", find: new RegExp(`(?:[A-Za-z]:[\\\\/]+Users[\\\\/]+|(?<![\\w.])/(?:home|Users)/)(?!${PLACEHOLDER})[\\w.\\-\\u0080-\\uffff]+`, "giu") },
+  { id: "user-home", find: new RegExp(`(?:[A-Za-z]:[\\\\/]+Users[\\\\/]+|(?<![\\w.])(?:(?:/mnt|/cygdrive)?/[A-Za-z])?/(?:home|Users)/)(?!${PLACEHOLDER})[\\w.\\-\\u0080-\\uffff]+`, "giu") },
   // C:\Users 는 user-home 규칙이 본다. 시험은 합성 드라이브 경로를 쓴다. 실제 폴더 이름은 비공개 이름 목록이 잡는다.
   { id: "drive-path", skipTests: true, find: /(?<![A-Za-z0-9])(?!X:)(?!C:[\\/]+(?:Windows|Program Files|Users))[A-Z]:(?:\\{1,2}|\/)(?![\\/nrt"'`\]|)])[\w.$\u0080-\uffff]{2,}/gu },
   { id: "email", find: EMAIL, allow: (text, options) => text === PUBLIC_CONTACT || SAFE_EMAIL.test(text) || options.allowEmails.includes(text) || !/\.[a-z]{2,}$/i.test(text) },
-  { id: "secret", find: /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}|\bgh[pousr]_[A-Za-z0-9]{36,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{35}|\bxox[abprs]-[A-Za-z0-9-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\[rn]|\s)*[A-Za-z0-9+/]{16}|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|https:\/\/(?:discord(?:app)?\.com\/api\/webhooks|hooks\.slack\.com\/services)\/\w+/gu, allow: isObviouslyFake },
+  { id: "secret", find: /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}|\bgh[pousr]_[A-Za-z0-9]{36,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{35}|\bxox[abprs]-[A-Za-z0-9-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\[rn]|\s)*[A-Za-z0-9+/]{16}|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|https:\/\/(?:discord(?:app)?\.com\/api\/webhooks|hooks\.slack\.com\/services)\/\w+/gu, allow: (text, { file }) => file !== "GUIDE.md" && isObviouslyFake(text) },
   { id: "session-id", find: /\b(?:orca_session_id:|sessions?[\\/])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu, allow: isObviouslyFake },
 ];
 
@@ -53,7 +53,7 @@ export function createScanner({ terms = [], allowEmails = [] } = {}) {
   return (file, data) => {
     const hits = [];
     const scan = (text, line, skip = false) => {
-      const options = { allowEmails, contacts: contactStarts(text) };
+      const options = { file, allowEmails, contacts: contactStarts(text) };
       for (const rule of [...RULES, ...names]) {
         if (skip && rule.skipTests) continue;
         for (const match of text.matchAll(rule.find)) if (!rule.allow?.(match[0], options, match.index, match.index + match[0].length)) { hits.push({ file, line, rule: rule.id }); break; }
@@ -69,7 +69,8 @@ export function createScanner({ terms = [], allowEmails = [] } = {}) {
 
 /** 이 저장소와 사용자 설정의 이름 목록·허용 이메일을 넣은 검사기. 게이트와 수집이 같은 규칙을 쓴다. */
 export function repoScanner(root) {
-  const { config, errors } = loadConfig();
+  const local = path.join(root, ".dotskills", "config.json");
+  const { config, errors } = loadConfig({ cwd: fs.existsSync(local) ? root : null });
   const terms = loadTerms({ root, configured: config.privacy.denyTerms });
   return { scan: createScanner({ terms, allowEmails: config.privacy.allowEmails }), terms, errors };
 }

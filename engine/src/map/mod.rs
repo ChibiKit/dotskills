@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::{env, fs, path::PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const USAGE: &str = "map index [--root DIR] [--db FILE] | map query WORD... [--root DIR] [--db FILE] [--limit N] [--json] | map check [--root DIR] [--recursive] [--strict]";
+const USAGE: &str = "map index [--root DIR] [--db FILE] | map query WORD... [--root DIR] [--db FILE] [--limit N] [--json] [--with-guide] | map check [--root DIR] [--recursive] [--strict]";
 
 #[derive(Serialize)]
 struct Hit {
@@ -103,11 +103,13 @@ fn execute(args: &[String]) -> Result<String> {
     let mut words = Vec::new();
     let mut limit = 3usize;
     let mut json = false;
+    let mut with_guide = false;
     while let Some(arg) = args.next() {
         match arg {
             "--root" => root = args.next().ok_or(USAGE)?.into(),
             "--db" => db_path = Some(PathBuf::from(args.next().ok_or(USAGE)?)),
             "--json" if searching => json = true,
+            "--with-guide" if searching => with_guide = true,
             "--limit" if searching => {
                 limit = args.next().ok_or(USAGE)?.parse()?;
                 if !(1..=100).contains(&limit) {
@@ -172,7 +174,18 @@ fn execute(args: &[String]) -> Result<String> {
         if !populated {
             return Err("run map index first".into());
         }
-        query(&db, &words, limit, json)
+        let mut output = query(&db, &words, limit, json)?;
+        if with_guide
+            && !json
+            && !output.is_empty()
+            && root
+                .join("GUIDE.md")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && !index::linked(&m))
+        {
+            output.push_str("\nGuide: GUIDE.md");
+        }
+        Ok(output)
     } else {
         index::build(&mut db, &root, &fingerprint)
     }

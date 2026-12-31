@@ -18,3 +18,40 @@ test("환경변수가 달라도 같은 값을 낸다", () => {
   process.env.GROK_HOOK_EVENT = "pre_tool_use";
   try { assert.deepEqual(normalizeHookEvent(host, event, payload), normalized); } finally { if (saved === undefined) delete process.env.GROK_HOOK_EVENT; else process.env.GROK_HOOK_EVENT = saved; }
 });
+
+/** 훅이 받을 도구 이름. 이 표와 다르면 훅이 조용히 불리지 않거나 너무 자주 불린다. */
+const MATCHERS = {
+  jev: { "on-pre-dispatch": "Agent|Task|Bash" },
+  "blind-audit": { "on-pre-dispatch": "Bash|PowerShell" },
+  "verify-harness": { "on-pre-write": "Write|Edit|MultiEdit|NotebookEdit|apply_patch", "on-pre-shell-py": "Bash|PowerShell|shell|shell_command|exec_command" },
+};
+for (const [name, expected] of Object.entries(MATCHERS)) test(`${name} hooks.json 은 정한 도구에만 걸린다`, () => {
+  const { hooks } = JSON.parse(fs.readFileSync(new URL(`../plugins/${name}/hooks/hooks.json`, import.meta.url), "utf8"));
+  assert.deepEqual(Object.keys(hooks), ["PreToolUse"]);
+  const found = hooks.PreToolUse.map(({ matcher, hooks: [{ command }, ...rest] }) => { assert.equal(rest.length, 0); return [/([\w-]+)\.mjs"$/.exec(command)[1], matcher]; });
+  assert.deepEqual(found, Object.entries(expected));
+});
+
+test("plugin hook manifests register commands with existing handlers", () => {
+  const plugins = new URL("../plugins/", import.meta.url);
+  for (const name of fs.readdirSync(plugins)) {
+    const root = new URL(name + "/", plugins);
+    const dir = new URL("hooks/", root);
+    if (!fs.existsSync(dir)) continue;
+    for (const file of fs.readdirSync(dir).filter(file => file.endsWith(".json"))) {
+      const { hooks } = JSON.parse(fs.readFileSync(new URL(file, dir), "utf8"));
+      assert.ok(Object.keys(hooks).length, name);
+      for (const groups of Object.values(hooks)) {
+        assert.ok(groups.length, name);
+        for (const group of groups) {
+          assert.ok(group.hooks.length, name);
+          for (const { command } of group.hooks) {
+            if (command === "dotskills tmp-clean --auto") continue;
+            const handler = /^node "\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks-handlers\/[\w-]+\.mjs)"$/.exec(command)?.[1];
+            assert.ok(handler && fs.statSync(new URL(handler, root)).isFile(), name);
+          }
+        }
+      }
+    }
+  }
+});

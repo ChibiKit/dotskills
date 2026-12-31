@@ -112,7 +112,7 @@ dotskills install
 | `context-mode` | Stores large command output locally and gives the agent a short summary. Needs the engine |
 | `decision-memory` | Records project decisions and brings the current ones back to the agent |
 | `project-journal` | Keeps findings, dead ends and next steps across sessions |
-| `modular-build` | Maintains a module map and flags oversized files |
+| `modular-build` | Maintains a module map and flags oversized files. See [project cards and PR evals](docs/guide.md) for `guide check` and `map query --with-guide`. |
 | `verify-harness` | Checks that documented commands match the code, and blocks hardcoded secrets |
 | `blind-audit` | Coordinates independent reviews. Inactive until a project opts in |
 | `maintenance` | Removes stale temporary folders and merged worktrees |

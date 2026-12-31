@@ -151,7 +151,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `on-opencode-model-sync.mjs`
 
 ### `plugins/context-mode/tests`
-- 파일: `install.test.mjs`
+- 파일: `hooks.test.mjs`, `install.test.mjs`
 
 ### `plugins/decision-memory/hooks-handlers`
 - 파일: `on-pretool.mjs`, `on-prompt.mjs`, `on-session.mjs`, `on-stop.mjs`
@@ -216,7 +216,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `checklist.mjs`, `journal.mjs`, `worklog.mjs`
 
 ### `plugins/project-journal/tests`
-- 파일: `checklist-kind.test.mjs`, `checklist.test.mjs`, `decisions-inject.test.mjs`, `decisions-installed-layout.test.mjs`, `direct-calls.test.mjs`, `fake-jev.mjs`, `worklog.test.mjs`
+- 파일: `checklist-kind.test.mjs`, `checklist.test.mjs`, `decisions-inject.test.mjs`, `decisions-installed-layout.test.mjs`, `direct-calls.test.mjs`, `fake-jev.mjs`, `hooks.test.mjs`, `worklog.test.mjs`
 
 ### `plugins/verify-harness/hooks-handlers`
 - 파일: `on-pre-shell-py.mjs`, `on-pre-write.mjs`, `on-session-start.mjs`
@@ -229,15 +229,20 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `verify-harness.test.mjs`
 
 ### `scripts`
-- 파일: `cli.mjs`, `codex-trust.mjs`, `dotskills-config.mjs`, `hook-bridge.mjs`, `install.mjs`, `migrate.mjs`, `privacy-gate.mjs`, `protect-marker.mjs`, `push-worktree-cleanup.mjs`, `test-all.mjs`, `worktree-common.mjs`, `worktree-safety.mjs`
+- 파일: `cli.mjs`, `codex-trust.mjs`, `dotskills-config.mjs`, `eval-gate.mjs`, `hook-bridge.mjs`, `install.mjs`, `migrate.mjs`, `privacy-gate.mjs`, `protect-marker.mjs`, `push-worktree-cleanup.mjs`, `test-all.mjs`, `worktree-common.mjs`, `worktree-safety.mjs`
 
 ### `scripts/commands`
-- 파일: `context.mjs`, `doctor.mjs`, `hook-mode.mjs`, `map.mjs`, `migrate.mjs`, `plugins.mjs`, `uninstall.mjs`
+- 파일: `context.mjs`, `doctor.mjs`, `guide.mjs`, `hook-mode.mjs`, `map.mjs`, `migrate.mjs`, `plugins.mjs`, `test-affected.mjs`, `uninstall.mjs`
 - 역할: 하위 명령 하나가 파일 하나다. `scripts/cli.mjs` 는 고른 명령만 불러온다. 정적 import 를 `cli.mjs` 에 더하지 않는다.
 
 ### `scripts/lib`
 - 파일: `codex-homes.mjs`, `codex-launch.mjs`, `codex-sync.mjs`, `context-mode-install.mjs`, `copy-plugins.mjs`, `engine-prebuilt.mjs`, `engine-toolchain.mjs`, `engine.mjs`, `git-exclude.mjs`, `gortex-install.mjs`, `hook-files.mjs`, `host-config-patch.mjs`, `hostless-env.mjs`, `humanizer-ko-install.mjs`, `install-map.mjs`, `legacy-decision-hooks.mjs`, `local-defaults.mjs`, `machine.mjs`, `master-prompt-install.mjs`, `ownership.mjs`, `plugin-hooks-install.mjs`, `privacy-scan.mjs`, `protect-discover.mjs`, `public-manifest.mjs`, `push-cleanup-install.mjs`, `registry.mjs`, `shared-skill.mjs`, `standalone-skill-install.mjs`, `task-observer-install.mjs`, `tier-guard-install.mjs`, `tmp-cleanup.mjs`
 - 역할: 호스트 설정 파일은 `host-config-patch.mjs` 로만 고친다. 설치 한 번에 파일마다 한 번 쓴다. `shared-skill.mjs` 는 큰 스킬을 한 벌만 두고 호스트마다 정션을 만들며, 정션이 안 되면 복사한다.
+
+### `scripts/lib/affected`
+- 파일: `git.mjs`, `graph.mjs`, `js.mjs`, `lex.mjs`, `plan.mjs`, `python.mjs`, `rust.mjs`
+- 역할: `dotskills test-affected` 의 판정. `git.mjs`(변경과 파일 묶음) → `rust.mjs`·`js.mjs`·`python.mjs`(언어마다 의존을 `graph.mjs` 에 넣음) → `plan.mjs`(사유와 고른 시험). `lex.mjs` 는 JS·Python 의 주석과 문자열을 가린다.
+- 규칙: 확신할 수 없으면 전체를 고른다. 새 언어나 설정 파일은 `plan.mjs` 의 공유 설정 목록에도 적는다.
 
 ### `scripts/lib/hooks`
 - 파일: `mode.mjs`, `normalize.mjs`
@@ -250,7 +255,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `impeccable.cmd`
 
 ### `tests`
-- 파일: `atomic-engine-replace.test.mjs`, `cli-lazy.test.mjs`, `cli.test.mjs`, `codex-sync.test.mjs`, `daily-simplify.test.mjs`, `decision-two-tier-hosts.test.mjs`, `dotskills-config.test.mjs`, `dsinst1-tier-engine.test.mjs`, `dsinstfix1-tier-engine.test.mjs`, `dsmp1-master-prompt-install.test.mjs`, `dsto1-task-observer-install.test.mjs`, `engine-install-restore.test.mjs`, `engine-install.test.mjs`, `engine-prebuilt.test.mjs`, `engine-prev.test.mjs`, `engine-test-layout.test.mjs`, `engine-toolchain.test.mjs`, `fake-cargo.cjs`, `gortex-install.test.mjs`, `grok-host.test.mjs`, `hook-golden-contract.test.mjs`, `hook-golden-mode.test.mjs`, `hook-inprocess.test.mjs`, `hook-order.test.mjs`, `host-config-patch.test.mjs`, `impeccable-skill.test.mjs`, `install-preserved-same-version.test.mjs`, `install-sync.test.mjs`, `local-plugin-hooks.test.mjs`, `migrate.test.mjs`, `model-check-discipline.test.mjs`, `module-map-recursive.test.mjs`, `orchestration-compile-defense.test.mjs`, `plugin-disable.test.mjs`, `plugin-hooks-install.test.mjs`, `privacy-gate.test.mjs`, `protect-discover.test.mjs`, `protect-marker.test.mjs`, `push-worktree-cleanup.test.mjs`, `registry.test.mjs`, `shared-skill.test.mjs`, `skill-size.test.mjs`, `tconc1-test-all.test.mjs`, `tmpc1-test-all.test.mjs`, `tmpclean-worktree-parity.test.mjs`
+- 파일: `atomic-engine-replace.test.mjs`, `cli-guidance.test.mjs`, `cli-lazy.test.mjs`, `cli.test.mjs`, `codex-sync.test.mjs`, `daily-simplify.test.mjs`, `decision-two-tier-hosts.test.mjs`, `dotskills-config.test.mjs`, `dsinst1-tier-engine.test.mjs`, `dsinstfix1-tier-engine.test.mjs`, `dsmp1-master-prompt-install.test.mjs`, `dsto1-task-observer-install.test.mjs`, `engine-install-restore.test.mjs`, `engine-install.test.mjs`, `engine-prebuilt.test.mjs`, `engine-prev.test.mjs`, `engine-test-layout.test.mjs`, `engine-toolchain.test.mjs`, `eval-gate-rust.test.mjs`, `eval-gate.test.mjs`, `fake-cargo.cjs`, `gortex-install.test.mjs`, `grok-host.test.mjs`, `guide.test.mjs`, `hook-golden-contract.test.mjs`, `hook-golden-mode.test.mjs`, `hook-inprocess.test.mjs`, `hook-order.test.mjs`, `host-config-patch.test.mjs`, `impeccable-skill.test.mjs`, `install-preserved-same-version.test.mjs`, `install-sync.test.mjs`, `local-plugin-hooks.test.mjs`, `migrate.test.mjs`, `model-check-discipline.test.mjs`, `module-map-recursive.test.mjs`, `orchestration-compile-defense.test.mjs`, `plugin-disable.test.mjs`, `plugin-hooks-install.test.mjs`, `privacy-gate.test.mjs`, `protect-discover.test.mjs`, `protect-marker.test.mjs`, `push-worktree-cleanup.test.mjs`, `registry.test.mjs`, `shared-skill.test.mjs`, `skill-size.test.mjs`, `tconc1-test-all.test.mjs`, `test-affected-imports.test.mjs`, `test-affected-node.test.mjs`, `test-affected.test.mjs`, `tmpc1-test-all.test.mjs`, `tmpclean-worktree-parity.test.mjs`
 
 ### `tests/support`
-- 파일: `count-spawns.cjs`, `fake-codex.mjs`, `fake-engine.mjs`, `hook-sandbox.mjs`
+- 파일: `affected-repo.mjs`, `count-spawns.cjs`, `fake-codex.mjs`, `fake-engine.mjs`, `hook-sandbox.mjs`

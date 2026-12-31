@@ -3,8 +3,12 @@
 const USAGE = `dotskills <command>
 
   install    [--with a,b] [--without c] [--host claude] [--dry-run]
-  map        index | query <keywords...> [--root DIR] [--db FILE]
+  map        index | query <keywords...> [--root DIR] [--db FILE] [--with-guide]
              check [--recursive] [--strict] [--root DIR]
+  guide      init | check [--root DIR]
+  eval-gate  [--base REF] [--head REF] [--dry-run] [--json]
+  test-affected  [--base REF] [--head REF] [--root DIR] [--explain] [--json]
+             고를 시험만 보여 준다. 확신할 수 없으면 전체를 고른다
   enable     <plugin>
   disable    <plugin>
   doctor     [--json] [--discover]
@@ -16,6 +20,9 @@ const USAGE = `dotskills <command>
 const COMMANDS = {
   install: async () => (await import("./install.mjs")).install,
   map: async () => (await import("./commands/map.mjs")).map,
+  guide: async () => (await import("./commands/guide.mjs")).guide,
+  "eval-gate": async () => (await import("./eval-gate.mjs")).evalGate,
+  "test-affected": async () => (await import("./commands/test-affected.mjs")).testAffected,
   enable: async () => (await import("./commands/plugins.mjs")).enable,
   disable: async () => (await import("./commands/plugins.mjs")).disable,
   doctor: async () => (await import("./commands/doctor.mjs")).doctor,

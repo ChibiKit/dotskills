@@ -38,6 +38,26 @@ fn repository_symbols_and_empty_results() {
         out
     };
     map(&["index"]);
+    let plain = map(&["query", "createScanner"]).stdout;
+    let guided = || map(&["query", "createScanner", "--with-guide"]).stdout;
+    assert_eq!(guided(), plain);
+    fs::write(tmp.path().join("GUIDE.md"), "private body").unwrap();
+    let expected = [plain.as_slice(), b"Guide: GUIDE.md\n"].concat();
+    assert_eq!(guided(), expected);
+    assert!(expected.len() <= 512);
+    let js = Command::new("node")
+        .current_dir(tmp.path())
+        .env("DOTSKILLS_ENGINE", env!("CARGO_BIN_EXE_dotskills"))
+        .arg(repo.join("scripts/cli.mjs"))
+        .args(["map", "query", "createScanner", "--with-guide", "--db", "map.sqlite"])
+        .output()
+        .unwrap();
+    assert!(js.status.success(), "{js:?}");
+    assert_eq!(js.stdout, expected);
+    assert_eq!(
+        map(&["query", "createScanner", "--json", "--with-guide"]).stdout,
+        map(&["query", "createScanner", "--json"]).stdout
+    );
     for (file, symbol) in cases {
         let out = map(&["query", symbol]);
         let text = String::from_utf8(out.stdout).unwrap();
@@ -46,7 +66,7 @@ fn repository_symbols_and_empty_results() {
             "{symbol}: {text}"
         );
     }
-    let empty = map(&["query", "noSuchMapSymbol"]);
+    let empty = map(&["query", "noSuchMapSymbol", "--with-guide"]);
     assert!(empty.stdout.is_empty());
     assert!(String::from_utf8(empty.stderr)
         .unwrap()
