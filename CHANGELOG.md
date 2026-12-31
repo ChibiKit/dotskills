@@ -3,6 +3,24 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## [1.46.0] - 2027-01-01
+
+### Added
+- List the tests a change can reach in Rust, JavaScript, TypeScript and Python code with `dotskills test-affected`. It prints the commands and never runs them. `--explain` shows the dependency trail to each test.
+- Select every test when the result would be uncertain: shared configuration changed, the dependency graph cannot be read, a module is loaded by a computed name, or no known test covers a changed file. Revisions that cannot be compared also select every test.
+- Describe a project on one card, `GUIDE.md`, of at most 3 KB. `dotskills guide init` creates it. `dotskills guide check` verifies its size, its five sections and that it holds no private data.
+- Point to the card from search results with `dotskills map query <keywords> --with-guide`.
+- Run only the hook, skill, guide and CLI suites that a pull request needs with `dotskills eval-gate`. A suite that passes no test counts as a failure. `docs/guide.md` has a CI template.
+- Add guidance to `master-prompt` for testing the `Clock`, `Fs`, `Store` and `Http` boundaries with in-memory adapters, keeping contract tests against the real ones, and shrinking and replaying failures with `--replay`.
+
+### Changed
+- Test the `context-mode` and `project-journal` hooks directly, because these hooks hide their own errors.
+
+### Fixed
+- Detect home folders written as Git Bash, Cygwin or WSL paths in the privacy scan.
+
+Run `dotskills install` after updating.
+
 ## [1.45.0] - 2027-01-01
 
 ### Added
