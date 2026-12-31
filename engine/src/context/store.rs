@@ -1,13 +1,18 @@
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_CHUNK_BYTES: usize = 2048;
 const DEFAULT_CHUNK_LINES: usize = 40;
 const AUTO_PRUNE_INTERVAL: i64 = 25;
 const WAL_AUTO_CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
+/// 정기 정리 한 번에 파일에서 떼어 내는 빈 쪽 수.
+const VACUUM_PAGES: u32 = 200;
+const BUSY_TIMEOUT: Duration = Duration::from_millis(2000);
+/// WAL 을 비우려고 다른 연결의 읽기를 기다리는 시간. 못 비우면 다음 쓰기가 다시 하므로 훅을 오래 붙잡지 않는다.
+const CHECKPOINT_WAIT: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone)]
 pub struct StoreResult {
@@ -15,6 +20,8 @@ pub struct StoreResult {
     pub orig_bytes: usize,
     pub orig_lines: usize,
     pub chunk_count: usize,
+    /// 이 호출이 저장했고 DB 에 남아 있다. 아니면 `run_id` 로 원문을 찾을 수 없거나 같은 요약이 이미 나갔다.
+    pub kept: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -63,6 +70,7 @@ pub fn open_db(db_path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(db_path)?;
     conn.execute_batch(
         "
+        PRAGMA auto_vacuum = INCREMENTAL;
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = NORMAL;
         PRAGMA busy_timeout = 2000;
@@ -78,7 +86,8 @@ pub fn open_db(db_path: &Path) -> rusqlite::Result<Connection> {
             orig_lines INTEGER NOT NULL,
             saved_bytes INTEGER NOT NULL DEFAULT 0,
             chunk_count INTEGER NOT NULL DEFAULT 0,
-            replaced INTEGER NOT NULL DEFAULT 0
+            replaced INTEGER NOT NULL DEFAULT 0,
+            last_used_at INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS idx_runs_created_at ON runs(created_at);
         CREATE TABLE IF NOT EXISTS chunks (
@@ -90,31 +99,58 @@ pub fn open_db(db_path: &Path) -> rusqlite::Result<Connection> {
             content TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_chunks_run_id ON chunks(run_id);
-        CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
-            run_id UNINDEXED,
-            chunk_idx UNINDEXED,
-            content,
-            tokenize='unicode61'
-        );
         ",
     )?;
-    add_replaced_column(&conn)?;
+    // `replaced`: 1.39.3 이하는 요약을 덧붙이기만 한 실행도 `saved_bytes`에 적었고 나중에 구분할 수 없으므로,
+    // 기존 행은 0으로 두어 절감 통계에서만 뺀다.
+    add_runs_column(&conn, "replaced")?;
+    add_runs_column(&conn, "last_used_at")?;
+    ensure_external_index(&conn)?;
     Ok(conn)
 }
 
-/// 1.39.3 이하가 만든 DB에 `replaced` 열을 더한다.
-///
-/// 그때는 요약을 덧붙이기만 한 실행도 `saved_bytes`에 적었고 나중에 구분할 수 없으므로,
-/// 기존 행은 0으로 두어 절감 통계에서만 뺀다.
-fn add_replaced_column(conn: &Connection) -> rusqlite::Result<()> {
+fn has_external_index(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.prepare("SELECT 1 FROM sqlite_master WHERE name = 'chunks_fts' AND sql LIKE '%content=''chunks''%'")?
+        .exists([])
+}
+
+/// 색인이 본문을 따로 복사하지 않고 `chunks`를 읽게 한다. 옛 색인은 지우고 `chunks`에서 다시 만들므로 잃는 글이 없다.
+/// 열 이름은 옛 엔진의 INSERT와 DELETE가 그대로 돌도록 유지한다.
+fn ensure_external_index(conn: &Connection) -> rusqlite::Result<()> {
+    if has_external_index(conn)? {
+        return Ok(());
+    }
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    // 잠금을 기다리는 동안 다른 훅 프로세스가 먼저 옮겼을 수 있다.
+    if !has_external_index(&tx)? {
+        tx.execute_batch(
+            "
+            DROP TABLE IF EXISTS chunks_fts;
+            CREATE VIRTUAL TABLE chunks_fts USING fts5(
+                run_id UNINDEXED,
+                chunk_idx UNINDEXED,
+                content,
+                content='chunks',
+                content_rowid='id',
+                tokenize='unicode61'
+            );
+            INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild');
+            ",
+        )?;
+    }
+    tx.commit()
+}
+
+/// 옛 엔진이 만든 `runs`에 기본값이 0인 정수 열을 더한다.
+fn add_runs_column(conn: &Connection, name: &str) -> rusqlite::Result<()> {
     let exists = || {
-        conn.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'replaced'")?
-            .exists([])
+        conn.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name = ?1")?
+            .exists([name])
     };
     if exists()? {
         return Ok(());
     }
-    match conn.execute_batch("ALTER TABLE runs ADD COLUMN replaced INTEGER NOT NULL DEFAULT 0") {
+    match conn.execute_batch(&format!("ALTER TABLE runs ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")) {
         // 다른 훅 프로세스가 먼저 추가했다.
         Err(_) if exists()? => Ok(()),
         result => result,
@@ -151,6 +187,16 @@ pub fn chunk_text(text: &str) -> Vec<(i64, i64, String)> {
     chunks
 }
 
+/// 도구 호출 하나의 같은 결과면 언제나 같은 번호. 훅이 두 곳에 등록돼 함께 돌아도 한 번만 저장된다.
+pub fn call_run_id(session_id: &str, tool_use_id: &str, text: &str) -> String {
+    let mut hasher = Sha256::new();
+    for part in [session_id, tool_use_id, text] {
+        hasher.update(part.len().to_le_bytes());
+        hasher.update(part.as_bytes());
+    }
+    run_id_of(hasher)
+}
+
 pub fn new_run_id(tool_name: &str, command_or_target: &str, text: &str) -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -163,6 +209,10 @@ pub fn new_run_id(tool_name: &str, command_or_target: &str, text: &str) -> Strin
     let sample_end = floor_char_boundary(text, 512);
     hasher.update(&text.as_bytes()[..sample_end]);
     hasher.update(text.len().to_le_bytes());
+    run_id_of(hasher)
+}
+
+fn run_id_of(hasher: Sha256) -> String {
     let digest = hasher.finalize();
     format!(
         "r_{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
@@ -195,6 +245,19 @@ pub fn store_output(
     saved_bytes: Option<usize>,
     max_age_hours: i64,
 ) -> rusqlite::Result<StoreResult> {
+    // 원문만으로 상한을 넘으면 담을 수 없다. 자리를 만들려고 다른 실행을 지우지는 않지만, DB 가 이미 상한을 넘었으면 줄인다.
+    if raw_output.len() as u64 >= super::resolve_max_db_bytes() {
+        if db_path.exists() {
+            maybe_maintain(&open_db(db_path)?, db_path, now_epoch_secs(), max_age_hours);
+        }
+        return Ok(StoreResult {
+            run_id: run_id.to_string(),
+            orig_bytes: raw_output.len(),
+            orig_lines: raw_output.lines().count().max(1),
+            chunk_count: 0,
+            kept: false,
+        });
+    }
     let mut conn = open_db(db_path)?;
     let now = now_epoch_secs();
     let run_id = run_id.to_string();
@@ -203,9 +266,9 @@ pub fn store_output(
     let chunks = chunk_text(raw_output);
     let chunk_count = chunks.len();
 
-    let tx = conn.transaction()?;
-    tx.execute(
-        "INSERT OR REPLACE INTO runs (run_id, created_at, host, tool_name, command_or_target, cwd, session_id, orig_bytes, orig_lines, saved_bytes, chunk_count, replaced)
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let added = tx.execute(
+        "INSERT OR IGNORE INTO runs (run_id, created_at, host, tool_name, command_or_target, cwd, session_id, orig_bytes, orig_lines, saved_bytes, chunk_count, replaced)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             run_id,
@@ -223,27 +286,29 @@ pub fn store_output(
         ],
     )?;
 
-    {
+    if added > 0 {
         let mut stmt_chunk = tx.prepare(
             "INSERT INTO chunks (run_id, chunk_idx, line_start, line_end, content) VALUES (?1, ?2, ?3, ?4, ?5)",
         )?;
         let mut stmt_fts = tx.prepare(
-            "INSERT INTO chunks_fts (run_id, chunk_idx, content) VALUES (?1, ?2, ?3)",
+            "INSERT INTO chunks_fts (rowid, run_id, chunk_idx, content) VALUES (?1, ?2, ?3, ?4)",
         )?;
         for (idx, (ls, le, content)) in chunks.iter().enumerate() {
             stmt_chunk.execute(params![run_id, idx as i64, *ls, *le, content])?;
-            stmt_fts.execute(params![run_id, idx as i64, content])?;
+            stmt_fts.execute(params![tx.last_insert_rowid(), run_id, idx as i64, content])?;
         }
     }
     tx.commit()?;
 
     maybe_maintain(&conn, db_path, now, max_age_hours);
+    let kept = added > 0 && conn.prepare("SELECT 1 FROM runs WHERE run_id = ?1")?.exists([&run_id])?;
 
     Ok(StoreResult {
         run_id,
         orig_bytes,
         orig_lines,
         chunk_count,
+        kept,
     })
 }
 
@@ -256,11 +321,130 @@ fn maybe_maintain(conn: &Connection, db_path: &Path, now: i64, max_age_hours: i6
         .map(|m| m.len())
         .unwrap_or(0);
 
-    if (run_count > 0 && run_count % AUTO_PRUNE_INTERVAL == 0) || wal_size > WAL_AUTO_CHECKPOINT_BYTES {
-        let cutoff = now - max_age_hours.max(1) * 3600;
-        let _ = delete_older_than(conn, cutoff);
-        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    let max_db_bytes = super::resolve_max_db_bytes();
+
+    if (run_count > 0 && run_count % AUTO_PRUNE_INTERVAL == 0)
+        || wal_size > WAL_AUTO_CHECKPOINT_BYTES
+        || Pages::read(conn).is_ok_and(|pages| pages.file_bytes() > max_db_bytes)
+        // 읽는 연결이 막아 쪽수만 줄고 파일은 그대로일 수 있다.
+        || db_path.metadata().is_ok_and(|file| file.len() > max_db_bytes)
+    {
+        let _ = delete_older_than(conn, now - max_age_hours.max(1) * 3600);
+        let _ = shrink_to(conn, max_db_bytes);
+        let _ = checkpoint(conn);
     }
+}
+
+/// WAL 을 파일에 옮기고 비운다. 이때 줄어든 쪽수만큼 파일도 짧아진다. 읽는 연결이 있으면 일부만 하고 넘어간다.
+fn checkpoint(conn: &Connection) -> rusqlite::Result<()> {
+    conn.busy_timeout(CHECKPOINT_WAIT)?;
+    let done = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    done
+}
+
+struct Pages {
+    size: u64,
+    total: u64,
+    free: u64,
+}
+
+impl Pages {
+    fn read(conn: &Connection) -> rusqlite::Result<Self> {
+        let pragma = |name: &str| {
+            conn.query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, i64>(0))
+                .map(|n| n as u64)
+        };
+        Ok(Self {
+            size: pragma("page_size")?,
+            total: pragma("page_count")?,
+            free: pragma("freelist_count")?,
+        })
+    }
+
+    fn file_bytes(&self) -> u64 {
+        self.total * self.size
+    }
+
+    fn live_bytes(&self) -> u64 {
+        (self.total - self.free) * self.size
+    }
+}
+
+/// 나이와 크기 상한을 지금 적용하고 WAL을 비운다.
+pub fn enforce_limits(conn: &Connection, max_age_hours: i64, max_db_bytes: u64) -> rusqlite::Result<()> {
+    delete_older_than(conn, now_epoch_secs() - max_age_hours.max(1) * 3600)?;
+    shrink_to(conn, max_db_bytes)?;
+    checkpoint(conn)
+}
+
+/// 파일이 상한을 넘으면 상한 안에 들 때까지 오래 쓰지 않은 실행을 지우고 빈 쪽을 모두 떼어 낸다. 넘지 않으면 조금만 떼어 낸다.
+fn shrink_to(conn: &Connection, max_db_bytes: u64) -> rusqlite::Result<()> {
+    if Pages::read(conn)?.file_bytes() <= max_db_bytes {
+        return release_free_pages(conn, VACUUM_PAGES);
+    }
+    // 상한의 80%까지 줄여, 상한에 닿은 뒤에도 저장할 때마다 지우지 않게 한다.
+    let target = max_db_bytes / 5 * 4;
+    // 색인이 차지하는 몫은 글마다 달라 한 번에 맞출 수 없다. 지울 때마다 실제 크기를 다시 잰다.
+    loop {
+        let live = Pages::read(conn)?.live_bytes();
+        if live <= target || drop_oldest(conn, target as f64 / live as f64)? == 0 {
+            break;
+        }
+    }
+    release_free_pages(conn, 0)?;
+    // 가장 새 실행은 요약이 가리키고 있어 80%를 넘어도 남기지만, 혼자 상한을 넘으면 남기지 않는다.
+    if Pages::read(conn)?.file_bytes() > max_db_bytes {
+        // 어느 실행에도 딸리지 않은 조각이 자리를 차지했을 수도 있으므로 표를 통째로 비운다.
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch("INSERT INTO chunks_fts(chunks_fts) VALUES ('delete-all'); DELETE FROM chunks; DELETE FROM runs;")?;
+        tx.commit()?;
+        release_free_pages(conn, 0)?;
+    }
+    Ok(())
+}
+
+/// 최근에 쓴 것부터 `share` 만큼만 남긴다. 가장 새 실행은 남기고, 지울 것이 더 있으면 적어도 하나는 지운다. 지운 건수를 돌려준다.
+fn drop_oldest(conn: &Connection, share: f64) -> rusqlite::Result<usize> {
+    // 원문이 아주 작은 실행도 행과 색인만큼은 차지한다.
+    const WEIGHT: &str = "orig_bytes + 128 * (chunk_count + 1)";
+    let stored: i64 = conn.query_row(&format!("SELECT COALESCE(SUM({WEIGHT}), 0) FROM runs"), [], |r| r.get(0))?;
+    let (deleted, _) = delete_runs(
+        conn,
+        &format!(
+            "SELECT run_id FROM (
+                SELECT run_id, SUM({WEIGHT}) OVER recent AS kept, ROW_NUMBER() OVER recent AS place, COUNT(*) OVER () AS total
+                FROM runs
+                WINDOW recent AS (ORDER BY MAX(created_at, last_used_at) DESC, rowid DESC ROWS UNBOUNDED PRECEDING)
+            ) WHERE place > 1 AND (kept > ?1 OR place = total)"
+        ),
+        (stored as f64 * share) as i64,
+    )?;
+    if deleted > 0 {
+        merge_index(conn)?;
+    }
+    Ok(deleted)
+}
+
+/// 지운 글의 색인은 병합해야 자리가 빈다.
+fn merge_index(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('optimize')", [])?;
+    Ok(())
+}
+
+/// 빈 쪽을 파일 끝에서 떼어 낸다. `limit`이 0이면 모두 떼어 낸다.
+fn release_free_pages(conn: &Connection, limit: u32) -> rusqlite::Result<()> {
+    const INCREMENTAL: i64 = 2;
+    let mode: i64 = conn.query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
+    if mode != INCREMENTAL {
+        // 옛 DB는 파일을 한 번 다시 써야 방식이 바뀐다.
+        return conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+    }
+    // 한 행에 한 쪽씩 비우므로 끝까지 읽어야 한다.
+    let mut stmt = conn.prepare(&format!("PRAGMA incremental_vacuum({limit})"))?;
+    let mut rows = stmt.query([])?;
+    while rows.next()?.is_some() {}
+    Ok(())
 }
 
 fn sanitize_fts_query(raw: &str) -> String {
@@ -300,13 +484,13 @@ pub fn search(
 
     let mut hits = Vec::new();
     let sql_with_run = "
-        SELECT f.run_id, f.chunk_idx, c.line_start, c.line_end, r.tool_name, r.command_or_target, r.created_at,
+        SELECT c.run_id, c.chunk_idx, c.line_start, c.line_end, r.tool_name, r.command_or_target, r.created_at,
                bm25(chunks_fts) AS score,
                snippet(chunks_fts, 2, '[', ']', '...', 24) AS snip
         FROM chunks_fts f
-        JOIN chunks c ON c.run_id = f.run_id AND c.chunk_idx = f.chunk_idx
-        JOIN runs r ON r.run_id = f.run_id
-        WHERE chunks_fts MATCH ?1 AND (?2 IS NULL OR f.run_id = ?2)
+        JOIN chunks c ON c.id = f.rowid
+        JOIN runs r ON r.run_id = c.run_id
+        WHERE chunks_fts MATCH ?1 AND (?2 IS NULL OR c.run_id = ?2)
         ORDER BY score ASC
         LIMIT ?3
     ";
@@ -363,6 +547,15 @@ pub fn search(
         }
     }
 
+    // 찾아본 실행은 상한 정리에서 늦게 지운다. 적지 못해도 검색 결과는 그대로 준다.
+    let now = now_epoch_secs();
+    for hit in &hits {
+        let _ = conn.execute(
+            "UPDATE runs SET last_used_at = ?1 WHERE run_id = ?2 AND last_used_at < ?1",
+            params![now, hit.run_id],
+        );
+    }
+
     Ok(hits)
 }
 
@@ -402,19 +595,20 @@ pub fn stats(db_path: &Path) -> rusqlite::Result<ContextStats> {
 }
 
 fn delete_older_than(conn: &Connection, cutoff_epoch: i64) -> rusqlite::Result<(usize, usize)> {
-    let deleted_fts = conn.execute(
-        "DELETE FROM chunks_fts WHERE run_id IN (SELECT run_id FROM runs WHERE created_at < ?1)",
-        params![cutoff_epoch],
+    delete_runs(conn, "SELECT run_id FROM runs WHERE created_at < ?1", cutoff_epoch)
+}
+
+/// `selected`는 지울 run_id를 고르는 질의고 `?1`에 `param`을 받는다.
+/// 색인은 `chunks`의 본문을 읽어야 지울 수 있으므로 먼저 지운다.
+fn delete_runs(conn: &Connection, selected: &str, param: i64) -> rusqlite::Result<(usize, usize)> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        &format!("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE run_id IN ({selected}))"),
+        [param],
     )?;
-    let deleted_chunks = conn.execute(
-        "DELETE FROM chunks WHERE run_id IN (SELECT run_id FROM runs WHERE created_at < ?1)",
-        params![cutoff_epoch],
-    )?;
-    let deleted_runs = conn.execute(
-        "DELETE FROM runs WHERE created_at < ?1",
-        params![cutoff_epoch],
-    )?;
-    let _ = deleted_fts;
+    let deleted_chunks = tx.execute(&format!("DELETE FROM chunks WHERE run_id IN ({selected})"), [param])?;
+    let deleted_runs = tx.execute(&format!("DELETE FROM runs WHERE run_id IN ({selected})"), [param])?;
+    tx.commit()?;
     Ok((deleted_runs, deleted_chunks))
 }
 
@@ -433,7 +627,8 @@ pub fn prune_at(db_path: &Path, max_age_hours: i64, now_secs: i64) -> rusqlite::
     let conn = open_db(db_path)?;
     let cutoff = now_secs - max_age_hours.max(0) * 3600;
     let (deleted_runs, deleted_chunks) = delete_older_than(&conn, cutoff)?;
-    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+    shrink_to(&conn, super::resolve_max_db_bytes())?;
+    checkpoint(&conn)?;
     let wal_bytes_after = wal_file_path(db_path).metadata().map(|m| m.len()).unwrap_or(0);
     Ok(PruneResult {
         deleted_runs,

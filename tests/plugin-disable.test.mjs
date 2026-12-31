@@ -191,6 +191,8 @@ test("Codex 홈이 둘이면 설치 한 번으로 둘 다 플러그인과 훅 �
   env.CODEX_HOME = account;
   // session-workflow 는 공개판에 들어 있지 않다.
   const want = ["jev", "maintenance", "session-workflow"].filter((name) => fs.existsSync(path.join(ROOT, "plugins", name)));
+  // 세션 시작만 있는 플러그인은 스스로 등록하는 훅이 없어 신뢰할 것도 없다.
+  const hooked = want.filter((name) => fs.existsSync(path.join(ROOT, "plugins", name, "hooks", "hooks.json")));
   const state = (dir) => {
     const toml = read(path.join(dir, "config.toml")), hooks = read(path.join(dir, "hooks.json"));
     return {
@@ -203,7 +205,7 @@ test("Codex 홈이 둘이면 설치 한 번으로 둘 다 플러그인과 훅 �
   const out = cli("install");
   const first = [codex, account].map(state);
   assert.deepEqual(first[0], first[1], out);
-  assert.deepEqual([first[0].plugins, first[0].trusted], [want, want], out);
+  assert.deepEqual([first[0].plugins, first[0].trusted], [want, hooked], out);
   assert.ok(first[0].userTrust > 0, "이번에 더한 hooks.json 의 가드 훅도 같은 설치에서 신뢰한다");
   assert.ok(first[0].hooks.includes("push-worktree-cleanup.mjs"));
   const settled = [codex, account].map((dir) => read(path.join(dir, "config.toml")) + read(path.join(dir, "hooks.json")));

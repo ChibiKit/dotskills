@@ -209,7 +209,7 @@ function hookPlaces(name, { home, env }) {
     ...({
       "decision-memory": [path.join(dotskillsHome({ home, env }), "decision-memory") + path.sep],
       "maintenance": ["push-worktree-cleanup.mjs", "secreview-worktree-cleanup.mjs"].map((file) => path.join(claudeHooks, file)),
-      "context-mode": [path.join(home, ".dotskills", "hooks", "context-mode-post-tool.mjs")],
+      "context-mode": [path.join(home, ".dotskills", "hooks", "context-mode-post-tool.mjs"), `${path.join(dotskillsHome({ home, env }), "bin", process.platform === "win32" ? "dotskills.exe" : "dotskills")} context hook`],
     }[name] ?? []),
   ];
 }

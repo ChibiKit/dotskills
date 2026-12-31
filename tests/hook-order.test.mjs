@@ -31,6 +31,9 @@ test("어떤 순서로 등록돼 있어도 다시 설치하면 신뢰한 자리�
   };
   try {
     fs.mkdirSync(codex);
+    const engine = path.join(home, ".dotskills", "bin", process.platform === "win32" ? "dotskills.exe" : "dotskills");
+    fs.mkdirSync(path.dirname(engine), { recursive: true });
+    fs.writeFileSync(engine, "");
     write({});
     install();
     const fresh = read();

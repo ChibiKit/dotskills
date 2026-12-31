@@ -102,9 +102,8 @@ function benchContext(engine) {
     hook_event_name: "PostToolUse", session_id: `bench-${i}`, cwd: home, tool_name: "Bash", tool_input: { command },
     tool_response: { stdout: text, stderr: "", interrupted: false, isImage: false },
   });
-  // 호스트가 실제로 부르는 Node 훅을 거쳐 엔진까지 잰다.
-  const handler = path.join(ROOT, "plugins", "context-mode", "hooks-handlers", "on-post-tool.mjs");
-  const hook = (sample, i) => run(process.execPath, [handler, "--host", "claude"], { input: payload(sample, i), extra: { DOTSKILLS_ENGINE: engine } });
+  // 호스트가 부르는 명령 그대로다.
+  const hook = (sample, i) => run(engine, ["context", "hook", "--host", "claude"], { input: payload(sample, i) });
   const samples = [testLog(), buildLog(), apiJson()].map((sample) => {
     const summary = JSON.parse(hook(sample).stdout).hookSpecificOutput?.updatedToolOutput?.stdout ?? sample.text;
     check(`context-mode 요약이 오류를 남김: ${sample.name}`, sample.keep.every((line) => summary.includes(line)));

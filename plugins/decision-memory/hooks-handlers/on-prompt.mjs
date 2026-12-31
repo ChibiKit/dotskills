@@ -1,10 +1,10 @@
 // 매 프롬프트: 관련된 결정과 새로 생긴 충돌을 싣고, 이 발화의 신호와 기록 기준점을 남겨 on-stop 이 기록 여부를 DB 로 확인하게 한다.
 import { checkDecisions, conflictKeys, renderConflicts } from '../lib/conflicts.mjs';
-import { context, hash, isText, readState, runHook, withStore, writeState } from '../lib/hook.mjs';
+import { context, hash, isText, readState, defineHook, withStore, writeState } from '../lib/hook.mjs';
 import { recordKey, relatedRecords, renderRelated } from '../lib/related.mjs';
 import { isAutomatic, signalOf, userText } from '../lib/signals.mjs';
 
-await runHook(async ({ input, cwd, session, agent }) => {
+export const handle = defineHook(import.meta.url, async ({ input, cwd, session, agent }) => {
   const { prompt } = input;
   if (!isText(prompt) || isAutomatic(prompt)) return null;
   const found = await withStore(cwd, store => {

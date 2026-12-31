@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "dotskills tmp-clean --auto",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

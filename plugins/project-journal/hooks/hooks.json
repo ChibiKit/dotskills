@@ -12,18 +12,6 @@
         ]
       }
     ],
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-session-start.mjs\"",
-            "timeout": 15,
-            "statusMessage": "기록 복원"
-          }
-        ]
-      }
-    ],
     "Stop": [
       {
         "hooks": [

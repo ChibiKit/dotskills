@@ -14,32 +14,12 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { decisionBrief, startDecisionBackup } from "../lib/decision-cli.mjs";
+import { checklistBlock } from "../scripts/checklist.mjs";
+import * as journal from "../scripts/journal.mjs";
+import { checkAgentMemory } from "../scripts/worklog.mjs";
 
-const quiet = () => { try { process.stdout.write(JSON.stringify({ suppressOutput: true })); } catch {} process.exit(0); };
-process.on("uncaughtException", quiet);
-
-let raw = "";
-try { raw = await new Promise(r => { let s = ""; process.stdin.on("data", c => s += c); process.stdin.on("end", () => r(s)); process.stdin.on("error", () => r("")); }); } catch { quiet(); }
-
-let inp = {};
-try { inp = JSON.parse(raw) || {}; } catch { inp = {}; }
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-
-if (inp.hook_event_name === "SessionStart" && process.env.DUALTRACK_CODEX !== "1") startDecisionBackup();
-// 각 에이전트(Claude·Codex·Agy·OpenCode)의 내장 메모리가 켜져 있으면 조용히 끈다.
-try {
-  const wl = await import(pathToFileURL(path.join(here, "..", "scripts", "worklog.mjs")).href);
-  wl.checkAgentMemory?.({ fix: true });
-} catch { /* 메모리 점검 실패는 세션 시작을 막지 않는다 */ }
-
-let mod;
-try { mod = await import(pathToFileURL(path.join(here, "..", "scripts", "journal.mjs")).href); } catch { quiet(); }
-if (typeof mod.findRoot !== "function") quiet();
-
-const cwd = typeof inp.cwd === "string" ? inp.cwd : process.cwd();
 function isBlindWorkerDir(dir) {
   if (String(process.env.BLIND_AUDIT_WORKER ?? "").trim() === "1") return true;
   let cur = path.resolve(dir || process.cwd());
@@ -59,22 +39,29 @@ function isBlindWorkerDir(dir) {
   const base = path.basename(path.resolve(dir || process.cwd()));
   return pats.some(p => p && new RegExp(`^${String(p).replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i").test(base));
 }
-if (isBlindWorkerDir(cwd)) quiet();
+const attempt = (run) => { try { return run(); } catch { return null; } };
 
-let block = null;
-try { block = mod.contextBlock(mod.paths(mod.findRoot(cwd))); } catch { block = null; }
+/** 넣을 글이 없으면 null. briefed 는 결정 요약을 같은 실행의 decision-memory 가 이미 낸다는 뜻이다. hook-bridge 는 이 함수를 직접 부른다. */
+export function handle(inp, { briefed = false } = {}) {
+  if (inp?.hook_event_name === "SessionStart" && process.env.DUALTRACK_CODEX !== "1") startDecisionBackup();
+  // 각 에이전트(Claude·Codex·Agy·OpenCode)의 내장 메모리가 켜져 있으면 조용히 끈다.
+  attempt(() => checkAgentMemory({ fix: true }));
 
-// 저장소 루트에 CHECKLIST.md 가 있으면 짧은 요약(진행 중·막힘·다음 실행 가능)을 덧붙인다.
-let checklist = null;
-try {
-  const cl = await import(pathToFileURL(path.join(here, "..", "scripts", "checklist.mjs")).href);
-  checklist = cl.checklistBlock(cwd);
-} catch { checklist = null; }
+  const cwd = typeof inp?.cwd === "string" ? inp.cwd : process.cwd();
+  if (isBlindWorkerDir(cwd)) return null;
+  const block = [
+    attempt(() => journal.contextBlock(journal.paths(journal.findRoot(cwd)))),
+    // 저장소 루트에 CHECKLIST.md 가 있으면 짧은 요약(진행 중·막힘·다음 실행 가능)을 덧붙인다.
+    attempt(() => checklistBlock(cwd)),
+    briefed ? null : decisionBrief(cwd),
+  ].filter(Boolean).join("\n\n");
+  return block ? { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: block }, suppressOutput: true } : null;
+}
 
-block = [block, checklist, decisionBrief(cwd)].filter(Boolean).join("\n\n");
-if (!block) quiet();
-
-process.stdout.write(JSON.stringify({
-  hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: block },
-  suppressOutput: true,
-}));
+const isMain = () => { try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return false; } };
+if (isMain()) {
+  let input = {}, output = null;
+  try { input = JSON.parse(fs.readFileSync(0, "utf8")) || {}; } catch { /* 입력을 못 읽어도 지금 폴더의 기록은 싣는다. */ }
+  try { output = await handle(input); } catch { /* 훅 오류로 세션 시작을 막지 않는다. */ }
+  process.stdout.write(JSON.stringify(output ?? { suppressOutput: true }));
+}

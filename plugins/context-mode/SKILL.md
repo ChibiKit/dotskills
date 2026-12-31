@@ -45,6 +45,7 @@ Grok CLI에서도 셸과 웹 페치만 다루고, 파일 읽기·diff 명령, �
 | 변수 | 기본값 | 의미 |
 | --- | --- | --- |
 | `DOTSKILLS_CONTEXT_CAP_BYTES` | `8192` | 압축을 트리거하는 출력 바이트 임계(Claude Code는 초과, 다른 호스트는 이상) |
+| `DOTSKILLS_CONTEXT_MAX_DB_BYTES` | `20971520` | `context.db` 상한. 넘으면 오래 쓰지 않은 실행부터 상한의 80%까지 지웁니다. 혼자 상한을 넘는 결과는 저장하지 않고 원문을 그대로 둡니다 |
 | `DOTSKILLS_CONTEXT_JSON_SAMPLE` | `2` | JSON 배열 앞/뒤 대표 샘플 개수(각 방향) |
 | `DOTSKILLS_CONTEXT_MAX_ANOMALIES` | `50` | 보존할 최대 이상치 항목 수 |
 | `DOTSKILLS_CONTEXT_MIN_ARRAY` | `8` | JSON SmartCrusher를 켜는 최소 배열 길이 |

@@ -16,12 +16,13 @@ import {
   upsertBlock,
   upsertCommonBlocks,
   removeHeadingSection,
-  stripFrontmatter,
 } from "../scripts/lib/master-prompt-install.mjs";
+import { findHardcoding } from "../plugins/verify-harness/scripts/hardcode-check.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TMP = process.env.DOTSKILLS_TEST_TMP || os.tmpdir();
 const SKILL_SRC = path.join(ROOT, "skills", "master-prompt", "SKILL.md");
+const PROTOCOL = path.join(ROOT, "skills", "master-prompt", "references", "protocol.md");
 const BEGIN = "<!-- BEGIN dotskills-master-principles -->";
 const END = "<!-- END dotskills-master-principles -->";
 
@@ -53,13 +54,13 @@ const skillDirs = home => ({
 const webFile = home => path.join(home, ".dotskills", "MASTER_PROMPT.md");
 const run = home => installMasterPrompt({ root: ROOT, home, env: {}, dry: false });
 
-test("원본 SKILL.md 가 있고 frontmatter + 영문 정본 본문을 담는다", () => {
+test("원본 SKILL.md 는 frontmatter 와 색인이고 영문 정본은 references/protocol.md 에 있다", () => {
   assert.ok(fs.existsSync(SKILL_SRC), SKILL_SRC);
   const text = fs.readFileSync(SKILL_SRC, "utf8");
   assert.ok(text.startsWith("---"), "frontmatter 없음");
   assert.match(text, /^name:\s*master-prompt$/m);
-  const body = stripFrontmatter(text);
-  assert.ok(body.startsWith("# the master prompt"), body.slice(0, 40));
+  assert.match(text, /\]\(references\/protocol\.md\) in full/);
+  assert.ok(fs.readFileSync(PROTOCOL, "utf8").startsWith("# the master prompt"));
 });
 
 test("upsertPrinciplesBlock: 빈 입력엔 블록만, 기존 내용엔 최상단에 붙인다", () => {
@@ -112,7 +113,7 @@ test("1층: 다섯 호스트에 같은 핵심 원칙과 최소 해법·검증·�
 });
 
 test("master-prompt: compile-time defense guidance covers Rust and TypeScript", () => {
-  const text = fs.readFileSync(SKILL_SRC, "utf8");
+  const text = fs.readFileSync(PROTOCOL, "utf8");
   assert.match(text, /make illegal states unrepresentable: even for small changes, encode invariants in the type system so invalid states fail to compile/i);
   assert.match(text, /in Rust, use newtypes.*typestate.*exhaustive `match` without wildcard `_`.*`#\[must_use\]`.*`proptest`/);
   assert.match(text, /in TypeScript, use branded types.*discriminated unions.*`never` checks for exhaustiveness/);
@@ -140,11 +141,10 @@ test("2층: 5개 호스트에 master-prompt 스킬이 원본과 같게 배치된
   assert.equal(res.ok, true, res.notes.join("\n"));
   const hosts = new Set(res.skill.targets.map(t => t.host));
   for (const h of ["claude", "codex", "antigravity", "opencode", "grok"]) assert.ok(hosts.has(h), `호스트 누락: ${h}`);
-  const src = fs.readFileSync(SKILL_SRC);
-  for (const [host, d] of Object.entries(skillDirs(home))) {
-    const dst = path.join(d, "SKILL.md");
+  for (const [host, d] of Object.entries(skillDirs(home))) for (const [src, rel] of [[SKILL_SRC, "SKILL.md"], [PROTOCOL, "references/protocol.md"]]) {
+    const dst = path.join(d, rel);
     assert.ok(fs.existsSync(dst), `${host} ${dst} 없음`);
-    assert.ok(fs.readFileSync(dst).equals(src), `${host} 내용 불일치`);
+    assert.ok(fs.readFileSync(dst).equals(fs.readFileSync(src)), `${host} 내용 불일치`);
   }
 });
 
@@ -153,8 +153,7 @@ test("웹 복붙본: MASTER_PROMPT.md 가 frontmatter 없는 영문 정본과 �
   run(home);
   const wf = webFile(home);
   assert.ok(fs.existsSync(wf), wf);
-  const expected = stripFrontmatter(fs.readFileSync(SKILL_SRC, "utf8"));
-  assert.equal(fs.readFileSync(wf, "utf8"), expected);
+  assert.equal(fs.readFileSync(wf, "utf8"), fs.readFileSync(PROTOCOL, "utf8"));
   assert.ok(!fs.readFileSync(wf, "utf8").startsWith("---"), "웹 복붙본에 frontmatter 가 남음");
 });
 
@@ -191,6 +190,22 @@ test("공통 블록: 보안·기억 블록이 5개 호스트 전역 파일에 �
     // 보안 블록은 원칙 블록(principles) 뒤에 온다.
     assert.ok(text.indexOf(SEC_BEGIN) > text.indexOf(END), `보안 블록이 원칙 블록보다 앞: ${file}`);
   }
+});
+
+test("쓰기 훅은 문서·테스트·주석을 보지 않으므로 하드코딩 규칙은 언제나 상시 지시문에 남고, 줄였던 판도 되돌린다", () => {
+  // 훅의 빈틈. 여기를 막는 것은 상시 규칙뿐이다.
+  const secret = `const k = "${"sk-" + "a".repeat(24)}";`;
+  assert.equal(findHardcoding("src/a.mjs", secret).length, 1);
+  for (const [file, text] of [["docs/a.md", secret], ["tests/a.mjs", secret], ["src/a.mjs", `// ${secret}`]]) assert.equal(findHardcoding(file, text).length, 0, file);
+
+  const home = freshHome("secrets"), shortened = "- 비밀번호와 환경별 값(고정 드라이브 경로·주소·포트·모델명·임계값)은 코드에 적지 않고 환경변수·설정 파일·CLI 인자로 주입한다.";
+  installMasterPrompt({ root: ROOT, home, env: {} });
+  const files = Object.values(globalFiles(home)), texts = files.map((file) => fs.readFileSync(file, "utf8"));
+  for (const text of texts) assert.match(text, /API 키·토큰·비밀번호, 개인 PC 절대 경로\(사용자 홈·고정 드라이브 경로\).*하드코딩하지 않는다/);
+  files.forEach((file, i) => fs.writeFileSync(file, texts[i].replace(/- 소스 코드·스크립트에 API 키[^\n]*\n- 모든 환경별 값[^\n]*/, shortened)));
+  assert.ok(fs.readFileSync(files[0], "utf8").includes(shortened));
+  installMasterPrompt({ root: ROOT, home, env: {} });
+  files.forEach((file, i) => assert.equal(fs.readFileSync(file, "utf8"), texts[i]));
 });
 
 test("절대어 차등: 보안=예외 없음 유지, 기억=근거 시 예외 허용", () => {

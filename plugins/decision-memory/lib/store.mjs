@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -203,6 +204,18 @@ export function openStore(dbPath, { readOnly = false } = {}) {
     similarDecisions(text, { except = [], limit = 3 } = {}) {
       const active = db.prepare("SELECT id, ts, text FROM decisions WHERE status='active' ORDER BY ts DESC, id DESC").all().filter(item => !except.includes(item.id));
       return mostOverlapping(text, active, item => item.text, limit);
+    },
+    file: target,
+    /** 결정·정정에 있는 번호와 대체 관계를 모두 담은 값. 건수나 마지막 번호만 보면 중간 기록이 지워진 것을 놓친다. */
+    revision() {
+      const digest = createHash('sha256');
+      for (const kind of Object.keys(labels)) {
+        const have = columnsOf(db, tables[kind]);
+        const shown = ['id', 'status', 'superseded_by', 'superseded_by_kind'].filter(name => have.has(name)).map(name => `coalesce(${name}, '')`).join(" || ',' || ");
+        const { state } = db.prepare(`SELECT group_concat(state, ';') AS state FROM (SELECT ${shown} AS state FROM ${tables[kind]} ORDER BY id)`).get();
+        digest.update(`${kind}:${state ?? ''}\n`);
+      }
+      return digest.digest('hex');
     },
     lastIds: () => Object.fromEntries(Object.keys(labels).map(kind => [kind, db.prepare(`SELECT coalesce(max(id), 0) AS id FROM ${tables[kind]}`).get().id])),
     search,

@@ -54,6 +54,14 @@ function writeReceipt(file, parts) {
   }
 }
 
+/** 엔진은 오래 쓰지 않은 세션 파일을 지운다. 다 전달한 영수증은 다시 쓰지 않으므로 하루에 한 번 시각만 새로 적는다. */
+function keepFresh(file) {
+  try {
+    const now = new Date();
+    if (now - fs.statSync(file).mtimeMs > 86_400_000) fs.utimesSync(file, now, now);
+  } catch { /* 부모 세션의 영수증만 있으면 제 파일이 없다. */ }
+}
+
 function splitText(text, maxBytes) {
   const parts = [];
   let bytes = 0, start = 0, end = 0;
@@ -126,7 +134,7 @@ export function readGate(input, env = process.env) {
     const decisions = records.filter(record => record.kind === 'decision');
     const selected = [...corrections, ...decisions.slice(0, recentLimit)];
     const { first, pages } = paginate(selected, delivered);
-    if (!pages) return { allow: true };
+    if (!pages) { keepFresh(file); return { allow: true }; }
     const search = decisions.length > recentLimit ? '\n지난 결정은 `dm search "<검색어>" --kind decision`으로 찾으세요.' : '';
     const reason = `결정·정정을 확인해 주세요. 이번 포함 ${pages}쪽, 남은 ${pages - 1}쪽.${search}\n\n${first.map(part => part.line).join('\n\n')}`;
     writeReceipt(file, first);

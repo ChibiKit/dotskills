@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 const DEFAULT_CAP_BYTES: usize = 8192;
 const DEFAULT_MAX_AGE_HOURS: i64 = 48;
+const DEFAULT_MAX_DB_BYTES: u64 = 20 * 1024 * 1024;
 
 pub fn resolve_context_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("DOTSKILLS_CONTEXT_DIR") {
@@ -57,6 +58,15 @@ pub fn resolve_max_age_hours() -> i64 {
         .and_then(|v| v.trim().parse::<i64>().ok())
         .filter(|&n| n >= 0)
         .unwrap_or(DEFAULT_MAX_AGE_HOURS)
+}
+
+/// `context.db` 파일의 상한. 넘으면 오래 쓰지 않은 실행부터 지운다.
+pub fn resolve_max_db_bytes() -> u64 {
+    std::env::var("DOTSKILLS_CONTEXT_MAX_DB_BYTES")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(DEFAULT_MAX_DB_BYTES)
 }
 
 fn flag_value(args: &[String], name: &str) -> Option<String> {

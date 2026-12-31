@@ -1,8 +1,8 @@
 /**
  * master-prompt — 2단 마스터 프롬프트 배포.
  *
- * 상시 지시문은 이 모듈의 PRINCIPLES_BODY에서, 온디맨드 스킬과 웹 복붙본은
- * 저장소 `skills/master-prompt/SKILL.md`에서 가져온다.
+ * 상시 지시문은 이 모듈의 PRINCIPLES_BODY에서, 온디맨드 스킬은 저장소 `skills/master-prompt/`에서,
+ * 웹 복붙본은 그 안의 `references/protocol.md`(영문 정본)에서 가져온다.
  *
  *   1층(상시 주입)  : 다섯 호스트의 글로벌 지시문 파일에 핵심 원칙을 마커 기반 멱등
  *                     블록으로 최상단에 배치·갱신한다. 기존 사용자 내용과 다른 마커
@@ -42,6 +42,7 @@ const END = "<!-- END dotskills-master-principles -->";
 // 답변 언어 규칙은 넣지 않는다. 사용자마다 다르므로 각자의 전역 지시 파일이나 로컬 플러그인에 둔다.
 const SEC_BEGIN = "<!-- BEGIN dotskills-security -->";
 const SEC_END = "<!-- END dotskills-security -->";
+// verify-harness 의 쓰기 훅(hardcode-check.mjs)과 겹쳐 보여도 줄이지 않는다. 그 훅은 문서·테스트·주석을 보지 않고, 끄면 아무것도 막지 않는다.
 const SECURITY_BODY = [
   "# 보안·비밀·하드코딩·내부환경 (최상위 — 예외 없음)",
   "",
@@ -234,14 +235,6 @@ export const globalInstructionFiles = ({ home, env }) => [
   ["grok", path.join(grokHome({ home, env }), "AGENTS.md")],
 ];
 
-/** SKILL.md 에서 frontmatter 를 떼어 영문 정본 본문만 남긴다(웹 복붙본·단일 원본). */
-export function stripFrontmatter(text) {
-  if (!text.startsWith("---")) return text;
-  const m = text.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n/);
-  if (!m) return text;
-  return text.slice(m[0].length).replace(/^(?:\r?\n)+/, "");
-}
-
 /**
  * 2단 마스터 프롬프트를 로컬에 설치한다.
  * @param {{root:string, home?:string, env?:NodeJS.ProcessEnv, dry?:boolean}} opts
@@ -260,11 +253,11 @@ export function installMasterPrompt({
   const notes = [];
   let ok = true;
 
-  const skillSrc = path.join(root, "skills", SKILL_NAME, "SKILL.md");
-  if (!fs.existsSync(skillSrc)) {
+  const protocol = path.join(root, "skills", SKILL_NAME, "references", "protocol.md");
+  if (!fs.existsSync(protocol)) {
     return {
       ok: false,
-      notes: [`오류: ${SKILL_NAME} 원본이 없습니다(${skillSrc})`],
+      notes: [`오류: ${SKILL_NAME} 원본이 없습니다(${protocol})`],
       tier1: [],
       skill: { ok: false, notes: [], targets: [] },
       web: { file: "", written: false },
@@ -307,7 +300,7 @@ export function installMasterPrompt({
   const webFile = path.join(dotHome, "MASTER_PROMPT.md");
   let webWritten = false;
   try {
-    const body = stripFrontmatter(fs.readFileSync(skillSrc, "utf8"));
+    const body = fs.readFileSync(protocol, "utf8");
     const prev = fs.existsSync(webFile) ? fs.readFileSync(webFile, "utf8") : null;
     if (prev !== body) {
       webWritten = true;

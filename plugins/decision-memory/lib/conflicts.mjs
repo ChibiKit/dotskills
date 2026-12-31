@@ -2,7 +2,9 @@
  * CHECKLIST.md 의 끝나지 않은 항목이 가리키는 결정 번호를 DB 와 맞춰 본다. 읽기만 한다.
  * 충돌은 번호로만 정한다. 글이 비슷하다는 이유로 충돌이라고 하지 않는다.
  */
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { mostOverlapping } from './overlap.mjs';
 
@@ -22,31 +24,79 @@ function openItems(text) {
   });
 }
 
-/** cwd 가 속한 저장소 루트(없으면 cwd)의 CHECKLIST.md 항목. 파일이 없으면 빈 배열. */
-export function readOpenItems(cwd) {
+/** cwd 가 속한 저장소 루트(없으면 cwd)의 CHECKLIST.md 자리. */
+function checklistOf(cwd) {
   let root = path.resolve(cwd);
   for (let dir = root; ; dir = path.dirname(dir)) {
     if (fs.existsSync(path.join(dir, '.git'))) { root = dir; break; }
     if (path.dirname(dir) === dir) break;
   }
-  const file = path.join(root, 'CHECKLIST.md');
-  return fs.existsSync(file) ? openItems(fs.readFileSync(file, 'utf8')) : [];
+  return path.join(root, 'CHECKLIST.md');
 }
 
-/** conflicts: 대체된 결정을 가리킴(latest 는 사슬 끝), invalid: 없는 번호, missingDevices: 활성 정정에 연결한 파일이 없어짐. */
-export function checkDecisions(store, cwd) {
+const itemsIn = file => fs.existsSync(file) ? openItems(fs.readFileSync(file, 'utf8')) : [];
+/** cwd 의 체크리스트에서 끝나지 않은 항목. 파일이 없으면 빈 배열. */
+export const readOpenItems = cwd => itemsIn(checklistOf(cwd));
+
+// 파일 시각의 눈금보다 넉넉한 값. 이보다 가까운 때에 고친 파일은 같은 시각에 또 고쳐질 수 있어 캐시하지 않는다.
+const SETTLED_MS = 50;
+
+/** 답이 같을 조건을 적은 글. 체크리스트가 방금 바뀌었으면 settled 가 false 다. */
+function cacheKey(store, checklist) {
+  const stat = fs.statSync(checklist, { throwIfNoEntry: false });
+  return { key: JSON.stringify([stat ? [stat.mtimeMs, stat.ctimeMs, stat.size] : null, store.revision()]), settled: !stat || Date.now() - stat.mtimeMs > SETTLED_MS };
+}
+
+function readCache(file, key) {
+  try {
+    const { conflicts, invalid, ...saved } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return saved.key === key && Array.isArray(conflicts) && Array.isArray(invalid) ? { conflicts, invalid } : null;
+  } catch { return null; }
+}
+
+function writeCache(file, value) {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(temp, JSON.stringify(value));
+    fs.renameSync(temp, file);
+  } catch { try { fs.rmSync(temp, { force: true }); } catch { /* 다음 호출이 다시 계산한다. */ } }
+}
+
+/**
+ * conflicts: 대체된 결정을 가리킴(latest 는 사슬 끝), invalid: 없는 번호.
+ * 체크리스트와 결정 DB 가 그대로면 전에 낸 답을 돌려준다. fresh 는 캐시를 보지도 쓰지도 않는다.
+ */
+export function checkDecisions(store, cwd, { fresh = false } = {}) {
+  const checklist = checklistOf(cwd);
+  if (fresh) return compare(store, checklist);
+  const name = createHash('sha256').update(JSON.stringify([store.file, checklist])).digest('hex');
+  const file = path.join(process.env.DOTSKILLS_HOME || path.join(os.homedir(), '.dotskills'), 'state', 'decision-memory', 'checks', `${name}.json`);
+  // 읽기 전에 조건을 잡는다. 그 사이에 바뀌면 다음 호출의 조건이 달라져 다시 계산한다.
+  const { key, settled } = cacheKey(store, checklist), cached = readCache(file, key);
+  if (cached) return cached;
+  const result = compare(store, checklist);
+  if (settled) writeCache(file, { key, ...result });
+  return result;
+}
+
+function compare(store, checklist) {
   const conflicts = [], invalid = [];
-  for (const { id: item, line, refs } of readOpenItems(cwd)) for (const id of refs) {
+  for (const { id: item, line, refs } of itemsIn(checklist)) for (const id of refs) {
     const latest = store.latest({ kind: 'decision', id });
     if (!latest) invalid.push({ item, line, decision: id });
     else if (latest.kind !== 'decision' || latest.id !== id) conflicts.push({ item, line, decision: id, latest });
   }
-  const missingDevices = store.enforcementRecords().flatMap(({ kind, id, ref }) => {
+  return { conflicts, invalid };
+}
+
+/** 활성 정정에 연결했는데 없어진 파일. DB 가 그대로여도 답이 바뀌므로 캐시하지 않는다. */
+export function missingDevices(store) {
+  return store.enforcementRecords().flatMap(({ kind, id, ref }) => {
     const [, link, target] = /(?:^|\s)enforce(-doc|-task)?:(.+)$/.exec(ref ?? '') ?? [];
     const file = link === '-task' ? target.split('#').at(-1) : target;
     return kind === 'correction' && file && !fs.existsSync(file) ? [{ correction: id, file }] : [];
   });
-  return { conflicts, invalid, missingDevices };
 }
 
 const describe = {

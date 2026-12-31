@@ -1,17 +1,5 @@
 {
   "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-session-start.mjs\"",
-            "timeout": 10,
-            "statusMessage": "Gortex 그래프 확인"
-          }
-        ]
-      }
-    ],
     "PreToolUse": [
       {
         "matcher": "^(Read|Grep|Glob|Bash|PowerShell|shell|shell_command|exec_command|run_command|read_file|grep_search|find_by_name)$",

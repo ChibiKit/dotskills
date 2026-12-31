@@ -70,10 +70,10 @@ try {
   const dbPath = resolveDbPath({ env: process.env, project, db: v.db });
   if (command === 'check') {
     if (fs.existsSync(dbPath)) {
-      const { checkDecisions, renderConflicts } = await import('../lib/conflicts.mjs');
+      const { checkDecisions, missingDevices, renderConflicts } = await import('../lib/conflicts.mjs');
       const store = openStore(dbPath, { readOnly: true });
       try {
-        const result = checkDecisions(store, v.cwd ?? process.cwd());
+        const result = { ...checkDecisions(store, v.cwd ?? process.cwd(), { fresh: true }), missingDevices: missingDevices(store) };
         const devices = result.missingDevices.map(({ correction: id, file }) => `- 정정 #${id}: 연결한 파일이 없음 ${file}`);
         const text = [renderConflicts(result), devices.length ? ['## 없어진 장치', ...devices].join('\n') : ''].filter(Boolean).join('\n\n');
         if (v.json) process.stdout.write(`${JSON.stringify(result)}\n`);

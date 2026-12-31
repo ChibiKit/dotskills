@@ -18,6 +18,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { dotskillsHome, loadConfig, loadLocalState } from "./dotskills-config.mjs";
+import { SESSION_PLUGINS } from "./hook-bridge.mjs";
 import { codexHomes, enabledCodexPlugins } from "./lib/codex-homes.mjs";
 import { codexCommand, findCodex } from "./lib/codex-launch.mjs";
 import { syncCodexPlugins } from "./lib/codex-sync.mjs";
@@ -193,7 +194,8 @@ if (!installEngine({ root: ROOT, home: dotHome, env, dry })) failed();
 if (isEnabled("gortex")) step(installGortex({ ...common, dotHome, skipDownload: flags.has("--skip-gortex-download") }));
 step(installTierGuardHooks({ ...common, plugins: ["jev", "verify-harness", "blind-audit"].filter(isEnabled) }));
 if (isEnabled("maintenance")) step(installPushCleanupHooks(common));
-if (isEnabled("context-mode")) step(installContextModeHooks(common));
+const contextHooks = isEnabled("context-mode") ? installContextModeHooks(common) : null;
+if (contextHooks) step(contextHooks);
 for (const name of ["task-observer", "humanizer-ko", "visual-briefing", "daily-simplify", "impeccable"]) if (isEnabled(name)) placeSkill({ skillName: name });
 if (isEnabled("verify-harness") && hosts.includes("opencode")) {
   placeSkill({ skillName: "verify-harness", source: path.join(ROOT, "plugins", "verify-harness"), hosts: ["opencode"] });
@@ -202,7 +204,7 @@ if (isEnabled("master-prompt")) step(installMasterPrompt({ ...common, pruneProje
 
 // 결정 훅과 로컬 플러그인의 훅. 옛 사본의 결정 훅을 먼저 멈춰, 두 벌이 함께 도는 순간이 없게 한다.
 if (isEnabled("decision-memory")) step(retireLegacyDecisionHooks(common));
-const pluginHooks = installPluginHooks({ ...common, recorded: readManifest({ home, env })?.hooks, plugins: [
+const pluginHooks = installPluginHooks({ ...common, recorded: readManifest({ home, env })?.hooks, sessionStart: ["decision-memory", ...SESSION_PLUGINS].some(isEnabled), plugins: [
   ...(isEnabled("decision-memory") ? [{ name: "decision-memory", dir: path.join(ROOT, "plugins", "decision-memory") }] : []),
   ...(isEnabled("verify-harness") && hosts.includes("opencode") ? [{ name: "verify-harness", dir: path.join(ROOT, "plugins", "verify-harness"), local: true, openCodeOnly: true }] : []),
   ...local.plugins,
@@ -222,7 +224,7 @@ if (openCode) {
 // 훅 등록이 모두 끝난 뒤에 신뢰한다. 신뢰는 hooks.json 안의 순서까지 보므로 먼저 하면 이번에 더한 훅이 빠진다.
 if (codex) {
   for (const codexHome of codexDirs) {
-    const trustArgs = [path.join(ROOT, "scripts", "codex-trust.mjs"), "--codex-bin", codex, ...[...codexExcluded].flatMap((name) => ["--exclude-plugin", `${name}@dotskills`]), ...pluginHooks.codexCommands.flatMap((command) => ["--trust-command", command]), ...(dry ? ["--dry-run"] : [])];
+    const trustArgs = [path.join(ROOT, "scripts", "codex-trust.mjs"), "--codex-bin", codex, ...[...codexExcluded].flatMap((name) => ["--exclude-plugin", `${name}@dotskills`]), ...[...pluginHooks.codexCommands, ...contextHooks?.codexCommands ?? []].flatMap((command) => ["--trust-command", command]), ...(dry ? ["--dry-run"] : [])];
     const result = spawnSync(process.execPath, trustArgs, { env: { ...env, CODEX_HOME: codexHome }, encoding: "utf8", windowsHide: true });
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);

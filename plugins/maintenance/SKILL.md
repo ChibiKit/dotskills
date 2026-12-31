@@ -6,6 +6,7 @@ description: Cleans up leftover dotskills temp folders at session start and remo
 # Maintenance
 
 - **Temp folders**: the SessionStart hook runs `dotskills tmp-clean --auto` in the background. Without the engine it does nothing. Preview with `dotskills tmp-clean --dry-run`.
+- **Session state**: the same run deletes session files in `~/.dotskills/state/` that were not used for 7 days (`DOTSKILLS_STATE_TTL_DAYS`). Every file of a session is kept while any plugin has a recent file, a `*.lock` or an `active/` marker for it. That includes files named by a hash of the session ID: decision records, read receipts and pending Grok context. Files that are not recognized as session files are kept, and linked folders are not followed.
 - **Worktrees**: after a push, merged and clean linked worktrees are removed (`scripts/push-worktree-cleanup.mjs`). Anything that cannot be judged is kept.
 
 These automations cover only part of the leftovers. The end-of-task cleanup rule (what to delete and what never to delete) is in `parallel-orchestration`, section 8.

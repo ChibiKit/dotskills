@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 process.env.JEV_MODEL_AUTO_REFRESH = "0";   // 시험이 실제 공급자의 모델 목록을 조회하지 않게 한다
 const here = path.dirname(fileURLToPath(import.meta.url));
 const JEV = path.resolve(here, "..", "scripts", "jev.mjs");
-const SKILL = path.resolve(here, "..", "SKILL.md");
+const SKILL = path.resolve(here, "..");
 const base = process.env.ACCEPT_TMP || os.tmpdir();
 fs.mkdirSync(base, { recursive: true });
 const tmp = fs.mkdtempSync(path.join(base, "jev-fixa-"));
@@ -353,9 +353,9 @@ test("legacy_mode_matches_old_behavior", async () => {
 });
 
 test("skill_md_matches_code", () => {
-  const raw = fs.readFileSync(SKILL, "utf8").replace(/^\uFEFF/, "");
-  const m = raw.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n/);
-  const t = m ? raw.slice(m[0].length) : raw; // 틀 머리말(description)은 동결이라 읽지 않는다
+  // 틀 머리말(description)은 동결이라 읽지 않는다. 본문은 색인과 references/ 에 나뉘어 있다.
+  const index = fs.readFileSync(path.join(SKILL, "SKILL.md"), "utf8").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
+  const t = [index, ...["usage", "backends", "tiers", "review-model"].map((name) => fs.readFileSync(path.join(SKILL, "references", `${name}.md`), "utf8"))].join("\n");
   assert.match(t, /\(p\s*[−-]\s*1\/N\)\s*\/\s*\(1\s*[−-]\s*1\/N\)/, "confidence 정의");
   assert.match(t, /noul[^\n]*confidence[^\n]*(없|파생|derived)/, "noul 은 confidence 를 안 돌려준다");
   assert.match(t, /0\.5[^\n]*(되묻|한 번)|(되묻|한 번)[^\n]*0\.5/, "낮은 확신 0.5 되묻기");

@@ -59,11 +59,11 @@ dm supersede --old 171 --by 172
 
 ## 훅 (`hooks/hooks.json`)
 
-설치기가 Claude Code, Codex, Antigravity, OpenCode, Grok CLI에 등록한다. 뒤의 세 호스트는 `scripts/hook-bridge.mjs`가 형식을 바꿔 준다.
+설치기가 Claude Code, Codex, Antigravity, OpenCode, Grok CLI에 등록한다. 뒤의 세 호스트와 Claude Code·Codex의 SessionStart는 `scripts/hook-bridge.mjs`가 맡는다.
 
 | 이벤트 | 하는 일 |
 |---|---|
-| SessionStart, PostCompact | 결정 요약(2KB)과 결정 충돌(400바이트)을 싣는다. 같은 호스트의 project-journal이 요약을 넣으면 충돌만 싣는다 |
+| SessionStart, PostCompact | 결정 요약(2KB)과 결정 충돌(400바이트)을 싣는다. 세션 시작은 `scripts/hook-bridge.mjs` 하나가 다른 플러그인의 글과 함께 싣고, 압축 뒤에는 같은 호스트의 project-journal이 요약을 넣으면 충돌만 싣는다 |
 | UserPromptSubmit | 관련 결정·정정을 최대 3건(1KB) 싣는다. 관련 결정이 있으면 정정이 많아도 한 자리를 남긴다. 한 세션에 같은 기록은 한 번만 싣고, 압축 뒤에는 다시 싣는다 |
 | PreToolUse | 아래 읽기 관문 |
 | Stop | 결정·정정을 말한 턴에 DB에 새 기록이 없거나 그 턴에 새 충돌이 생기면 이어서 처리하게 한다. 한 발화에 최대 2번이다 |
@@ -71,7 +71,8 @@ dm supersede --old 171 --by 172
 - 결정·정정을 말했는지는 낱말로 어림한다. 묻는 말은 세지 않는다.
 - 사람이 쓴 글만 본다. Orca가 넣은 에이전트 메일(`──── From: …`)·안내·자동화 실행은 결정을 인용해도 세지 않는다. 소유자가 항목에 쓴 답은 센다.
 - 기록 여부는 대화가 아니라 DB의 새 번호로 확인한다. 그래서 같은 때 다른 세션이 같은 프로젝트에 남긴 기록도 센다. 다른 프로젝트 DB에 남긴 기록은 세지 않는다.
-- 세션 상태는 `<DOTSKILLS_HOME|~/.dotskills>/state/decision-memory/sessions/`에 14일 동안 둔다. 프롬프트 원문은 저장하지 않는다.
+- 세션 상태는 `<DOTSKILLS_HOME|~/.dotskills>/state/decision-memory/sessions/`에 두고 7일(`DOTSKILLS_STATE_TTL_DAYS`) 동안 쓰지 않으면 지운다. 다른 플러그인에 최근 파일·잠금·`active/` 표시가 있는 세션의 것은 남긴다. 프롬프트 원문은 저장하지 않는다.
+- 결정 충돌 검사의 답은 `state/decision-memory/checks/`에 적어 두고, 체크리스트의 시각·크기나 DB에 있는 결정·정정의 번호나 대체 관계가 바뀌면 다시 계산한다. `dm check`는 언제나 다시 계산한다.
 - Antigravity에는 압축 이벤트가 없어 압축 뒤에 다시 싣지 못한다.
 - Grok CLI는 SessionStart·UserPromptSubmit·PostCompact가 낸 글을 버린다. 다리가 `state/grok-context/`에 적어 두었다가 다음 도구 결과에 붙인다. 도구를 쓰지 않는 턴에는 전하지 못하고 그다음 도구 결과까지 남는다.
 - Codex 회차 작업자(`DUALTRACK_CODEX=1`)와 백지 검수 작업자에게는 돌지 않는다.

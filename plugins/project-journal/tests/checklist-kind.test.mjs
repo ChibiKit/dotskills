@@ -58,7 +58,7 @@ test("add_without_kind_exit1: kind 가 없으면 거절하고 파일은 한 바�
   const u = run(dir, []);
   assert.equal(u.status, 2);
   assert.ok(u.stderr.includes("--kind"), u.stderr);
-  assert.ok(fs.readFileSync(path.join(here, "..", "SKILL.md"), "utf8").includes("--kind"), "SKILL.md 의 checklist add 설명에 --kind");
+  assert.ok(fs.readFileSync(path.join(here, "..", "references", "checklist.md"), "utf8").includes("--kind"), "references/checklist.md 의 checklist add 설명에 --kind");
   assert.deepEqual(fs.readdirSync(dir).sort(), [".git", "CHECKLIST.md"], "잠금·임시 파일이 남지 않는다");
 });
 

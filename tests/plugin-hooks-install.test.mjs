@@ -6,7 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { itemMail, mail } from "../plugins/decision-memory/tests/agent-mail.mjs";
 import { enabledCodexPlugins } from "../scripts/lib/codex-homes.mjs";
-import { ROOT, json, only, overlay, sandbox, write } from "./support/hook-sandbox.mjs";
+import { ROOT, commandsOf, json, only, overlay, sandbox, write } from "./support/hook-sandbox.mjs";
 
 /** OpenCode 서버를 흉내 낸다. 플러그인은 설치된 index.js 를 그대로 불러온다. */
 async function openCode(folder, directory, { sessions = {} } = {}) {
@@ -48,16 +48,18 @@ test("결정 훅이 네 호스트에 한 번씩 등록되고, 다시 설치해�
 
   for (const file of [files.settings, files.codex]) {
     const { hooks } = json(file);
-    for (const [event, name] of [["SessionStart", "on-session"], ["PostCompact", "on-session"], ["UserPromptSubmit", "on-prompt"], ["PreToolUse", "on-pretool"], ["Stop", "on-stop"]]) assert.ok(only(hooks, event, "decision-memory/hooks-handlers/").includes(name));
+    for (const [event, name] of [["PostCompact", "on-session"], ["UserPromptSubmit", "on-prompt"], ["PreToolUse", "on-pretool"], ["Stop", "on-stop"]]) assert.ok(only(hooks, event, "decision-memory/hooks-handlers/").includes(name));
     const payload = { session_id: path.basename(file), cwd: work };
     assert.match(shell(only(hooks, "UserPromptSubmit", "decision-memory"), { ...payload, prompt: "앞으로 배포서버 하나로 하자" }).hookSpecificOutput.additionalContext, /알파/);
     assert.equal(shell(only(hooks, "Stop", "decision-memory"), payload).decision, "block");
     assert.equal(shell(only(hooks, "PreToolUse", "decision-memory"), { ...payload, tool_name: "Edit", tool_input: {} }).hookSpecificOutput.permissionDecision, "deny");
   }
-  // 같은 홈의 project-journal 이 요약을 넣으므로 Claude 에서는 겹쳐 넣지 않고, Codex 에는 없으므로 직접 넣는다.
-  const start = (file) => shell(only(json(file).hooks, "SessionStart", "decision-memory"), { session_id: "n", cwd: work, hook_event_name: "SessionStart" });
-  assert.deepEqual(start(files.settings), {});
-  assert.match(start(files.codex).hookSpecificOutput.additionalContext, /알파/);
+  // 세션 시작은 다리 하나가 맡고, 결정 요약은 project-journal 이 있든 없든 한 번만 싣는다.
+  for (const file of [files.settings, files.codex]) {
+    assert.deepEqual(commandsOf(json(file).hooks, "SessionStart").filter((command) => !command.includes("hook-bridge.mjs")), []);
+    const { additionalContext } = shell(only(json(file).hooks, "SessionStart", "hook-bridge.mjs"), { session_id: "n", cwd: work, hook_event_name: "SessionStart" }).hookSpecificOutput;
+    assert.equal(additionalContext.match(/배포서버는 알파다/g).length, 1);
+  }
   assert.match(fs.readFileSync(files.toml, "utf8"), /UserPromptSubmit:0:0"\]\ntrusted_hash/, "Codex 에서 새 훅을 신뢰해 두었다");
 
   const agy = json(files.agy)["dotskills-decision-memory"], base = { conversationId: "c1", cwd: work, lastUserInput: "앞으로 배포서버 하나로 하자" };

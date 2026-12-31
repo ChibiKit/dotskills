@@ -17,7 +17,9 @@
 
 Apache-2.0 4(b)에 따라 고친 파일마다 고쳤다는 표시를 적었다.
 
-- `SKILL.md`: 훅·live·generate 안내를 빼고 `Local rules` 와 회사 디자인 참고 안내를 더했다.
+- `SKILL.md`: 훅·live·generate 안내를 빼고 `Local rules` 와 회사 디자인 참고 안내를 더했다. 본문은 `reference/guide.md`,
+  `reference/commands.md`, `reference/local-rules.md` 로 옮기고 여기에는 2KB 이하의 색인만 둔다.
+- `reference/craft.md`, `reference/operate.md`: 옮긴 본문을 가리키게 링크만 바꿨다.
 - `reference/`: `audit.md`, `colorize.md`, `critique.md`, `doctor.md`, `init.md`, `layout.md`, `polish.md`,
   `routing.md`, `typeset.md` 를 훅·live·CDP 연결 없이 쓰도록 고쳤다.
 - `reference/adapt.native.md`, `reference/audit.native.md`: 접는 기기를 부르는 말만 바꿨다. 지침은 같다.

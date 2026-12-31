@@ -14,16 +14,6 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash|PowerShell|shell|shell_command|exec_command|run_command|command_status|WebFetch|web_fetch|fetch|webfetch|read_url_content",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-post-tool.mjs\"",
-            "timeout": 5
-          }
-        ]
-      },
-      {
         "matcher": "Write|Edit|MultiEdit|apply_patch",
         "hooks": [
           {

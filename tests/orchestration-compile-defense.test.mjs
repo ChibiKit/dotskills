@@ -5,7 +5,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const SKILL = fs.readFileSync(path.join(ROOT, "plugins", "parallel-orchestration", "SKILL.md"), "utf8");
+/** SKILL.md 색인과 거기서 가리키는 references/ 를 이은 글. */
+const skillText = (name) => {
+  const dir = path.join(ROOT, "plugins", name), index = fs.readFileSync(path.join(dir, "SKILL.md"), "utf8");
+  return [index, ...[...index.matchAll(/\]\((references\/[^)]+\.md)\)/g)].map(([, file]) => fs.readFileSync(path.join(dir, file), "utf8"))].join("\n");
+};
+const SKILL = skillText("parallel-orchestration");
 
 test("parallel orchestration watches compile-time defense and assigns bounded optimization work", () => {
   assert.match(SKILL, /Compile-Time Defense Watch & Periodic Optimization Orchestrator/);
@@ -30,7 +35,7 @@ test("parallel orchestration detects pre-integration starvation and starts confl
 });
 
 for (const name of ["project-journal", "parallel-orchestration", "modular-build"]) {
-  const skill = fs.readFileSync(path.join(ROOT, "plugins", name, "SKILL.md"), "utf8");
+  const skill = skillText(name);
   test(name + " keeps attributed project rules in one journal and checks both files", () => {
     assert.match(skill, /규칙과 결정.*\[role\/agent\].*루트.*JOURNAL\.md.*에만 기록/);
     assert.match(skill, /MEMORY\.md.*저장하지 않는다/);

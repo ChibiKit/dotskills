@@ -17,6 +17,7 @@ pub struct HookInput {
     pub command_or_target: String,
     pub cwd: String,
     pub session_id: String,
+    pub tool_use_id: String,
     pub output_text: String,
     pub tool_response: Value,
     pub in_subagent: bool,
@@ -256,6 +257,7 @@ pub fn parse_hook_input(raw: &str, host_override: Option<&str>) -> Option<HookIn
         .unwrap_or("")
         .to_string();
 
+    let tool_use_id = extract_str(obj.get("tool_use_id"));
     let output_text = extract_response_text(&v);
 
     Some(HookInput {
@@ -264,6 +266,7 @@ pub fn parse_hook_input(raw: &str, host_override: Option<&str>) -> Option<HookIn
         command_or_target,
         cwd,
         session_id,
+        tool_use_id,
         output_text,
         tool_response: obj.get("tool_response").cloned().unwrap_or(Value::Null),
         in_subagent: obj.get("agent_id").is_some_and(|id| !id.is_null()),
@@ -298,7 +301,12 @@ pub fn process_hook(
     // 압축 요약을 먼저 만들어 실제 절감 바이트(원문 − 요약)를 정확히 기록한다.
     let cfg = super::compress::CompressConfig::from_env();
     let original = if inp.host == HostKind::Grok { text } else { inp.output_text.as_str() };
-    let run_id = store::new_run_id(&inp.tool_name, &inp.command_or_target, original);
+    // 옛 판 Codex 플러그인은 제 훅으로도 이 엔진을 부른다. 설치기가 적은 훅과 함께 돌아도 요약은 한 번만 붙인다.
+    let run_id = if inp.host == HostKind::Codex && !inp.tool_use_id.is_empty() {
+        store::call_run_id(&inp.session_id, &inp.tool_use_id, original)
+    } else {
+        store::new_run_id(&inp.tool_name, &inp.command_or_target, original)
+    };
     let mut summary = super::compress::summarize(&run_id, text, &cfg);
     if inp.host == HostKind::Grok {
         summary.insert_str(0, &grok_result_note(&inp.tool_response));
@@ -312,7 +320,7 @@ pub fn process_hook(
         return json!({});
     }
 
-    let Ok(_stored) = store::store_output(
+    let stored = store::store_output(
         db_path,
         &run_id,
         match inp.host {
@@ -329,10 +337,11 @@ pub fn process_hook(
         original,
         saved_bytes,
         max_age_hours,
-    ) else {
-        // fail-open: DB 잠금·오류 시 툴 실행을 깨뜨리지 않는다
+    );
+    // fail-open: DB 잠금·오류로 담지 못했거나 상한 때문에 남기지 못했으면 원문을 그대로 둔다.
+    if !stored.is_ok_and(|stored| stored.kept) {
         return json!({});
-    };
+    }
 
     match inp.host {
         HostKind::Antigravity | HostKind::OpenCode => json!({

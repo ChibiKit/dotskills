@@ -4,6 +4,7 @@ mod marker;
 mod remove;
 mod scan;
 mod schema;
+mod session_state;
 mod settings;
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -231,7 +232,11 @@ pub fn run(argv: &[String]) -> i32 {
             Err(e) => return fail("tmp-clean-lock", &e.to_string()),
         }
         match policy.schedule(auto::last_run(&state), now) {
-            Schedule::Run => {}
+            Schedule::Run if options.dry_run => {}
+            Schedule::Run => {
+                let ttl = session_state::ttl(|name| env::var(name).ok());
+                session_state::clean(&home.join("state"), now.into(), ttl);
+            }
             Schedule::IfDiskFull => only_if_disk_full = true,
             Schedule::Wait => return 0,
         }
