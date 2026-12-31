@@ -1,0 +1,69 @@
+// Verify nested maps without changing the legacy root check.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+
+test("recursive reports all nested drift, legacy check stays root-only", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nested-map-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const write = (file, text) => fs.writeFileSync(path.join(root, file), text);
+  const check = (...args) => spawnSync(process.execPath,
+    ["plugins/modular-build/scripts/module-map.mjs", "check", "--root", root, ...args], { encoding: "utf8" });
+  fs.mkdirSync(path.join(root, "sub"));
+  write("MODULE_MAP.md", "[sub](sub/MODULE_MAP.md)\n### `sub`\n- 파일: `a.js`, `b.py`");
+  write("sub/a.js", "'use strict';\n// Read entries");
+  write("sub/b.py", '"""Write entries"""');
+  write("sub/MODULE_MAP.md", "[bad](../gone/MODULE_MAP.md)\n### `.`\n- 파일: `a.js`, `ghost.js`\n- 의도: `a.js` Old");
+  assert.equal(check().status, 0);
+  const bad = check("--recursive");
+  assert.equal(bad.status, 1);
+  for (const term of ["ghost.js", "b.py", "gone/MODULE_MAP.md", "Read entries"]) assert.ok(bad.stdout.includes(term), bad.stdout);
+  write("sub/MODULE_MAP.md", "[root](../MODULE_MAP.md)\n### `.`\n- 파일: `a.js`, `b.py`\n- 의도: `a.js` Read entries");
+  assert.equal(check("--recursive").status, 0);
+  write("MODULE_MAP.md", "[sub](sub/MODULE_MAP.md)");
+  assert.equal(check("--recursive").status, 0);
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: root }).status, 0);
+  assert.equal(spawnSync("git", ["add", "."], { cwd: root }).status, 0);
+  write("sub/untracked.js", "// Newly added source");
+  assert.match(check("--recursive").stdout, /untracked\.js/);
+  write("MODULE_MAP.md", "# Orphan");
+  assert.match(check("--recursive").stdout, /missing link from root/);
+});
+
+test("shared intent fixtures", async () => {
+  const { intent } = await import("../plugins/modular-build/scripts/recursive.mjs");
+  const cases = JSON.parse(fs.readFileSync(new URL("./map-intents.json", import.meta.url)));
+  for (const [ext, src, want] of cases) assert.equal(intent("a." + ext, src), want, src);
+});
+
+test("map links respect titles, references, code and ignored maps", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "map-links-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: root }).status, 0);
+  fs.mkdirSync(path.join(root, "thirdparty"));
+  fs.writeFileSync(path.join(root, ".gitignore"), "thirdparty/\n");
+  fs.writeFileSync(path.join(root, "thirdparty/MODULE_MAP.md"), "# Ignored");
+  fs.writeFileSync(path.join(root, "MODULE_MAP.md"), [
+    '[x](title/MODULE_MAP.md "title")', '[x]: ref/MODULE_MAP.md',
+    '`[x](inline/MODULE_MAP.md)`', '~~~', '[x](fence/MODULE_MAP.md)', '~~~',
+  ].join("\n"));
+  const result = spawnSync(process.execPath,
+    ["plugins/modular-build/scripts/module-map.mjs", "check", "--recursive", "--root", root], { encoding: "utf8" });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /title\/MODULE_MAP/);
+  assert.match(result.stdout, /ref\/MODULE_MAP/);
+  assert.doesNotMatch(result.stdout, /inline|fence|thirdparty/);
+});
+
+for (const status of [1, 2]) test("map engine guidance, exit " + status, t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "map-engine-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(cwd, "map"), "process.exit(2)");
+  const env = { ...process.env, DOTSKILLS_ENGINE: status === 2 ? process.execPath : path.join(cwd, "missing") };
+  const result = spawnSync(process.execPath, [path.resolve("scripts/cli.mjs"), "map", "index"], { cwd, env, encoding: "utf8" });
+  assert.equal(result.status, status);
+  assert.match(result.stderr, /dotskills install/);
+});

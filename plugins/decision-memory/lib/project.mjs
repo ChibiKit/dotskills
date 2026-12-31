@@ -46,6 +46,15 @@ export function gitCommonDir(cwd) {
   return null;
 }
 
+/** cwd 가 속한 저장소의 작업 폴더. 저장소 밖이면 cwd. */
+export function repoRoot(cwd) {
+  const start = path.resolve(cwd);
+  for (let dir = start; ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, '.git'))) return dir;
+    if (path.dirname(dir) === dir) return start;
+  }
+}
+
 /** 파일 시스템이 대소문자를 구분하지 않는 플랫폼인가(Windows·macOS 기본). 그 밖(Linux 등)은 구분한다. */
 export function isCaseInsensitivePlatform(platform = process.platform) {
   return platform === 'win32' || platform === 'darwin';

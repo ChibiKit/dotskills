@@ -80,6 +80,7 @@ const MAP_CANDIDATES = ["MODULE_MAP.md", path.join("docs", "MODULE_MAP.md")];
 // ---------- args ----------
 const argv = process.argv.slice(2);
 const cmd = argv[0] ?? "check";
+const recursiveCheck = cmd === "check" && argv.includes("--recursive");
 const rootArg = argv.indexOf("--root");
 let ROOT, CFG, IGNORE_RE, classify, isSource;
 let readFailures = 0, unclassifiedCount = 0;
@@ -196,8 +197,11 @@ function indexedPaths() {
   const entries = git(["ls-files", "--cached", "--stage", "-z", "--", "."]).split("\0").filter(Boolean);
   if (fromTop && !entries.length) return null;
 
-  return entries.filter(entry => /^100(?:644|755) /.test(entry))
+  const tracked = entries.filter(entry => /^100(?:644|755) /.test(entry))
     .map(entry => entry.slice(entry.indexOf("\t") + 1));
+  if (!recursiveCheck) return tracked;
+  const added = git(["ls-files", "--others", "--exclude-standard", "-z", "--", "."]);
+  return tracked.concat(added.split("\0").filter(Boolean));
 }
 
 function scanFiles(onError = reportReadError) {
@@ -246,7 +250,9 @@ function isText(rel, onError = reportReadError) {
 function inspectFiles() {
   const counts = new Map();
   const unknown = [];
+  const maps = new Set();
   for (const rel of scanFiles()) {
+    if (path.posix.basename(rel) === "MODULE_MAP.md") maps.add(rel);
     const name = path.posix.basename(rel);
     if (isSource(name)) {
       counts.set(rel, lineCount(rel));
@@ -254,7 +260,7 @@ function inspectFiles() {
       unknown.push(rel);
     }
   }
-  return { counts, unknown: unknown.sort() };
+  return { counts, maps, unknown: unknown.sort() };
 }
 
 // ---------- map parsing ----------
@@ -282,7 +288,7 @@ function parseMap(mapPath, onError = reportReadError) {
     return null;
   }
   const lines = text.split(/\r?\n/);
-  const modules = [];
+  const modules = [], content = [];
   let cur = null;
   // 코드 펜스 안은 예시지 선언이 아니다. 형식 설명을 펜스로 적어두면 그 예시가 모듈로 잡혀
   // 영구 거짓 드리프트가 나고, check 가 절대 통과하지 못해 규칙 자체가 무시된다.
@@ -290,23 +296,26 @@ function parseMap(mapPath, onError = reportReadError) {
   for (const [index, raw] of lines.entries()) {
     if (/^\s*(```|~~~)/.test(raw)) { inFence = !inFence; continue; }
     if (inFence) continue;
+    content.push(raw);
     const h = raw.match(/^###\s+`([^`]+)`/);
     if (h) {
       let dir = h[1].replace(/\/+$/, "");
       const deep = dir.endsWith("/**");
       if (deep) dir = dir.slice(0, -3).replace(/\/+$/, "");
-      cur = { dir, deep, files: [], fileLines: [] };
+      cur = { dir, deep, files: [], fileLines: [], intents: [] };
       modules.push(cur);
       continue;
     }
     if (!cur) continue;
+    const intent = raw.match(/^-\s*(?:의도|intent):\s*`([^`]+)`\s*(.*)$/i);
+    if (intent) cur.intents.push([intent[1], intent[2].trim()]);
     const f = raw.match(/^-\s*파일:\s*(.*)$/);
     if (f) {
       cur.fileLines.push(index);
       for (const m of f[1].matchAll(/`([^`]+)`/g)) cur.files.push(m[1].split("(")[0].trim());
     }
   }
-  return { text, lines, modules };
+  return { text, lines, modules, content };
 }
 
 // 모듈이 실제로 담고 있는 파일 (모듈 루트 기준 상대 경로)
@@ -389,18 +398,17 @@ function cmdInit({ counts }) {
   return 0;
 }
 
-function cmdCheck({ counts, unknown }) {
+function cmdCheck({ counts, unknown }, mapPath = findMapPath(ROOT), parsed, base = ROOT) {
   if (unknown.length) {
     console.log(`미분류 ${unknown.length}건`);
     for (const rel of unknown) console.log(`  ${rel}`);
   }
-  const mapPath = findMapPath(ROOT);
   if (!mapPath) {
     console.log(`MODULE_MAP.md 없음 (${ROOT})`);
     console.log("생성: node <plugin>/scripts/module-map.mjs init");
     return 1;
   }
-  const parsed = parseMap(mapPath);
+  parsed ??= parseMap(mapPath);
   if (!parsed) return 1;
   const { text, modules } = parsed;
   const actual = [...counts.keys()];
@@ -416,7 +424,7 @@ function cmdCheck({ counts, unknown }) {
     m.deep ? (dir === m.dir || dir.startsWith(m.dir + "/")) : dir === m.dir);
 
   for (const m of modules) {
-    const abs = path.join(ROOT, m.dir);
+    const abs = path.join(base, m.dir);
     if (!entryAt(abs)) { missingDir.push(m.dir + (m.deep ? "/**" : "")); continue; }
     const real = filesOf(m, actual);
     if (m.fileLines.length) {
@@ -493,7 +501,7 @@ function cmdSync({ counts }) {
   return 0;
 }
 
-function main() {
+async function main() {
   const table = { init: cmdInit, check: cmdCheck, stat: cmdStat, sync: cmdSync };
   const fn = Object.hasOwn(table, cmd) ? table[cmd] : null;
   if (!fn) { console.error(`알 수 없는 명령: ${cmd} (init|check|stat|sync)`); return 2; }
@@ -505,6 +513,11 @@ function main() {
     IGNORE_RE = CFG.ignore.map(globToRe);
     const inspected = inspectFiles();
     unclassifiedCount = inspected.unknown.length;
+    if (recursiveCheck) {
+      const { recursive } = await import("./recursive.mjs");
+      const result = recursive(ROOT, inspected.maps, inspected.counts, parseMap, cmdCheck);
+      return result || readFailures || (argv.includes("--strict") && unclassifiedCount) ? 1 : 0;
+    }
     return cmd !== "check" && readFailures ? 1 : fn(inspected);
   } catch (error) {
     if (error.path) reportReadError(path.relative(ROOT, error.path) || ".", error);
@@ -514,7 +527,7 @@ function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
-  const result = main();
+  const result = await main();
   if (cmd === "check" && result === 1) {
     console.error(`검사 실패: 읽기 실패 ${readFailures}건 · 미분류 ${unclassifiedCount}건`);
   }

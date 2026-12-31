@@ -14,6 +14,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { hostlessEnv } from "../scripts/lib/hostless-env.mjs";
+import { fakeEngineEnv } from "./support/fake-engine.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TMP = process.env.DOTSKILLS_TEST_TMP || process.env.ACCEPT_TMP || os.tmpdir();
@@ -23,7 +24,7 @@ const norm = p => fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n").replace(/\s+
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 function install(home, extra = []) {
-  const env = { ...hostlessEnv(), USERPROFILE: home, HOME: home, DOTSKILLS_CODEX_BIN: path.join(home, "no-such-codex"), DOTSKILLS_CARGO: path.join(ROOT, "tests", "fake-cargo.cjs"), CARGO_TARGET_DIR: path.join(home, "cargo-target"), TEMP: TMP, TMP };
+  const env = { ...hostlessEnv(), ...fakeEngineEnv(), USERPROFILE: home, HOME: home, DOTSKILLS_CODEX_BIN: path.join(home, "no-such-codex"), CARGO_TARGET_DIR: path.join(home, "cargo-target"), TEMP: TMP, TMP };
   delete env.DOTSKILLS_HOME;
   return spawnSync(process.execPath, [path.join(ROOT, "scripts", "install.mjs"), ...extra], { env, encoding: "utf8", windowsHide: true });
 }

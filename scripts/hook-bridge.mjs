@@ -8,7 +8,7 @@
  * 훅 파일이 handle(input, { args, briefed }) 을 내보내면 새 프로세스를 띄우지 않고 직접 부른다. 돌려준 값이 훅의 출력이다.
  * handle 이 없는 남의 훅은 불러오지 않고 전처럼 따로 띄운다.
  *
- *   node hook-bridge.mjs claude SessionStart <스킬 폴더>
+ *   node hook-bridge.mjs claude SessionStart <스킬 폴더> [--briefed]   --briefed 는 결정 목록을 엔진(dotskills hook)이 낸다는 뜻이다
  *   node hook-bridge.mjs codex SessionStart <Codex 홈>
  *   node hook-bridge.mjs antigravity <SessionStart|PreInvocation|PreToolUse|Stop> <hooks.json>
  *   node hook-bridge.mjs grok <SessionStart|UserPromptSubmit|PreToolUse|PostToolUse|PostCompact|Stop> <hooks.json>
@@ -27,6 +27,13 @@ const NODE_COMMAND = /^\s*node\s+"([^"]+)"((?:\s+(?:"[^"]*"|[^\s"&|<>^;]+))*)\s*
 // 엔진(dotskills 실행 파일)을 부르는 훅. PATH 가 아니라 설치된 자리에서 찾는다.
 const ENGINE_COMMAND = /^\s*dotskills\s+([^"&|<>^;]+)$/;
 const HANDLE = /^export (?:const|(?:async )?function) handle\b/m;
+/** 훅을 처리할 쪽: rust 또는 js. 환경변수가 `dotskills hook-mode` 로 적은 값보다 앞선다. 정하지 않았으면 js 다. */
+export function hookEngine(env = process.env) {
+  let mode = env.DOTSKILLS_HOOK_ENGINE;
+  if (!mode) try { mode = fs.readFileSync(path.join(dotHome(), "state", "hook-engine"), "utf8"); } catch { /* 정한 적이 없다. */ }
+  return mode?.trim() === "rust" ? "rust" : "js";
+}
+const engineFile = () => process.env.DOTSKILLS_BIN || path.join(dotHome(), "bin", process.platform === "win32" ? "dotskills.exe" : "dotskills");
 const dotHome = () => process.env.DOTSKILLS_HOME || path.join(os.homedir(), ".dotskills");
 const words = (text) => [...text.matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, bare]) => quoted ?? bare);
 
@@ -84,7 +91,7 @@ function runProcess(file, args, options, hook, payload) {
 function startEngine(args) {
   const env = process.env;
   if (env.DUALTRACK_CODEX === "1" || (args[0] === "tmp-clean" && env.DOTSKILLS_TMP_CLEAN === "0")) return;
-  const bin = env.DOTSKILLS_BIN || path.join(dotHome(), "bin", process.platform === "win32" ? "dotskills.exe" : "dotskills");
+  const bin = engineFile();
   if (!fs.statSync(bin).isFile()) return;
   const script = /\.[cm]?js$/i.test(bin);
   const child = spawn(script ? process.execPath : bin, [...(script ? [bin] : []), ...args], { detached: true, stdio: "ignore", windowsHide: true });
@@ -127,6 +134,74 @@ const matches = (matcher, tool) => {
 };
 
 const NOTHING = { context: "", block: "" };
+
+// ── 다섯 호스트의 공통 계약 ─────────────────────────────────
+// 엔진의 짝은 engine/src/hook/{normalize,render}.rs 이고, 둘은 tests/hook-golden-contract.json 하나로 맞춘다.
+
+const TOOL_NAMES = {
+  claude: {}, codex: {},
+  antigravity: { write_file: "Write", edit_file: "Edit", run_command: "Bash", write_to_file: "Write", replace_file_content: "Edit", multi_replace_file_content: "MultiEdit" },
+  opencode: { bash: "Bash", powershell: "PowerShell", edit: "Edit", multiedit: "MultiEdit", write: "Write", task: "Task" },
+  grok: {
+    run_terminal_command: "Bash", run_terminal_cmd: "Bash", Shell: "Bash", spawn_subagent: "Task",
+    search_replace: "Edit", hashline_edit: "Edit", StrReplace: "Edit", write: "Write", EditNotebook: "NotebookEdit",
+    read_file: "Read", hashline_read: "Read", grep: "Grep", hashline_grep: "Grep", list_dir: "LS", web_fetch: "WebFetch", web_search: "WebSearch",
+  },
+};
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const textOf = (value) => (typeof value === "string" && value.trim() ? value : undefined);
+const firstText = (...values) => values.map(textOf).find(Boolean);
+
+/** 도구 입력에서 경로·명령·내용의 칸 이름을 Claude 의 것으로 맞춘다. */
+function toolInput(host, args) {
+  if (!isObject(args) || !(host in TOOL_NAMES)) return args;
+  const added = {
+    antigravity: () => ({ command: args.CommandLine, file_path: args.TargetFile ?? args.Path }),
+    opencode: () => ({ file_path: args.filePath }),
+    grok: () => ({ file_path: args.file_path ?? args.filePath ?? args.path ?? args.target_notebook, content: args.content ?? args.contents }),
+  }[host]?.() ?? {};
+  const { filePath, ...rest } = args;
+  return { ...(host === "opencode" ? rest : args), ...Object.fromEntries(Object.entries(added).filter(([, value]) => value != null && value !== "")) };
+}
+
+/**
+ * 호스트마다 다른 훅 입력을 NormalizedHookEvent 하나로 바꾼다. 입력의 글만 보고 정하며 환경변수와 디스크는 보지 않는다. 없는 칸은 뺀다.
+ * @returns {{host:string, event:string, session_id?:string, agent_id?:string, parent_session_ids?:string[], cwd?:string, source?:string, tool_name?:string, tool_input?:any, invocation?:number}|null} 객체가 아니면 null
+ */
+export function normalizeHookEvent(host, event, input) {
+  if (!isObject(input)) return null;
+  const parents = [input.parent_session_ids ?? []].flat().filter(textOf), said = textOf(input.source);
+  const source = event !== "SessionStart" ? said : host === "grok" ? (said === "load" ? "resume" : "startup") : ["antigravity", "opencode"].includes(host) ? said ?? "startup" : said;
+  const call = isObject(input.toolCall) ? { name: input.toolCall.name, args: input.toolCall.args } : { name: input.tool_name ?? input.toolName ?? input.tool, args: input.tool_input ?? input.toolInput ?? input.input ?? input.args };
+  const isTool = ["PreToolUse", "PostToolUse"].includes(event) && typeof call.name === "string", names = TOOL_NAMES[host] ?? {};
+  const fields = {
+    host, event,
+    session_id: firstText(input.session_id, input.sessionId, input.sessionID, input.conversationId),
+    agent_id: firstText(input.agent_id, input.agentId),
+    parent_session_ids: parents.length ? parents : undefined,
+    cwd: firstText(input.cwd, input.workspaceRoot, input.workspacePaths?.[0]),
+    source,
+    ...(isTool && { tool_name: Object.hasOwn(names, call.name) ? names[call.name] : call.name, tool_input: toolInput(host, call.args ?? {}) }),
+    invocation: event === "PreInvocation" && input.invocationNum > 0 ? input.invocationNum : undefined,
+  };
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+}
+
+/** 훅 파일에 주는 입력. 훅은 Claude 의 칸 이름만 안다. */
+const payloadOf = ({ host, event, invocation, ...payload }) => payload;
+
+/** 답을 그 호스트의 출력 꼴로 적는다. 모르는 칸을 넣으면 출력 전체를 버리는 호스트가 있고, allow 를 적으면 사용자 승인을 건너뛴다. */
+export function renderHookAnswer(host, event, { context = "", block = "" }) {
+  if (host === "opencode") return { context, block };
+  const text = [context, block].filter(Boolean).join("\n\n");
+  if (host === "antigravity") {
+    if (event === "PreToolUse") return block ? { decision: "deny", reason: block } : {};
+    return text && event !== "PostToolUse" ? { injectSteps: [{ systemMessage: { systemMessage: text } }] } : {};
+  }
+  // Grok 은 세션 시작에 낸 글을 버린다.
+  if (!text || (host === "grok" && event === "SessionStart")) return {};
+  return { hookSpecificOutput: { hookEventName: event, ...(event === "PreToolUse" && block ? { permissionDecision: "deny", permissionDecisionReason: block } : { additionalContext: text }) } };
+}
 const hooksFor = (groups, tool) => groups.filter((group) => matches(group.matcher, tool)).flatMap((group) => group.hooks);
 
 /** 그 이벤트의 훅을 모두 돌려 { context, block } 하나로 합친다. 읽지 못하거나 실패하면 빈 글이다. */
@@ -174,19 +249,18 @@ const HOST_PLUGINS = {
 };
 
 /** 결정 요약과 여러 플러그인의 세션 시작 훅을 이 프로세스 하나에서 돌려 한 글로 낸다. */
-async function sessionStart(host, where, input) {
+async function sessionStart(host, where, input, { byEngine = false } = {}) {
   // Grok 은 ~/.claude/settings.json 의 훅도 돌린다. 거기서 낸 글은 버려지고, 같은 일은 grok 쪽 등록이 한다.
-  if (process.env.GROK_HOOK_EVENT || !input || typeof input !== "object" || Array.isArray(input)) return {};
-  const decisions = path.join(dotHome(), "decision-memory", "hooks", "hooks.json"), briefed = fs.existsSync(decisions);
+  const call = normalizeHookEvent(host, "SessionStart", input);
+  if (process.env.GROK_HOOK_EVENT || !call) return {};
+  const decisions = path.join(dotHome(), "decision-memory", "hooks", "hooks.json"), briefed = byEngine || fs.existsSync(decisions);
   const files = HOST_PLUGINS[host](where).map((dir) => path.join(dir, "hooks", "session-start.json")).filter((file) => fs.existsSync(file));
-  const results = await Promise.all([...(briefed ? [decisions] : []), ...files].map((file) => runHooks(file, "SessionStart", input, { briefed })));
+  const results = await Promise.all([...(briefed && !byEngine ? [decisions] : []), ...files].map((file) => runHooks(file, "SessionStart", { ...input, ...payloadOf(call) }, { briefed })));
   const all = results.map(({ context }) => context).filter(Boolean).join("\n\n"), text = all.slice(0, cutAt(all)).trim();
-  return text ? { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } } : {};
+  return renderHookAnswer(host, "SessionStart", { context: text });
 }
 
 // ── Antigravity ─────────────────────────────────────────────
-
-const AGY_TOOLS = { write_file: "Write", edit_file: "Edit", run_command: "Bash", write_to_file: "Write", replace_file_content: "Edit", multi_replace_file_content: "MultiEdit" };
 
 /** transcript 의 마지막 모델 답. 없으면 빈 글. */
 function lastAnswer(file) {
@@ -204,25 +278,21 @@ function lastAnswer(file) {
 
 /** Antigravity 의 입력을 받아 그 이벤트의 출력을 돌려준다. 할 말이 없으면 {} 다. 모르는 칸을 넣으면 출력 전체가 버려진다. */
 export async function antigravity(event, hooksFile, input) {
-  const base = { session_id: input.conversationId, cwd: input.cwd || input.workspacePaths?.[0] };
-  const inject = ({ context, block }) => {
-    const text = [context, block].filter(Boolean).join("\n\n");
-    return text ? { injectSteps: [{ systemMessage: { systemMessage: text } }] } : {};
-  };
-  if (event === "SessionStart") return inject(await runHooks(hooksFile, "SessionStart", { ...base, source: "startup" }));
+  const base = payloadOf(normalizeHookEvent("antigravity", event, input) ?? {}), pending = pendingContext(base, hooksFile);
+  const answer = (value) => renderHookAnswer("antigravity", event, value);
+  if (event === "SessionStart") return answer(await runHooks(hooksFile, "SessionStart", base));
   if (event === "PreInvocation") {
     // 모델을 부를 때마다 온다. 0(값이 0 이면 칸이 빠진다)이 사용자 발화 뒤의 첫 호출이다.
-    if (input.invocationNum) return {};
-    return inject(await runHooks(hooksFile, "UserPromptSubmit", { ...base, prompt: input.lastUserInput ?? "" }));
+    const saved = await pending.take();
+    if (input.invocationNum) return answer({ context: saved.join("\n\n") });
+    const { context, block } = await runHooks(hooksFile, "UserPromptSubmit", { ...base, prompt: input.lastUserInput ?? "" });
+    return answer({ context: [...saved, context].filter(Boolean).join("\n\n"), block });
   }
   if (event === "PreToolUse") {
-    const { name, args = {} } = input.toolCall ?? {};
-    const { block } = await runHooks(hooksFile, "PreToolUse", {
-      ...base, tool_name: AGY_TOOLS[name] ?? name,
-      tool_input: { ...args, ...(args.CommandLine && { command: args.CommandLine }), ...((args.TargetFile ?? args.Path) && { file_path: args.TargetFile ?? args.Path }) },
-    });
-    // 통과할 때 allow 를 적으면 사용자 승인까지 건너뛰므로 아무것도 적지 않는다.
-    return block ? { decision: "deny", reason: block } : {};
+    const { context, block } = await runHooks(hooksFile, "PreToolUse", base);
+    // 이 자리에는 글을 실을 칸이 없다. 적어 두었다가 도구 결과를 받아 모델을 다시 부를 때(PreInvocation) 싣는다.
+    if (!block) pending.add([context]);
+    return answer({ context, block });
   }
   if (event === "Stop") {
     // 오류나 사용자 중단으로 끝난 것은 이어서 시키지 않는다.
@@ -235,20 +305,34 @@ export async function antigravity(event, hooksFile, input) {
 
 // ── Grok CLI ────────────────────────────────────────────────
 
-const GROK_TOOLS = {
-  run_terminal_command: "Bash", run_terminal_cmd: "Bash", Shell: "Bash", spawn_subagent: "Task",
-  search_replace: "Edit", hashline_edit: "Edit", StrReplace: "Edit", write: "Write", EditNotebook: "NotebookEdit",
-  read_file: "Read", hashline_read: "Read", grep: "Grep", hashline_grep: "Grep", list_dir: "LS", web_fetch: "WebFetch", web_search: "WebSearch",
-};
+/** 엔진 훅이 runtime.db 에 적어 둔 글을 꺼내면서 지운다. DB 가 없으면 열지 않고, 읽지 못하면 없는 것으로 본다. */
+async function takeFromEngine(name) {
+  const file = path.join(dotHome(), "state", "runtime.db");
+  if (!fs.existsSync(file)) return [];
+  const { emitWarning } = process;
+  let db;
+  try {
+    process.emitWarning = (warning, ...rest) => String(warning).includes("SQLite is an experimental feature") || emitWarning.call(process, warning, ...rest);
+    const { DatabaseSync } = await import("node:sqlite");
+    db = new DatabaseSync(file);
+    db.exec("PRAGMA busy_timeout=3000");
+    const where = "namespace='hook-pending' AND key=? AND (expires_at IS NULL OR expires_at>unixepoch())";
+    // 전할 것이 없을 때는 쓰기 잠금을 잡지 않는다.
+    if (!db.prepare(`SELECT 1 FROM kv_state WHERE ${where}`).get(name)) return [];
+    const row = db.prepare(`DELETE FROM kv_state WHERE ${where} RETURNING value`).get(name), value = JSON.parse(row?.value ?? "[]");
+    return Array.isArray(value) ? value : [];
+  } catch { return []; } finally { db?.close(); process.emitWarning = emitWarning; }
+}
 
 /**
- * 아직 모델에게 전하지 못한 글들. 세션·하위 에이전트·플러그인마다 파일 하나다.
+ * 아직 모델에게 전하지 못한 글들(Grok, Antigravity). 폴더 이름은 엔진이 청소하는 이름 그대로 함께 쓴다. 세션·하위 에이전트·플러그인마다 파일 하나다.
+ * 엔진 훅은 같은 이름으로 state/runtime.db 에 적는다. 엔진에서 JS 로 되돌려도 글을 잃지 않도록 꺼낼 때 둘을 함께 본다.
  * 이름이 세션의 해시로 시작해, 오래된 것을 치우는 쪽(엔진과 decision-memory 의 state-cleanup.mjs)이 아직 쓰는 세션의 것을 알아본다.
  */
-function grokPending({ session_id: session, agent_id: agent = "" }, hooksFile) {
+function pendingContext({ session_id: session, agent_id: agent = "" }, hooksFile) {
   const dir = path.join(dotHome(), "state", "grok-context");
   const hash = (text, length) => createHash("sha256").update(text).digest("hex").slice(0, length);
-  const file = path.join(dir, `${hash(String(session), 16)}.${hash(JSON.stringify([session, agent, hooksFile]), 24)}.json`);
+  const name = `${hash(String(session), 16)}.${hash(JSON.stringify([session, agent, hooksFile]), 24)}`, file = path.join(dir, `${name}.json`);
   const read = (from) => { try { const value = JSON.parse(fs.readFileSync(from, "utf8")); return Array.isArray(value) ? value : []; } catch { return []; } };
   return {
     add(blocks) {
@@ -259,10 +343,10 @@ function grokPending({ session_id: session, agent_id: agent = "" }, hooksFile) {
       fs.renameSync(temp, file);
     },
     /** 꺼내면서 지운다. 도구 여러 개가 함께 끝나도 이름을 먼저 바꾼 하나만 가져간다. */
-    take() {
-      const taken = `${file}.${process.pid}.taken`;
-      try { fs.renameSync(file, taken); } catch { return []; }
-      try { return read(taken); } finally { fs.rmSync(taken, { force: true }); }
+    async take() {
+      const taken = `${file}.${process.pid}.taken`, saved = await takeFromEngine(name);
+      try { fs.renameSync(file, taken); } catch { return saved; }
+      try { return [...new Set([...read(taken), ...saved])]; } finally { fs.rmSync(taken, { force: true }); }
     },
   };
 }
@@ -272,11 +356,9 @@ function grokPending({ session_id: session, agent_id: agent = "" }, hooksFile) {
  * Grok 은 SessionStart·UserPromptSubmit·PostCompact 가 낸 글을 버린다. 적어 두었다가 바로 다음 도구 결과(PostToolUse)에 붙인다.
  */
 export async function grok(event, hooksFile, input) {
-  const agent = input.agent_id ?? input.agentId;
-  const base = { session_id: input.session_id ?? input.sessionId, cwd: input.cwd ?? input.workspaceRoot, ...(agent && { agent_id: agent }) };
-  const pending = grokPending(base, hooksFile), specific = (value) => ({ hookSpecificOutput: { hookEventName: event, ...value } });
+  const base = payloadOf(normalizeHookEvent("grok", event, input) ?? {}), pending = pendingContext(base, hooksFile), answer = (value) => renderHookAnswer("grok", event, value);
   if (event === "SessionStart" || event === "PostCompact") {
-    const { context, block } = await runHooks(hooksFile, event, { ...base, ...(event === "SessionStart" && { source: input.source === "load" ? "resume" : "startup" }) });
+    const { context, block } = await runHooks(hooksFile, event, base);
     pending.add([context, block]);
     return {};
   }
@@ -287,22 +369,15 @@ export async function grok(event, hooksFile, input) {
     return {};
   }
   if (event === "PreToolUse") {
-    const name = input.tool_name ?? input.toolName, args = input.tool_input ?? input.toolInput ?? {};
-    const file = args.file_path ?? args.filePath ?? args.path ?? args.target_notebook, content = args.content ?? args.contents;
-    const { context, block } = await runHooks(hooksFile, event, {
-      ...base, tool_name: GROK_TOOLS[name] ?? name,
-      tool_input: { ...args, ...(file !== undefined && { file_path: file }), ...(content !== undefined && { content }) },
-    });
-    if (block) return specific({ permissionDecision: "deny", permissionDecisionReason: block });
-    return context ? specific({ additionalContext: context }) : {};
+    return answer(await runHooks(hooksFile, event, base));
   }
   if (event === "PostToolUse") {
-    const all = pending.take().join("\n\n");
+    const all = (await pending.take()).join("\n\n");
     // 한 번에 다 못 전하면 줄 끝에서 자르고, 나머지는 그다음 도구 결과에 붙인다.
     const cut = cutAt(all);
     const text = all.slice(0, cut).trim();
     pending.add([all.slice(cut).trim()]);
-    return text ? specific({ additionalContext: text }) : {};
+    return answer({ context: text });
   }
   if (event === "Stop") {
     // 세션이 끝날 때도 한 번 더 온다. 그때는 이어서 시킬 수 없다.
@@ -318,7 +393,8 @@ export async function grok(event, hooksFile, input) {
 const NOTE = "[dotskills 훅 — 사용자가 쓴 글이 아님]";
 const NOTED = /\n\n\[dotskills [^\]\n]*사용자가 쓴 글이 아님\]\n/;
 const AUTOMATIC = /^\s*\[[^\]\n]*사용자가 쓴 글이 아님\]/;
-const OPENCODE_TOOLS = { bash: "Bash", powershell: "PowerShell", edit: "Edit", multiedit: "MultiEdit", write: "Write", task: "Task" };
+/** 엔진이 대신 처리할 줄 아는 것. 결정 기억의 두 이벤트뿐이고, 다른 플러그인의 가드는 언제나 JS 로 돈다. */
+const byEngine = (event, hooksFile) => ["SessionStart", "PreToolUse"].includes(event) && path.basename(path.dirname(path.dirname(hooksFile))) === "decision-memory" && hookEngine() === "rust";
 // 사용자가 다시 말하기 전까지 한 세션을 이어서 시키는 상한.
 const MAX_CONTINUES = 2;
 const MAX_SESSIONS = 500;
@@ -339,8 +415,13 @@ export function openCodePlugin({ id, hooksFile }) {
     if (!groupsOf.has(event)) groupsOf.set(event, commandGroups(hooks[event] ?? []).groups);
     const matching = hooksFor(groupsOf.get(event), input.tool_name), payload = { ...input, hook_event_name: event };
     if (!(await Promise.all(matching.map((hook) => wanted(hook, payload)))).some(Boolean)) return NOTHING;
-    const options = { stdio: "pipe", windowsHide: true, env: process.env };
-    const { stdout } = await runProcess("node", [fileURLToPath(import.meta.url), "run", event, hooksFile], options, { timeout: 5 + Math.max(...matching.map(timeoutOf)) }, input);
+    const options = { stdio: "pipe", windowsHide: true, env: process.env }, limit = { timeout: 5 + Math.max(...matching.map(timeoutOf)) };
+    if (byEngine(event, hooksFile)) {
+      // 엔진이 없거나 죽거나 못 읽을 답을 내면 아래의 JS 로 다시 돌린다.
+      const { code, stdout } = await runProcess(engineFile(), ["hook", event, "--host", "opencode", "--target", hooksFile], options, limit, input);
+      if (code === 0) try { return { ...NOTHING, ...JSON.parse(stdout) }; } catch { /* JS 로 */ }
+    }
+    const { stdout } = await runProcess("node", [fileURLToPath(import.meta.url), "run", event, hooksFile], options, limit, input);
     try { return { ...NOTHING, ...JSON.parse(stdout) }; } catch { return NOTHING; }
   };
   return {
@@ -351,10 +432,12 @@ export function openCodePlugin({ id, hooksFile }) {
       const stateOf = (sessionID) => {
         if (!sessions.has(sessionID)) {
           if (sessions.size >= MAX_SESSIONS) sessions.delete(sessions.keys().next().value);
-          sessions.set(sessionID, { started: false, pinned: "", continues: 0, lastId: null });
+          sessions.set(sessionID, { started: false, pinned: "", continues: 0, lastId: null, advice: new Map() });
         }
         return sessions.get(sessionID);
       };
+      /** 호출의 식별자. 옛 판은 callID 로 준다. 없으면 어느 결과에 붙일지 알 수 없어 알림을 싣지 않는다. */
+      const callOf = (event) => event?.id ?? event?.callID;
       const lookup = async (sessionID) => {
         const session = await ctx.session.get({ sessionID }).catch(() => null);
         return { session, base: { session_id: sessionID, cwd: session?.location?.directory ?? here } };
@@ -369,6 +452,7 @@ export function openCodePlugin({ id, hooksFile }) {
           if (typeof text !== "string" || !sessionID || AUTOMATIC.test(text)) return;
           const state = stateOf(sessionID), { session, base } = await lookup(sessionID);
           state.continues = 0;
+          state.advice.clear(); // 끝나지 못한 호출의 알림이 남지 않게 한다.
           // 다른 플러그인이 뒤에 붙인 글은 사용자의 말이 아니다.
           const prompt = text.split(NOTED)[0], blocks = [];
           if (!state.started) {
@@ -385,14 +469,23 @@ export function openCodePlugin({ id, hooksFile }) {
       await hook(ctx.tool ?? {}, "execute.before", async (event) => {
         let block = "";
         try {
+          let context;
           const { session, base } = await lookup(event.sessionID);
-          const { filePath, ...input } = event.input ?? event.args ?? {};
-          ({ block } = await run("PreToolUse", {
-            ...base, ...(session?.parentID && { parent_session_ids: [session.parentID] }),
-            tool_name: OPENCODE_TOOLS[event.tool] ?? event.tool, tool_input: { ...input, ...(filePath && { file_path: filePath }) },
-          }));
+          ({ context, block } = await run("PreToolUse", payloadOf(normalizeHookEvent("opencode", "PreToolUse", {
+            ...base, ...(session?.parentID && { parent_session_ids: [session.parentID] }), tool: event.tool, input: event.input ?? event.args,
+          }))));
+          if (context && !block && callOf(event)) stateOf(event.sessionID).advice.set(callOf(event), context);
         } catch { /* 훅을 못 돌리면 통과시킨다. */ }
         if (block) throw new Error(block);
+      });
+
+      // 도구를 막지 않고 글만 실을 자리가 실행 전에는 없다. 그 호출의 결과 끝에만 붙인다. 함께 돈 다른 호출에는 붙이지 않는다.
+      await hook(ctx.tool ?? {}, "execute.after", (event) => {
+        const advice = sessions.get(event?.sessionID)?.advice, text = advice?.get(callOf(event)), out = event?.output;
+        if (!text) return;
+        advice.delete(callOf(event));
+        const target = typeof out === "string" ? event : typeof out?.output === "string" ? out : null;
+        if (target) target.output += `\n\n${NOTE}\n${text}`;
       });
 
       // 압축하면 프롬프트에 붙여 둔 글이 사라진다. 다시 받은 글을 그 뒤의 모든 호출에 싣는다(기록에는 남지 않는다).
@@ -456,9 +549,9 @@ if (isMain()) {
   let output = {};
   process.env.DOTSKILLS_HOOK_BRIDGE = "1";
   try {
-    const [host, event, target] = process.argv.slice(2), input = JSON.parse(fs.readFileSync(0, "utf8"));
-    if (host === "run") output = await runHooks(target, event, input);
-    else if (host in HOST_PLUGINS) output = event === "SessionStart" ? await sessionStart(host, target, input) : {};
+    const [host, event, target, briefed] = process.argv.slice(2), input = JSON.parse(fs.readFileSync(0, "utf8"));
+    if (host === "run") output = await runHooks(target, event, { ...input, ...payloadOf(normalizeHookEvent("opencode", event, input) ?? {}) });
+    else if (host in HOST_PLUGINS) output = event === "SessionStart" ? await sessionStart(host, target, input, { byEngine: briefed === "--briefed" }) : {};
     else output = await { antigravity, grok }[host](event, target, input);
   } catch { output = {}; }
   // 시간이 지난 훅이 살아 있어도 기다리지 않는다. 출력이 끝난 뒤에 나간다.

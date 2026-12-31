@@ -95,12 +95,12 @@ test("A4_keep_switch: DOTSKILLS_KEEP_TMP=1 이면 실행 루트를 지우지 않
 
 test("A5_existing_shape_kept: 가져오기만 하면 시험이 돌지 않고, 시험 동시성 문자열은 한 곳에만 있다(tconc1 T1 유지)", async () => {
   const m = await mod();
-  assert.equal(m.CONCURRENCY, 4);
+  assert.equal(m.CONCURRENCY, m.testConcurrency());
   assert.equal(typeof m.makePlan, "function");
   assert.equal(typeof m.runTests, "function");
   const src = fs.readFileSync(SCRIPT, "utf8");
   assert.equal((src.match(/test-concurrency/g) || []).length, 1);
   assert.equal(src.charCodeAt(0) === 0xfeff, false, "BOM 금지");
   const plan = m.makePlan(ROOT, ["tests/a.test.mjs"]);
-  assert.deepEqual(plan.args, ["--test", "--test-concurrency=4", "tests/a.test.mjs"], "계획의 인자 모양은 그대로");
+  assert.deepEqual(plan.args, ["--test", `--test-concurrency=${m.CONCURRENCY}`, "tests/a.test.mjs"], "계획의 인자 모양은 그대로");
 });

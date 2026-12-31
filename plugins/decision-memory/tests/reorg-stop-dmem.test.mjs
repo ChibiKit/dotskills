@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { renderBrief } from "../lib/brief.mjs";
 
 const CLI = fileURLToPath(new URL("../scripts/dm.mjs", import.meta.url));
 const BASE = os.tmpdir();
@@ -60,7 +61,7 @@ test("P2: brief는 활성 결정 앞에 정정 절을 두고 최신 정정부터
   assert.ok(corrections.indexOf(newer) < corrections.indexOf(older), out);
 });
 
-test("P2: 정정이 없으면 brief는 기존 출력을 바이트 단위로 유지한다", t => {
+test("P2: 정정이 없으면 brief는 대기와 결정의 번호·한 줄 요약만 정해진 모양으로 낸다", t => {
   const f = fixture(t);
   add(f, "decision", DECISION, ["--scope", "서버운영"]);
   const command = "node gate.mjs";
@@ -72,8 +73,9 @@ test("P2: 정정이 없으면 brief는 기존 출력을 바이트 단위로 유�
     "### 대기 중",
     `- #${pending.id} ${command} (pid 4242, 알림 claude:fixture, ${pending.opened_at.slice(0, 10)})`,
     DECISION_HEADING,
-    `- ${decision.ts.slice(0, 10)} [서버운영] ${DECISION}`,
-    `검색: node "${CLI}" search "<질의>"`,
+    `- #${decision.id} ${decision.ts.slice(0, 10)} [서버운영] ${DECISION}`,
+    `검색: node "${CLI}" search "<질의>" (번호로 전문 보기: show <번호>)`,
+    "총 1건(결정 1·정정 0) 중 1건 표시",
   ].join("\n");
   const out = dm(f, ["brief"]);
   assert.ok(out.includes(DECISION), out);
@@ -85,15 +87,21 @@ test("P2: 정정만 있으면 결정에 바이트를 남겨 두지 않고 정정
   const f = fixture(t);
   const limit = 600;
   const corrections = ["접속 경로", "실패 원인", "배포 설정"].map(label =>
-    `${label} 수정. ${"변경 기록 확인과 검수 ".repeat(4).trimEnd()}`);
-  assert.ok(bytes(corrections.join("\n")) > limit / 2);
-  for (const text of corrections) add(f, "correction", text);
+    `${label} 수정. ${"변경 기록 확인과 검수 ".repeat(2).trimEnd()}`);
+  for (const text of corrections) add(f, "correction", text, ["--grade", "normal"]);
 
   const out = dm(f, ["brief", "--max-bytes", String(limit)]);
   const section = correctionSection(out);
   assert.doesNotMatch(out, /^### (?![^\n]*정정)[^\n]+$/m);
   for (const text of corrections) assert.ok(section.includes(text), out);
   assert.ok(section.indexOf(corrections[2]) < section.indexOf(corrections[0]), out);
+  assert.ok(bytes(section) > limit / 2, `정정 절 ${bytes(section)}바이트`);
+  // 검색 안내 줄은 dm.mjs 경로가 짧을 때만 실린다. 저장소를 어디에 두어도 결과가 같아야 한다.
+  const records = corrections.map((text, i) => ({ id: i + 1, ts: "2026-01-01T00:00:00.000Z", kind: "correction", text }));
+  for (let length = 1; length <= limit; length++) {
+    const brief = renderBrief({ records, maxBytes: limit, dmPath: "x".repeat(length) });
+    assert.ok(corrections.every(text => brief.includes(text)) && bytes(brief) <= limit, `경로 ${length}자: ${brief}`);
+  }
   assert.ok(bytes(out) <= limit, `상한 ${limit}바이트, 출력 ${bytes(out)}바이트`);
   assert.ok(!out.includes("\uFFFD"));
 });
@@ -102,7 +110,8 @@ for (const [limit, flags] of [[2048, []], [600, ["--max-bytes", "600"]]]) {
   test(`P2: 결정과 정정이 많아도 ${limit}바이트 상한의 절반 안에 최신 정정을 먼저 싣는다`, t => {
     const f = fixture(t);
     for (let i = 1; i <= 12; i++) add(f, "decision", `배포 결정 ${i}번 ${"실행 순서와 확인 방법 ".repeat(30)}`);
-    for (let i = 1; i <= 8; i++) add(f, "correction", `기존 기록 ${i}번 ${"실행 조건과 실패 원인 ".repeat(30)}`);
+    // 글이 거의 같으면 반복 위반으로 앞에 온다. 여기서는 등급이 같을 때의 순서를 본다.
+    for (let i = 1; i <= 8; i++) add(f, "correction", `기존 기록 ${i}번 ${"실행 조건과 실패 원인 ".repeat(30)}`, ["--grade", "normal"]);
     const newest = "가장 최근에는 배포 설정을 수정함";
     add(f, "correction", newest);
 

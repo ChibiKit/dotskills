@@ -56,6 +56,22 @@ test("한 플러그인에서 예상 못 한 오류가 나도 다음 플러그인
   only(json(files.codex).hooks, "Stop", "decision-memory/");
 }));
 
+test("바깥에 CARGO_TARGET_DIR 이 있어도 엔진은 시험마다 자기 홈 안에서 빌드한다", async () => {
+  const saved = process.env.CARGO_TARGET_DIR;
+  try {
+    await sandbox(async ({ base }) => {
+      // 함께 도는 시험이 같은 폴더의 산출물을 지우면 설치가 ENOENT 로 멈춘다.
+      const shared = path.join(base, "shared-target");
+      process.env.CARGO_TARGET_DIR = shared;
+      await sandbox(async ({ dot, cli }) => {
+        cli("install");
+        assert.ok(fs.existsSync(path.join(dot, "build", "engine", "release")));
+      });
+      assert.equal(fs.existsSync(shared), false);
+    });
+  } finally { if (saved === undefined) delete process.env.CARGO_TARGET_DIR; else process.env.CARGO_TARGET_DIR = saved; }
+});
+
 test("명령 꼴이 어떻든 다시 설치해도 한 번만 등록되고, 설정에서 빼거나 제거하면 우리 것만 사라진다", () => sandbox(async ({ dot, files, cli, useLocal }) => {
   write(files.codex, { hooks: { Stop: [run("echo mine"), run("echo shared")] } });
   plugin(dot, "quoted", {

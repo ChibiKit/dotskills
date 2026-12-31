@@ -31,7 +31,7 @@ test("T1_exports_and_import_does_not_run_tests: 가져오기만 해서는 시험
   const t0 = Date.now();
   const m = await mod();
   assert.ok(Date.now() - t0 < 5000, "가져오기가 시험을 돌렸다");
-  assert.equal(m.CONCURRENCY, 4, "기본 동시성은 4");
+  assert.equal(m.CONCURRENCY, m.testConcurrency(), "동시성은 이 PC 의 코어 수와 환경변수로 정한다");
   assert.equal(typeof m.makePlan, "function");
   assert.equal(typeof m.runTests, "function");
   const src = fs.readFileSync(SCRIPT, "utf8");
@@ -39,7 +39,7 @@ test("T1_exports_and_import_does_not_run_tests: 가져오기만 해서는 시험
   assert.equal(src.charCodeAt(0) === 0xfeff, false, "BOM 금지");
 });
 
-test("T2_plan_passes_concurrency_and_root_from_script_location: 계획은 test-concurrency=4 를 넘기고 루트는 스크립트 위치다", async () => {
+test("T2_plan_passes_concurrency_and_root_from_script_location: 계획은 정한 동시성을 넘기고 루트는 스크립트 위치다", async () => {
   const { makePlan, CONCURRENCY } = await mod();
   const plan = makePlan();
   assert.equal(norm(plan.root), norm(ROOT));
@@ -60,7 +60,8 @@ test("T3_file_list_matches_repo_exactly: 계획의 파일 목록 = 저장소 *.t
   assert.ok(listed.includes("tests/tconc1-test-all.test.mjs"), "이 계약 시험도 목록에 있다");
 });
 
-test("T4_list_mode_prints_root_and_concurrency_first_line_regardless_of_cwd_and_env: --list 는 첫 줄에 루트·동시성을 찍고 cwd·환경 변수로 대상이 바뀌지 않는다", () => {
+test("T4_list_mode_prints_root_and_concurrency_first_line_regardless_of_cwd_and_env: --list 는 첫 줄에 루트·동시성을 찍고 cwd·환경 변수로 대상이 바뀌지 않는다", async () => {
+  const { CONCURRENCY } = await mod();
   const other = tmp("cwd");
   const env = { ...process.env, H43_CWD: other, DOTSKILLS_ROOT: other, INIT_CWD: other, npm_config_prefix: other };
   const r = spawnSync(process.execPath, [SCRIPT, "--list"], { cwd: other, env, encoding: "utf8", timeout: 20000 });
@@ -69,7 +70,7 @@ test("T4_list_mode_prints_root_and_concurrency_first_line_regardless_of_cwd_and_
   const m = /^test-all: root=(.+) concurrency=(\d+)$/.exec(lines[0]);
   assert.ok(m, `첫 줄 형식: ${lines[0]}`);
   assert.equal(norm(m[1]), norm(ROOT), "루트는 스크립트가 있는 저장소");
-  assert.equal(m[2], "4");
+  assert.equal(m[2], String(CONCURRENCY));
   assert.ok(lines.length > 50, "첫 줄 뒤에 파일 목록이 나온다");
   assert.ok(lines.slice(1).every((l) => l.endsWith(".test.mjs")));
   const stat = fs.readdirSync(other);
@@ -77,7 +78,7 @@ test("T4_list_mode_prints_root_and_concurrency_first_line_regardless_of_cwd_and_
 });
 
 test("T5_run_tests_propagates_exit_code_and_uses_given_root: 실패 시험이 있으면 종료 코드 ≠ 0, 모두 통과하면 0, 시험은 주어진 루트에서 돈다", async () => {
-  const { makePlan, runTests } = await mod();
+  const { CONCURRENCY, makePlan, runTests } = await mod();
   const dir = tmp("run");
   fs.writeFileSync(path.join(dir, "ok.test.mjs"), 'import t from "node:test"; t("ok", () => {});\n');
   fs.writeFileSync(path.join(dir, "bad.test.mjs"), 'import t from "node:test"; import a from "node:assert"; t("bad", () => a.equal(1, 2));\n');
@@ -89,7 +90,18 @@ test("T5_run_tests_propagates_exit_code_and_uses_given_root: 실패 시험이 �
   assert.match(fail.output, /bad/);
   const plan = makePlan(dir, ["ok.test.mjs"]);
   assert.equal(norm(plan.root), norm(dir));
-  assert.deepEqual(plan.args, ["--test", "--test-concurrency=4", "ok.test.mjs"]);
+  assert.deepEqual(plan.args, ["--test", `--test-concurrency=${CONCURRENCY}`, "ok.test.mjs"]);
+});
+
+test("T7_concurrency_follows_cores_within_bounds: 코어 수의 절반을 2~12 안에서 쓰고, 환경변수가 있으면 그 값이다", async () => {
+  const { testConcurrency } = await mod();
+  assert.deepEqual([1, 2, 4, 8, 15, 24, 32, 256].map(cores => testConcurrency({ env: {}, cores })), [2, 2, 2, 4, 7, 12, 12, 12]);
+  const given = value => testConcurrency({ env: { DOTSKILLS_TEST_CONCURRENCY: value }, cores: 32 });
+  assert.deepEqual(["1", " 6 ", "40", "", "  "].map(given), [1, 6, 40, 12, 12]);
+  for (const bad of ["0", "-1", "2.5", "abc", "1e1", "1000"]) assert.throws(() => given(bad), /DOTSKILLS_TEST_CONCURRENCY/, bad);
+  const list = value => spawnSync(process.execPath, [SCRIPT, "--list"], { env: { ...process.env, DOTSKILLS_TEST_CONCURRENCY: value }, encoding: "utf8", timeout: 20000 });
+  assert.match(list("3").stdout.split(/\r?\n/)[0], / concurrency=3$/);
+  assert.notEqual(list("많이").status, 0, "틀린 값을 조용히 넘기지 않는다");
 });
 
 test("T6_package_json_test_script: 루트 package.json 의 test 는 test-all 을 부른다", () => {

@@ -1,6 +1,14 @@
 // 뼈대: 공개 모양만 둔다. 동작은 dual-track 과제 ds03b 에서 구현한다.
 use serde_json::{Map, Value};
+use std::cell::OnceCell;
 use std::path::Path;
+
+mod json;
+mod ledger;
+#[cfg(test)]
+mod tests;
+
+use ledger::Ledger;
 
 /// 판정 불가·설정 오류. `code` 는 `error[<code>]` 로 stderr 에 나온다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,11 +31,8 @@ pub struct ProjectConfig {
 impl ProjectConfig {
     /// 문법·키·자료형 검사. 오류 코드는 명세 `## 형식과 규칙`.
     pub fn parse(text: &str) -> Result<ProjectConfig, GuardError> {
-        let value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-            .map_err(|e| err("parse", e.to_string()))?;
-        let node: JsonNode = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-            .map_err(|e| err("parse", e.to_string()))?;
-        node.validate()?;
+        let json::Checked { value, duplicate_key } = json::parse(text).map_err(|e| err("parse", e.to_string()))?;
+        if let Some(key) = duplicate_key { return Err(err("duplicate-key", key)); }
         let obj = value.as_object().ok_or_else(|| err("parse", "expected object"))?;
         for key in obj.keys() {
             if !["version", "name", "impl_paths", "exempt_paths", "contract_paths", "tools"].contains(&key.as_str()) {
@@ -68,43 +73,6 @@ pub fn load_project(repo: &Path) -> Result<Option<ProjectConfig>, GuardError> {
 
 fn err(code: &'static str, message: impl Into<String>) -> GuardError {
     GuardError { code, message: message.into() }
-}
-
-enum JsonNode { Scalar, Array(Vec<JsonNode>), Object(Vec<(String, JsonNode)>) }
-impl<'de> serde::Deserialize<'de> for JsonNode {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct Visitor;
-        impl<'de> serde::de::Visitor<'de> for Visitor {
-            type Value = JsonNode;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("JSON") }
-            fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<JsonNode, E> { Ok(JsonNode::Scalar) }
-            fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<JsonNode, E> { Ok(JsonNode::Scalar) }
-            fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<JsonNode, E> { Ok(JsonNode::Scalar) }
-            fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<JsonNode, E> { Ok(JsonNode::Scalar) }
-            fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<JsonNode, E> { Ok(JsonNode::Scalar) }
-            fn visit_unit<E: serde::de::Error>(self) -> Result<JsonNode, E> { Ok(JsonNode::Scalar) }
-            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut a: A) -> Result<JsonNode, A::Error> {
-                let mut v = Vec::new(); while let Some(x) = a.next_element()? { v.push(x); } Ok(JsonNode::Array(v))
-            }
-            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut a: A) -> Result<JsonNode, A::Error> {
-                let mut v = Vec::new(); while let Some(x) = a.next_entry()? { v.push(x); } Ok(JsonNode::Object(v))
-            }
-        }
-        d.deserialize_any(Visitor)
-    }
-}
-impl JsonNode {
-    fn validate(&self) -> Result<(), GuardError> {
-        match self {
-            Self::Scalar => Ok(()),
-            Self::Array(items) => { for item in items { item.validate()?; } Ok(()) },
-            Self::Object(items) => {
-                let mut keys = std::collections::HashSet::new();
-                for (key, _) in items { if !keys.insert(key) { return Err(err("duplicate-key", key)); } }
-                for (_, value) in items { value.validate()?; } Ok(())
-            }
-        }
-    }
 }
 
 /// 경로 표기 정규화: 역슬래시→`/`, 앞의 `./`·`/` 제거, 연속 `/` 하나로, `.`·`..` 는 글자 그대로 풀어서, 소문자.
@@ -201,61 +169,6 @@ fn main_root(repo: &Path) -> Option<std::path::PathBuf> {
     let path = repo.join(dir.trim()).canonicalize().ok()?;
     Some(path.parent()?.to_path_buf())
 }
-fn task(repo: &Path, id: &str, audit: bool) -> Result<(), &'static str> {
-    let main = main_root(repo).ok_or("ledger-unreadable")?;
-    let dir = main.join(".dualtrack");
-    let file = dir.join("tasks.json");
-    let parse = |p: &Path| -> Option<Value> {
-        let s = std::fs::read_to_string(p).ok()?;
-        let v: Value = serde_json::from_str(s.trim_start_matches('\u{feff}')).ok()?;
-        v.get("tasks")?.as_object()?;
-        Some(v)
-    };
-    let data = if file.exists() { Some(parse(&file).ok_or("ledger-unreadable")?) } else { None };
-    let mut found = data.as_ref().and_then(|v| v["tasks"].get(id)).cloned();
-    if found.is_none() {
-        if let Ok(entries) = std::fs::read_dir(dir.join("archive")) {
-            for entry in entries.flatten() {
-                if entry.path().extension().is_some_and(|x| x == "json") {
-                    if let Some(v) = parse(&entry.path()) { if let Some(t) = v["tasks"].get(id) { found = Some(t.clone()); break; } }
-                }
-            }
-        }
-    }
-    let state = found.ok_or("task-unknown")?;
-    match state.get("state").and_then(Value::as_str) {
-        Some("running" | "built" | "passed") => Ok(()),
-        Some("landed") if audit => Ok(()),
-        _ => Err("task-not-active"),
-    }
-}
-fn contract_proof(repo: &Path, sha: &str) -> bool {
-    let Some(main) = main_root(repo) else { return false; };
-    let dir = main.join(".dualtrack");
-    let parse = |p: &Path| -> Option<serde_json::Map<String, Value>> {
-        let text = std::fs::read_to_string(p).ok()?;
-        serde_json::from_str::<Value>(text.trim_start_matches('﻿')).ok()?.get("tasks")?.as_object().cloned()
-    };
-    let primary = dir.join("tasks.json");
-    let mut tasks = if primary.exists() { match parse(&primary) { Some(t) => t, None => return false } } else { serde_json::Map::new() };
-    if let Ok(entries) = std::fs::read_dir(dir.join("archive")) {
-        for entry in entries.flatten() {
-            if entry.path().extension().is_some_and(|x| x == "json") {
-                if let Some(archive) = parse(&entry.path()) {
-                    for (id, task) in archive { tasks.entry(id).or_insert(task); }
-                }
-            }
-        }
-    }
-    for record in tasks.values() {
-        if !matches!(record.get("state").and_then(Value::as_str), Some("spec" | "running" | "built" | "passed" | "landed")) { continue; }
-        let Some(commits) = record.get("contractCommits").and_then(Value::as_array) else { continue; };
-        if commits.iter().filter_map(Value::as_str).any(|commit| {
-            commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()) && commit.eq_ignore_ascii_case(sha)
-        }) { return true; }
-    }
-    false
-}
 fn failure(code: &str, reason: &str, paths: &[String], exit: i32) -> i32 {
     eprintln!("error[{code}]: {reason}");
     for p in paths { eprintln!("  {p}"); }
@@ -321,7 +234,7 @@ pub fn run(args: &[String]) -> i32 {
             return if denied.is_empty() { 0 } else { failure("contract-touches-impl", branch, &denied, 1) };
         }
         let Some(id) = branch.strip_prefix("dt/") else { return failure("impl-outside-dt", &format!("{branch}: implementation requires dt/<id>"), &paths, 1); };
-        if let Err(code) = task(&repo, id, false) { return failure(code, branch, &paths, 1); }
+        if let Err(code) = Ledger::open(&repo).and_then(|ledger| ledger.check(id, false)) { return failure(code, branch, &paths, 1); }
         if let Some(msg) = message {
             let ids = parse_trailers(&msg);
             if ids.is_empty() { return failure("trailer-missing", branch, &paths, 1); }
@@ -334,13 +247,20 @@ pub fn run(args: &[String]) -> i32 {
         if !range.contains("..") { return failure("bad-range", "invalid range", &[], 2); }
         let Some(commits) = git(&repo, &["rev-list", "--reverse", range]) else { return failure("bad-range", "invalid range", &[], 2); };
         let mut result = 0;
+        let ledger = OnceCell::new();
         for sha in commits.lines() {
             let paths = select_paths(&cfg, &git(&repo, &["diff-tree", "--cc", "--root", "--no-commit-id", "--name-only", "-r", "--no-renames", "-z", sha]).unwrap_or_default());
             if paths.is_empty() { continue; }
             let ids = parse_trailers(&git(&repo, &["log", "-1", "--format=%B", sha]).unwrap_or_default());
-            let err = if task(&repo, "", true) == Err("ledger-unreadable") { Some("ledger-unreadable") } else if ids.is_empty() { Some("trailer-missing") } else if ids.len() > 1 { Some("trailer-ambiguous") } else { task(&repo, &ids[0], true).err() };
+            let ledger = ledger.get_or_init(|| Ledger::open(&repo));
+            let err = match (ledger, ids.as_slice()) {
+                (Err(code), _) => Some(*code),
+                (Ok(_), []) => Some("trailer-missing"),
+                (Ok(ledger), [id]) => ledger.check(id, true).err(),
+                (Ok(_), [_, _, ..]) => Some("trailer-ambiguous"),
+            };
             if let Some(code) = err {
-                if contract_proof(&repo, sha) {
+                if ledger.as_ref().is_ok_and(|ledger| ledger.proves_contract(sha)) {
                     let denied: Vec<_> = paths.iter().filter(|p| !cfg.contract_may_touch(p)).cloned().collect();
                     if !denied.is_empty() { result = failure("audit-violation", &format!("{} contract-touches-impl", &sha[..12]), &denied, 1); }
                 } else { result = failure("audit-violation", &format!("{} {code}", &sha[..12]), &paths, 1); }
@@ -395,7 +315,7 @@ fn edit(opts: &std::collections::HashMap<String,String>) -> i32 {
     if branch.starts_with("contract/") && cfg.contract_may_touch(&relative) { return 0; }
     if main_root(&repo).and_then(|p| p.canonicalize().ok()).is_some_and(|p| p != repo_real) {
         if let Some(id) = branch.strip_prefix("dt/") {
-            return match task(&repo, id, false) { Ok(()) => 0, Err(code) => failure(code, branch, &paths, 1) };
+            return match Ledger::open(&repo).and_then(|ledger| ledger.check(id, false)) { Ok(()) => 0, Err(code) => failure(code, branch, &paths, 1) };
         }
     }
     failure("edit-outside-dt", branch, &paths, 1)
@@ -413,11 +333,12 @@ fn write_state(repo: &Path, opts: &std::collections::HashMap<String,String>) -> 
         if path.canonicalize().ok() != top.canonicalize().ok() { continue; }
         let Ok(Some(cfg)) = load_project(path) else { continue; };
         let mut worktrees = Vec::new();
+        let ledger = OnceCell::new();
         if let Some(list) = git(path, &["worktree", "list", "--porcelain"]) {
             for block in list.split("\n\n").skip(1) {
                 let wt = block.lines().find_map(|l| l.strip_prefix("worktree "));
                 let id = block.lines().find_map(|l| l.strip_prefix("branch refs/heads/dt/"));
-                if let (Some(wt), Some(id)) = (wt,id) { if task(path,id,false).is_ok() { worktrees.push(serde_json::json!({"id":id,"path":wt.replace('\\',"/")})); } }
+                if let (Some(wt), Some(id)) = (wt,id) { if ledger.get_or_init(|| Ledger::open(path)).as_ref().is_ok_and(|ledger| ledger.check(id, false).is_ok()) { worktrees.push(serde_json::json!({"id":id,"path":wt.replace('\\',"/")})); } }
             }
         }
         worktrees.sort_by(|a,b| a["id"].as_str().cmp(&b["id"].as_str()));

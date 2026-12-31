@@ -4,6 +4,7 @@
  * 여러 홈이 DOTSKILLS_HOME 하나를 함께 쓸 수 있어 항목마다 어느 홈에 설치했는지(home) 적고, 지금 홈의 것만 다룬다.
  * 함께 쓰는 파일(엔진·결정 기록 CLI)은 마지막 홈이 제거할 때 지운다. 홈마다 경로 표기(대소문자·링크)가 다를 수 있어 언제나 keyOf 로 견준다.
  * 훅 등록은 명령 글만으로는 누구 것인지 알 수 없어, 플러그인마다 어느 파일의 어느 이벤트에 무슨 명령을 적었는지(hooks) 함께 적는다.
+ * 호스트들이 함께 쓰는 스킬은 원본의 파일들과, 그것을 가리키는 링크(link 칸)를 적는다. 지울 때는 링크만 지우고, 원본은 쓰는 홈이 없을 때 지운다.
  * 설치 전부터 있던 파일은 내용이 원본과 같아도 우리 것이 아니므로 지우지 않는다. 플러그인을 끌 때(disablePlugins)는 그런 파일도 훅으로 돌기 때문에 지우는 대신 state/disabled/ 로 옮긴다. 그 파일을 부르는 훅 등록은 설치기가 쓴 것이라 뺀다. 설치 뒤 사용자가 고친 파일은 해시가 달라 남긴다. 훅·MCP 등록은 우리 파일을 가리키는 항목만 빼므로 다른 도구의 등록은 그대로다.
  */
 import fs from "node:fs";
@@ -12,15 +13,19 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { dotskillsHome, pathKey, writeJsonAtomic } from "../dotskills-config.mjs";
 import { codexHomes, disableCodexPlugins } from "./codex-homes.mjs";
-import { copyAside, disabledDir, discoverAgyConfigDirs, grokHooksFile, openCodePluginKey, SHARED_HOOK_FILES } from "./hook-files.mjs";
+import { copyAside, disabledDir, discoverAgyConfigDirs, grokHooksFile, hostJson, openCodePluginKey, SHARED_HOOK_FILES, writeTextAtomic } from "./hook-files.mjs";
 import { collectMap, OPENCODE_PLUGINS } from "./install-map.mjs";
 import { removeCommonBlocks, globalInstructionFiles } from "./master-prompt-install.mjs";
 import { bridgeFile, hookKey, openCodeFolder } from "./plugin-hooks-install.mjs";
 import { hostSkillRoots, loadRegistry } from "./registry.mjs";
+import { isLink, linksTo, removeLink, sharedSkillDir } from "./shared-skill.mjs";
 
 const manifestFile = (options) => path.join(dotskillsHome(options), "state", "install-manifest.json");
 const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const isFile = (file) => { try { return fs.lstatSync(file).isFile(); } catch { return false; } };
+/** 목록의 항목이 놓은 자리에 아직 있는지, 놓은 그대로인지. */
+const isPresent = (item) => (item.link ? linksTo(item.path, item.link) : isFile(item.path));
+const isIntact = (item) => Boolean(item.link) || sha256(item.path) === item.sha256;
 const folderKeys = new Map();
 /** 파일 경로를 견줄 때 쓰는 글. 폴더마다 한 번만 디스크를 본다. */
 function keyOf(file) {
@@ -55,7 +60,15 @@ function placedFiles({ root, sources, home, env }) {
   const addTree = (from, to, plugin) => { for (const rel of filesUnder(from)) addCopy(path.join(from, rel), path.join(to, rel), plugin); };
   const parents = [...Object.values(hostSkillRoots({ home, env })).flat(),
     ...[".claude", ".codex"].map((host) => path.join(home, host, "skills-archive"))];
-  for (const { name, dir } of sources) for (const parent of parents) addTree(dir, path.join(parent, name), name);
+  for (const { name, dir } of sources) {
+    const store = sharedSkillDir(name, { home, env });
+    for (const parent of parents) {
+      const to = path.join(parent, name);
+      if (linksTo(to, store)) placed.set(keyOf(to), { path: to, plugin: name, ours: true, link: store });
+      else addTree(dir, to, name);
+    }
+    if (fs.existsSync(store)) addTree(dir, store, name);
+  }
   addTree(path.join(root, "plugins", "decision-memory"), path.join(dotHome, "decision-memory"), "decision-memory");
   const hooksDir = path.join(claudeDir({ home, env }), "hooks");
   for (const [from, to] of [...SHARED_HOOK_FILES, ["scripts/worktree-safety.mjs", "worktree-safety.mjs"], ["scripts/push-worktree-cleanup.mjs", "push-worktree-cleanup.mjs"]]) {
@@ -89,7 +102,7 @@ function placedFiles({ root, sources, home, env }) {
  */
 export function snapshotForeign({ root, sources, home = os.homedir(), env = process.env }) {
   const known = new Set((readAll({ home, env })?.files ?? []).map((item) => keyOf(item.path)));
-  const foreign = new Set(placedFiles({ root, sources, home, env }).map((item) => keyOf(item.path)).filter((key) => !known.has(key)));
+  const foreign = new Set(placedFiles({ root, sources, home, env }).filter((item) => !item.link).map((item) => keyOf(item.path)).filter((key) => !known.has(key)));
   // 남의 엔진은 설치하면서 .prev 로 옮겨지므로 그 자리도 남의 것이다.
   const [engine, previous] = engineFiles(dotskillsHome({ home, env })).map(keyOf);
   if (foreign.has(engine)) foreign.add(previous);
@@ -104,9 +117,11 @@ export const claimReplaced = (foreign, files) => files.forEach((file) => foreign
  * files 는 설치기가 놓은 것이고, preexisting 은 설치 전부터 있던(foreign) 것이라 제거할 때 등록만 뺀다.
  */
 export function collectOwned({ root, sources, foreign, home = os.homedir(), env = process.env }) {
+  // 이번에 폴더와 링크가 서로 바뀌었을 수 있다. 다시 풀어야 링크 너머의 파일과 이번에 놓은 사본을 가린다.
+  folderKeys.clear();
   const placed = placedFiles({ root, sources, home, env }).filter((item) => item.ours).sort((a, b) => (a.path < b.path ? -1 : 1));
   return {
-    files: placed.filter((item) => !foreign.has(keyOf(item.path))).map(({ ours, ...item }) => ({ ...item, sha256: sha256(item.path) })),
+    files: placed.filter((item) => !foreign.has(keyOf(item.path))).map(({ ours, ...item }) => (item.link ? item : { ...item, sha256: sha256(item.path) })),
     preexisting: placed.filter((item) => foreign.has(keyOf(item.path))).map(({ ours, ...item }) => item),
   };
 }
@@ -154,15 +169,17 @@ export function writeHookRecords(hooks, { home = os.homedir(), env = process.env
 
 /** 이번에 놓은 것에, 전에 놓았고 아직 그대로인 것을 더해 적는다. 다른 홈의 항목은 남긴다. */
 export function writeManifest({ files, preexisting }, { home = os.homedir(), env = process.env } = {}) {
+  // 이번에 폴더를 링크로 바꿨을 수 있다. 다시 풀어야 옛 사본의 항목이 공유 원본의 파일로 세어져 빠진다.
+  folderKeys.clear();
   const now = new Set([...files, ...preexisting].map((item) => keyOf(item.path))), all = readAll({ home, env }) ?? { files: [], preexisting: [], hooks: [] };
   const mine = isFrom(home), stamp = (item) => ({ ...item, home: path.resolve(home) });
-  const still = (item) => mine(item) && !now.has(keyOf(item.path)) && isFile(item.path), theirs = (item) => !mine(item);
+  const still = (item) => mine(item) && !now.has(keyOf(item.path)) && isPresent(item), theirs = (item) => !mine(item);
   // 함께 쓰는 파일을 이번에 새 판으로 바꿨으면 다른 홈의 항목에도 새 해시를 적는다. 옛 해시로 두면 사용자가 고친 파일로 보인다.
   const hashes = new Map(files.map((item) => [keyOf(item.path), item.sha256]));
   writeJsonAtomic(manifestFile({ home, env }), {
     version: 1,
-    files: [...files.map(stamp), ...all.files.filter((item) => still(item) && sha256(item.path) === item.sha256),
-      ...all.files.filter(theirs).map((item) => ({ ...item, sha256: hashes.get(keyOf(item.path)) ?? item.sha256 }))],
+    files: [...files.map(stamp), ...all.files.filter((item) => still(item) && isIntact(item)),
+      ...all.files.filter(theirs).map((item) => (item.link ? item : { ...item, sha256: hashes.get(keyOf(item.path)) ?? item.sha256 }))],
     preexisting: [...preexisting.map(stamp), ...all.preexisting.filter(still), ...all.preexisting.filter(theirs)],
     hooks: all.hooks,
   });
@@ -247,7 +264,7 @@ function unregister({ home, env, owned: files, hooks, plugins }) {
   const editJson = (file, change) => edit(file, (before) => {
     const value = JSON.parse(before.replace(/^\uFEFF/, "")), original = JSON.stringify(value);
     change(value);
-    return JSON.stringify(value) === original ? null : `${JSON.stringify(value, null, 2)}\n`;
+    return JSON.stringify(value) === original ? null : hostJson(file, value);
   });
   const nested = (file) => (value) => { if (value.hooks && typeof value.hooks === "object") dropFromEvents(value.hooks, mineIn(file)); };
   const dropGortexServer = (value) => {
@@ -273,7 +290,7 @@ function unregister({ home, env, owned: files, hooks, plugins }) {
     nested(grokHooks)(value);
     if (JSON.stringify(value) === original) return null;
     // 우리 훅만 들어 있던 파일이면 빈 글을 돌려주어 지우게 한다.
-    return Object.keys(value).length === 1 && !Object.keys(value.hooks).length ? "" : `${JSON.stringify(value, null, 2)}\n`;
+    return Object.keys(value).length === 1 && !Object.keys(value.hooks).length ? "" : hostJson(grokHooks, value);
   });
   editJson(path.join(home, ".claude.json"), dropGortexServer);
   for (const dir of discoverAgyConfigDirs({ home, env })) {
@@ -333,6 +350,7 @@ function installedPluginFiles({ root, plugins, recorded, home, env }) {
       const dir = path.join(parent, name), prefix = pathKey(dir) + path.sep;
       const declared = () => { try { return JSON.parse(text(path.join(dir, ".claude-plugin", "plugin.json"))).name === name; } catch { return false; } };
       if (!declared() && !recorded.some((item) => item.plugin === name && keyOf(item.path).startsWith(prefix)) && !rels.some((rel) => sameText(path.join(source, rel), path.join(dir, rel)))) continue;
+      if (isLink(dir)) { found.set(keyOf(dir), dir); continue; }
       for (const rel of rels) if (isFile(path.join(dir, rel))) found.set(keyOf(path.join(dir, rel)), path.join(dir, rel));
     }
   }
@@ -361,6 +379,8 @@ export function disablePlugins({ root, home = os.homedir(), env = process.env, p
   if (dry) return result;
   for (const file of moving) {
     try {
+      // 링크 너머의 원본은 다른 호스트나 사용자가 쓴다.
+      if (isLink(file)) { removeLink(file); continue; }
       // 데이터 폴더가 다른 드라이브에 있을 수 있어 이름 바꾸기 대신 복사한 뒤 지운다.
       copyAside(file, base, home);
       fs.rmSync(file);
@@ -383,7 +403,7 @@ export function restoreRegistrations(name, { home = os.homedir(), env = process.
     if (!isFile(file)) return;
     const value = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")), before = JSON.stringify(value);
     apply(value);
-    if (JSON.stringify(value) !== before) { writeJsonAtomic(file, value); changed.push(file); }
+    if (JSON.stringify(value) !== before) { writeTextAtomic(file, hostJson(file, value)); changed.push(file); }
   };
   change(path.join(claudeDir({ home, env }), "settings.json"), (value) => {
     for (const { claudePlugin } of chosen) if (claudePlugin && value.enabledPlugins?.[claudePlugin] === false) value.enabledPlugins[claudePlugin] = true;
@@ -415,8 +435,9 @@ export function removeOwned({ home = os.homedir(), env = process.env, plugins = 
   const byPath = new Map(theirs.map((item) => [keyOf(item.path), item])), byPlugin = new Map(theirs.filter(inData).map((item) => [item.plugin, item]));
   const heirOf = (item) => byPath.get(keyOf(item.path)) ?? (inData(item) ? byPlugin.get(item.plugin) : undefined);
   const heirs = new Map(chosen.map((item) => [item, heirOf(item)]).filter(([, heir]) => heir));
-  const present = chosen.filter((item) => !heirs.has(item) && isFile(item.path));
-  const unchanged = present.filter((item) => sha256(item.path) === item.sha256);
+  const present = chosen.filter((item) => !heirs.has(item) && isPresent(item));
+  // 링크를 먼저 지운다. 원본부터 지우다 멈추면 호스트가 끊어진 링크를 읽는다.
+  const unchanged = present.filter(isIntact).sort((a, b) => Boolean(b.link) - Boolean(a.link));
   const { edits, problems, undo, failed: unread } = unregister({
     home, env, plugins, hooks: all.hooks.filter(wanted),
     owned: [...chosen, ...all.preexisting.filter(wanted)].map((item) => item.path),
@@ -430,15 +451,19 @@ export function removeOwned({ home = os.homedir(), env = process.env, plugins = 
     edits.forEach(({ file, before, after }, index) => {
       fs.writeFileSync(path.join(result.backupDir, `${index}-${path.basename(file)}`), before);
       if (after === "" && file === grokHooksFile({ home, env })) { fs.rmSync(file); pruneEmpty(path.dirname(file), home); return; }
-      const fresh = `${file}.new-${process.pid}`;
-      fs.writeFileSync(fresh, after);
-      fs.renameSync(fresh, file);
+      writeTextAtomic(file, after);
     });
   }
-  const failed = new Set();
+  const failed = new Set(), inUse = [];
   for (const item of unchanged) {
-    try { fs.rmSync(item.path); pruneEmpty(path.dirname(item.path), home); }
-    catch (error) { failed.add(item.path); result.problems.push(`${item.path}: ${error.message}`); }
+    // 지우지 못한 링크가 가리키는 원본은 남긴다. 지우면 호스트가 끊어진 링크를 읽는다.
+    if (inUse.some((store) => keyOf(item.path).startsWith(store))) { failed.add(item.path); continue; }
+    try { if (item.link) removeLink(item.path); else fs.rmSync(item.path); pruneEmpty(path.dirname(item.path), home); }
+    catch (error) {
+      failed.add(item.path);
+      if (item.link) inUse.push(pathKey(item.link) + path.sep);
+      result.problems.push(`${item.path}: ${error.message}${item.link ? ` (링크를 지우지 못해 공유 원본도 남깁니다: ${item.link})` : ""}`);
+    }
   }
   result.removed = result.removed.filter((file) => !failed.has(file));
   if (recorded) writeJsonAtomic(manifestFile({ home, env }), {

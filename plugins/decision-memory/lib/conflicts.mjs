@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { mostOverlapping } from './overlap.mjs';
+import { repoRoot } from './project.mjs';
 
 // project-journal 의 checklist.mjs 와 같은 항목 꼴이다. 이 플러그인만 설치돼도 돌아야 해서 필요한 만큼만 읽는다.
 const ITEM = /^- \[( |~|x|!)\] ([A-Z][A-Z0-9]*\d+(?:[a-z][a-z0-9]*)?) (.+)$/;
@@ -25,14 +26,7 @@ function openItems(text) {
 }
 
 /** cwd 가 속한 저장소 루트(없으면 cwd)의 CHECKLIST.md 자리. */
-function checklistOf(cwd) {
-  let root = path.resolve(cwd);
-  for (let dir = root; ; dir = path.dirname(dir)) {
-    if (fs.existsSync(path.join(dir, '.git'))) { root = dir; break; }
-    if (path.dirname(dir) === dir) break;
-  }
-  return path.join(root, 'CHECKLIST.md');
-}
+const checklistOf = cwd => path.join(repoRoot(cwd), 'CHECKLIST.md');
 
 const itemsIn = file => fs.existsSync(file) ? openItems(fs.readFileSync(file, 'utf8')) : [];
 /** cwd 의 체크리스트에서 끝나지 않은 항목. 파일이 없으면 빈 배열. */

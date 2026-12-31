@@ -3,7 +3,7 @@ use crate::host::codex_apply::apply_codex;
 use crate::host::Homes;
 
 // 뼈대(ds12b3): `dotskills apply --host codex` 의 명령줄. 본체는 Codex 가 채운다. 규칙의 단일 진실은 `.dualtrack/ds12b3/spec.md` 와
-// `engine/tests/apply_codex_cli*.rs` 다. 공개 모양은 바꾸지 않는다.
+// `engine/tests/apply/codex_cli*.rs` 다. 공개 모양은 바꾸지 않는다.
 
 /// `dotskills apply --host codex …` 에서 `apply` 뒤의 인자를 해석해 `apply_codex` 를 부르고 출력한 뒤 종료 코드를 돌려준다.
 pub fn run(args: &[String]) -> i32 {

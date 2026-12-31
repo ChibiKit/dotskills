@@ -7,7 +7,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-session-start.mjs\"",
             "timeout": 10,
-            "statusMessage": "Gortex 그래프 확인"
+            "statusMessage": "Gortex \uadf8\ub798\ud504 \ud655\uc778"
           }
         ]
       }

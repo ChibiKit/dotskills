@@ -7,6 +7,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { hostlessEnv } from "../scripts/lib/hostless-env.mjs";
+import { fakeEngineEnv } from "./support/fake-engine.mjs";
 import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -17,7 +18,7 @@ function sandbox(run) {
   for (const dir of [path.join(home, ".claude"), path.join(home, ".codex"), work]) fs.mkdirSync(dir, { recursive: true });
   const settings = path.join(home, ".claude", "settings.json");
   fs.writeFileSync(settings, JSON.stringify({ model: "x", hooks: { PostToolUse: [FOREIGN] } }));
-  const env = { ...hostlessEnv(), HOME: home, USERPROFILE: home, TEMP: base, TMP: base, TMPDIR: base, DOTSKILLS_CODEX_BIN: path.join(home, "none"), DOTSKILLS_CARGO: path.join(ROOT, "tests", "fake-cargo.cjs"), DOTSKILLS_PROTECT_SCAN_ROOTS: work };
+  const env = { ...hostlessEnv(), ...fakeEngineEnv(), HOME: home, USERPROFILE: home, TEMP: base, TMP: base, TMPDIR: base, DOTSKILLS_CODEX_BIN: path.join(home, "none"), DOTSKILLS_PROTECT_SCAN_ROOTS: work };
   const cli = (...args) => {
     const r = spawnSync(process.execPath, [path.join(ROOT, "scripts", "cli.mjs"), ...args], { env, cwd: work, encoding: "utf8", windowsHide: true });
     return { code: r.status, out: r.stdout + r.stderr, stdout: r.stdout };
@@ -51,6 +52,24 @@ test("설치하고 제거하면 우리 것만 사라지고 결정 기록·업무
   assert.deepEqual(JSON.parse(fs.readFileSync(settings, "utf8")), { model: "x", hooks: { PostToolUse: [FOREIGN] } });
   for (const file of [db, log]) assert.equal(fs.readFileSync(file, "utf8"), "data");
 }));
+
+test("바깥에 CARGO_TARGET_DIR 이 있어도 시험은 그 폴더의 산출물을 건드리지 않는다", () => {
+  const shared = createTempDir("dotskills-test-target-"), file = path.join(shared, "release", process.platform === "win32" ? "dotskills.exe" : "dotskills"), saved = process.env.CARGO_TARGET_DIR;
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, "다른 시험의 산출물");
+  process.env.CARGO_TARGET_DIR = shared;
+  try {
+    sandbox(({ cli, dot }) => {
+      const { code, out } = cli("install");
+      assert.equal(code, 0, out);
+      assert.ok(fs.existsSync(path.join(dot, "build", "engine", "release", path.basename(file))), "빌드는 시험의 홈 안에서 한다");
+    });
+    assert.equal(fs.readFileSync(file, "utf8"), "다른 시험의 산출물");
+  } finally {
+    if (saved === undefined) delete process.env.CARGO_TARGET_DIR; else process.env.CARGO_TARGET_DIR = saved;
+    removeTempDir(shared);
+  }
+});
 
 test("enable 은 설정에 적고, disable 은 그 플러그인만 지운다", () => sandbox(({ home, dot, cli }) => {
   const skill = (name) => fs.existsSync(path.join(home, ".claude", "skills", name));

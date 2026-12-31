@@ -74,9 +74,9 @@ test("Grok: 설치·재설치·doctor·disable·uninstall 이 왕복되고 사�
   assert.equal(fs.existsSync(hooksFile), false);
 }));
 
-test("Grok: 결정 요약과 관련 결정은 다음 도구 결과에 붙고, 읽지 않은 결정과 기록하지 않은 결정은 막는다", () => grokSandbox(({ files, cli, dm, env, work, shell, hooks, fire }) => {
+test("Grok: 결정 요약과 관련 결정은 다음 도구 결과에 붙고, 치명 결정과 기록하지 않은 결정은 막는다", () => grokSandbox(({ files, cli, dm, env, work, shell, hooks, fire }) => {
   cli("install");
-  dm("add", "decision", "--text", "배포서버는 알파다");
+  dm("add", "decision", "--text", "배포서버는 알파다", "--grade", "critical");
   const mark = "decision-memory/hooks/hooks.json", after = (input) => fire("PostToolUse", mark, { tool_name: "read_file", tool_input: {}, ...input });
 
   assert.deepEqual(after(), {}, "전할 것이 없으면 조용하다");

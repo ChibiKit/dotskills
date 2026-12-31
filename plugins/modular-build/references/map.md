@@ -1,5 +1,28 @@
 # 지도 갱신과 도입
 
+## 소스에서 의도 찾기
+
+설계 이유는 코드와 같은 diff에서 검토한다. 빈 줄, shebang, `"use strict";`, ESLint·타입 검사 지시문 뒤 첫 문서 주석의 첫 내용 줄을 쓴다. Rust는 `//! …`, JS/TS는 `// …` 또는 `/** … */`, Python은 `"""…"""`이다. 선언 뒤의 주석을 대신 읽지 않는다.
+
+```sh
+dotskills map index --root .
+dotskills map query watchdog --limit 3
+dotskills map query watchdog --json
+node ${CLAUDE_PLUGIN_ROOT}/scripts/module-map.mjs check --recursive   # 엔진이 있으면 dotskills map check --recursive 도 같은 검사다
+```
+
+변경 후 index를 다시 실행한다. UTF-8 Rust·JS/TS·Python 파일의 SHA-256을 비교해 변경분만 갱신하고 삭제분을 정리한다. 기본 DB는 DOTSKILLS_HOME(기본 ~/.dotskills)의 maps 아래 루트별로 둔다. 별도 경로는 두 명령에 같은 `--db FILE`을 준다. 전체 재구축은 새 DB에서 시작한다. JS CLI는 설치된 엔진이나 DOTSKILLS_ENGINE으로 지정한 바이너리를 쓴다.
+
+query는 단어 접두사를 모두 포함한 결과를 BM25 순으로 기본 3개(1~100개) 표시한다. JSON에는 의존성과 전체 심볼 목록도 있다. 문자열과 주석을 가린 뒤 선언 구문을 읽으므로 매크로 생성 코드와 동적 모듈 이름은 추론하지 않는다. 헤더가 없으면 —로 표시한다.
+
+재귀 검사는 기존 파일 목록에 더해 모든 하위 지도가 루트에서 상대 Markdown 링크로 연결되는지 확인한다. 각 하위 지도는 자기 폴더 기준이다. 기존 엔트리에 의도 문구가 필요하면 모듈 아래에 `- 의도:` 다음에 파일명을 백틱으로 감싸고 공백 뒤에 원문을 쓴다. 예를 들어 다음 사본은 소스와 다르거나 헤더가 사라지면 실패한다. 새 수동 사본은 만들 필요가 없다.
+
+```md
+- 의도: `cache.ts` Keep recent queries in memory.
+```
+
+검사 성공은 0, 드리프트·읽기 실패는 1, 사용법·설정 오류는 2다.
+
 ## §C. 변경 후 — 지도 갱신
 
 파일을 추가·이동·삭제하거나 공개 인터페이스를 바꿨으면 같은 작업 안에서 지도를 고친다.

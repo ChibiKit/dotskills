@@ -8,7 +8,8 @@
  * 쓰기는 모두 잠금(CHECKLIST.md.lock, 10분 지나면 낡은 잠금) 안에서 읽고-고치고-쓰며,
  * 고유한 임시 파일에 쓴 뒤 rename 으로 바꿔 끼운다. 줄 끝(CRLF/LF)과 BOM 을 지킨다.
  *
- * triage 는 Jev(plugins/jev/scripts/jev.mjs choice)에 묻는다. 확신 0.5 미만이면 아무것도 쓰지 않는다.
+ * triage 는 Jev(plugins/jev/scripts/jev.mjs)에 묻는다. 이름 끝이 Async 인 함수는 이 프로세스 안에서 ask 를 부르고,
+ * jevChoice·triage·runChecklist 는 jev.mjs choice 를 띄워 기다린 뒤 값을 바로 돌려준다(동기). 확신 0.5 미만이면 아무것도 쓰지 않는다.
  * Jev 를 못 쓰면(키 없음·exit 3·스크립트 없음) 알리고 아무것도 바꾸지 않는다. 추측하지 않는다.
  */
 
@@ -16,7 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // ---- 파서 (plugins/session-workflow/lib/checklist.mjs 와 같은 코드) ------------------------------------------
 export const ITEM_RE = /^- \[( |~|x|!)\] ([A-Z][A-Z0-9]*\d+(?:[a-z][a-z0-9]*)?) (.+?)(?: — (.+))?$/;
@@ -341,7 +342,6 @@ export function setStatus(p, id, status, { evidence, reason, force } = {}) {
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 function jevScript() {
-  if (process.env.JOURNAL_JEV_CMD) return process.env.JOURNAL_JEV_CMD;
   const cands = [
     path.resolve(here, "..", "..", "jev", "scripts", "jev.mjs"),
     path.join(os.homedir(), ".claude", "skills", "jev", "scripts", "jev.mjs"),
@@ -349,21 +349,63 @@ function jevScript() {
   return cands.find(f => fs.existsSync(f)) || null;
 }
 
-/** jev.mjs choice 를 부른다(백엔드는 jev.mjs 가 고른다: Jev 또는 OpenAI Decisions).
- *  결과: {choice, confidence, backend?, fallback?, notice?} | {unavailable, error} | {error}. */
-export function jevChoice(instructions, options, state) {
-  const script = jevScript();
-  if (!script || !fs.existsSync(script)) return { unavailable: true, error: "jev.mjs 를 찾지 못했다 (plugins/jev 설치 또는 JOURNAL_JEV_CMD)" };
+const NO_KEY = "키가 없다: TYPESAFE_API_KEY(Jev)·OPENAI_API_KEY(OpenAI Decisions) 둘 다 없다 (jev exit 3)";
+
+/** jev.mjs choice 를 따로 띄운다. 결과는 { status, json, text }. */
+function runJevCommand(script, instructions, options, state) {
   const args = [script, "choice", instructions, ...Object.entries(options).flatMap(([k, v]) => ["--option", `${k}=${v}`])];
   const r = spawnSync(process.execPath, args, { input: state, encoding: "utf8", timeout: 180000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
-  if (r.error) return { error: String(r.error.message || r.error) };
-  if (r.status === 3) return { unavailable: true, error: "키가 없다: TYPESAFE_API_KEY(Jev)·OPENAI_API_KEY(OpenAI Decisions) 둘 다 없다 (jev exit 3)" };
-  let j = null;
-  try { j = JSON.parse(r.stdout); } catch { /* 아래에서 오류로 */ }
-  if (r.status !== 0 || !j || !j.ok) return { error: `jev exit ${r.status}: ${(j && j.error) || (r.stderr || r.stdout || "").trim().slice(0, 300)}` };
+  if (r.error) return { failed: String(r.error.message || r.error) };
+  let json = null;
+  try { json = JSON.parse(r.stdout); } catch { /* 부른 쪽이 text 로 알린다 */ }
+  return { status: r.status, json, text: r.stderr || r.stdout || "" };
+}
+
+/** jev.mjs 를 이 프로세스에 불러 묻는다. status 는 jev choice 의 종료 코드와 같은 뜻이다. */
+async function askJev(script, instructions, options, state) {
+  let jev;
+  try { jev = await import(pathToFileURL(script).href); } catch (e) { return { status: 1, json: null, text: String(e?.message || e) }; }
+  // 검사 순서도 jev choice 와 같다: 백엔드 이름 → 질문 → 키 → Decisions 질문 형식 → state.
+  const usage = text => ({ status: 2, json: null, text });
+  const noKey = status => ({ status, json: { ok: false, error: jev.noKeyMessage() }, text: "" });
+  const forced = String(process.env.JEV_BACKEND || "").trim().toLowerCase();
+  if (forced && !jev.BACKENDS.includes(forced)) return noKey(2);
+  if (!instructions || instructions.startsWith("--")) return usage("지시문이 필요하다.");
+  if (Object.keys(options).length < 2) return usage("choice 는 --option key=설명 이 둘 이상 필요하다.");
+  const questions = { q: { type: "choice", instructions, criteria: options } }, backend = jev.backend();
+  if (!backend) return noKey(3);
+  if (backend === "decisions") {
+    try { jev.toDecisionsQuestions(questions); } catch (e) { return usage(e.message); }
+  }
+  if (!String(state ?? "").trim()) return usage("state 가 비었다.");
+  const json = await jev.ask({ state, questions });
+  return { status: json.ok ? 0 : 1, json, text: "" };
+}
+
+const NO_SCRIPT = { unavailable: true, error: "jev.mjs 를 찾지 못했다 (plugins/jev 설치 또는 JOURNAL_JEV_CMD)" };
+
+/** Jev 에 하나를 고르게 한다(백엔드는 jev.mjs 가 고른다: Jev 또는 OpenAI Decisions).
+ *  결과: {choice, confidence, backend?, fallback?, notice?} | {unavailable, error} | {error}. */
+export function jevChoice(instructions, options, state) {
+  const script = process.env.JOURNAL_JEV_CMD || jevScript();
+  if (!script || !fs.existsSync(script)) return NO_SCRIPT;
+  return readChoice(runJevCommand(script, instructions, options, state), options);
+}
+
+/** jevChoice 와 같은 답의 Promise. JOURNAL_JEV_CMD 로 바꿔 끼운 명령이 없으면 프로세스를 띄우지 않는다. */
+export async function jevChoiceAsync(instructions, options, state) {
+  if (process.env.JOURNAL_JEV_CMD) return jevChoice(instructions, options, state);
+  const script = jevScript();
+  return script ? readChoice(await askJev(script, instructions, options, state), options) : NO_SCRIPT;
+}
+
+function readChoice({ failed, status, json: j, text }, options) {
+  if (failed) return { error: failed };
+  if (status === 3) return { unavailable: true, error: NO_KEY };
+  if (status !== 0 || !j || !j.ok) return { error: `jev exit ${status}: ${(j && j.error) || text.trim().slice(0, 300)}` };
   const a = j.answers && j.answers.q;
   if (!a || typeof a.choice !== "string" || typeof a.confidence !== "number" || !(a.choice in options)) {
-    return { error: `jev 답 형식이 맞지 않는다: ${JSON.stringify(j.answers).slice(0, 300)}` };
+    return { error: `jev 답 형식이 맞지 않는다: ${String(JSON.stringify(j.answers)).slice(0, 300)}` };
   }
   const out = { choice: a.choice, confidence: a.confidence };
   if (j.backend) out.backend = j.backend;
@@ -375,8 +417,22 @@ export function jevChoice(instructions, options, state) {
 export const MIN_CONF = 0.5;
 export const MODE_OPTIONS = { parallel: "다른 항목과 동시에 진행 가능", solo: "자원·파일·순서 충돌로 단독 진행" };
 
+// triage·runChecklist 의 본체는 하나이고 Jev 에 물을 때만 질문(jevChoice 의 인자)을 yield 한다. 답을 동기로 줄지 기다려 줄지는 부르는 쪽이 정한다.
+function answerSync(steps) {
+  let step = steps.next();
+  while (!step.done) step = steps.next(jevChoice(...step.value));
+  return step.value;
+}
+async function answerAsync(steps) {
+  let step = steps.next();
+  while (!step.done) step = steps.next(await jevChoiceAsync(...step.value));
+  return step.value;
+}
+
+export const triage = (file, ids, log) => answerSync(triageSteps(file, ids, log));
+
 /** 판정을 모두 받은 뒤에만 쓴다. Jev 를 하나라도 못 부르면 아무것도 쓰지 않는다. */
-export function triage(file, ids, log) {
+function* triageSteps(file, ids, log) {
   const text = fs.readFileSync(file, "utf8");
   const p = parseChecklist(text);
   let targets;
@@ -393,16 +449,16 @@ export function triage(file, ids, log) {
   const decisions = [];
   for (const it of targets) {
     const state = `대상 항목: ${it.id} ${it.title}\n섹션: ${it.section || "(없음)"}\n\n전체 체크리스트:\n${whole}`;
-    const mode = jevChoice(
+    const mode = yield [
       `Checklist item ${it.id} ("${it.title}"): can it be worked on at the same time as the other items, or must it run alone because of shared resources, files or ordering conflicts?`,
-      MODE_OPTIONS, state);
+      MODE_OPTIONS, state];
     if (mode.unavailable || mode.error) return jevFail(mode, log);
     const others = p.items.filter(x => x.id !== it.id);
     const opts = Object.fromEntries(others.map(x => [x.id, clip(x.title, 80)]));
     opts.none = "선행 항목 없음";
-    const prereq = jevChoice(
+    const prereq = yield [
       `Checklist item ${it.id} ("${it.title}"): which listed item is the earliest prerequisite that must be finished before it can start? Choose none if it has no prerequisite.`,
-      opts, state);
+      opts, state];
     if (prereq.unavailable || prereq.error) return jevFail(prereq, log);
     decisions.push({ id: it.id, mode, prereq });
   }
@@ -507,7 +563,11 @@ const USAGE = [
 ].join("\n");
 
 /** journal.mjs checklist ... 의 본체. 종료 코드를 돌려준다: 0 성공, 1 거절·실패, 2 사용법, 3 Jev 없음. */
-export function runChecklist(argv, { cwd = process.cwd(), log = s => console.log(s), err = s => console.error(s) } = {}) {
+export const runChecklist = (argv, options) => answerSync(checklistSteps(argv, options));
+/** 같은 일을 하고 종료 코드의 Promise 를 돌려준다. triage 가 프로세스를 띄우지 않는다. */
+export const runChecklistAsync = (argv, options) => answerAsync(checklistSteps(argv, options));
+
+function* checklistSteps(argv, { cwd = process.cwd(), log = s => console.log(s), err = s => console.error(s) } = {}) {
   const [sub, ...rest] = argv;
   const root = findGitRoot(cwd);
   const file = root ? path.join(root, "CHECKLIST.md") : null;
@@ -536,7 +596,7 @@ export function runChecklist(argv, { cwd = process.cwd(), log = s => console.log
       log(`${id} → ${label}: ${renderItem(it)}`);
       return 0;
     }
-    if (sub === "triage") return triage(file, pos, log).code;
+    if (sub === "triage") return (yield* triageSteps(file, pos, log)).code;
     err(USAGE);
     return 2;
   } catch (e) {

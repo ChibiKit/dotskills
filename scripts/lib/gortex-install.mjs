@@ -4,6 +4,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { codexHomes } from "./codex-homes.mjs";
+import { patching } from "./host-config-patch.mjs";
 import { ALL_HOSTS } from "./machine.mjs";
 
 export function gortexBinName(platform = process.platform) {
@@ -148,30 +149,6 @@ export function ensureGortexBinary({ home = os.homedir(), dotHome, env = process
   }
 }
 
-function readJsonOrEmpty(filePath) {
-  try {
-    if (!fs.existsSync(filePath)) return {};
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, ""));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return null;
-  }
-}
-
-function writeJsonIfChanged(filePath, obj, dry) {
-  const next = JSON.stringify(obj, null, 2) + "\n";
-  try {
-    if (fs.existsSync(filePath) && fs.readFileSync(filePath, "utf8").replace(/\r\n/g, "\n") === next) {
-      return false;
-    }
-  } catch {}
-  if (!dry) {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, next, "utf8");
-  }
-  return true;
-}
-
 export function upsertCodexTomlMcp(rawText, gortexBin) {
   const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
   const out = [];
@@ -241,8 +218,13 @@ function syncDir(srcDir, destDir, dry) {
 /**
  * Gortex 바이너리 확인/설치 + Claude·Codex·Antigravity MCP 및 Antigravity 훅 비파괴 등록.
  */
-export function installGortex({ root, home = os.homedir(), dotHome, env = process.env, dry = false, skipDownload = false, hosts = ALL_HOSTS } = {}) {
+export const installGortex = patching(function registerGortex({ root, home = os.homedir(), dotHome, env = process.env, dry = false, skipDownload = false, hosts = ALL_HOSTS, configs }) {
   const notes = [];
+  let ok = true;
+  const update = (label, file, change) => {
+    try { if (configs.editJson(file, change).changed) notes.push(`${label}: ${file}`); }
+    catch (error) { ok = false; notes.push(`오류: ${label} 실패(${file}): ${error.message}`); }
+  };
   const gortexBin = ensureGortexBinary({ home, dotHome, env, dry, skipDownload, notes });
   const mcpCmd = (gortexBin || gortexBinName()).replace(/\\/g, "/");
 
@@ -257,18 +239,15 @@ export function installGortex({ root, home = os.homedir(), dotHome, env = proces
   }
 
   const agyMcpPath = path.join(agyDir, "mcp_config.json");
-  const agyMcp = readJsonOrEmpty(agyMcpPath);
-  if (agyMcp) {
+  update("Antigravity MCP 등록", agyMcpPath, (agyMcp) => {
     agyMcp.mcpServers = {
       ...(agyMcp.mcpServers && typeof agyMcp.mcpServers === "object" ? agyMcp.mcpServers : {}),
       gortex: { command: mcpCmd, args: ["mcp", "--tools", "compact"], env: { GORTEX_TOOLS: "compact" } },
     };
-    if (writeJsonIfChanged(agyMcpPath, agyMcp, dry)) notes.push(`Antigravity MCP 등록: ${agyMcpPath}`);
-  }
+  });
 
   const agyHooksPath = path.join(agyDir, "hooks.json");
-  const agyHooks = readJsonOrEmpty(agyHooksPath);
-  if (agyHooks) {
+  update("Antigravity 훅 병합(orca-status 보존)", agyHooksPath, (agyHooks) => {
     const sessionHandler = path.join(agySkillDest, "hooks-handlers", "on-session-start.mjs").replace(/\\/g, "/");
     const preHandler = path.join(agySkillDest, "hooks-handlers", "on-pretool.mjs").replace(/\\/g, "/");
     agyHooks["dotskills-gortex"] = {
@@ -282,22 +261,19 @@ export function installGortex({ root, home = os.homedir(), dotHome, env = proces
         },
       ],
     };
-    if (writeJsonIfChanged(agyHooksPath, agyHooks, dry)) notes.push(`Antigravity 훅 병합(orca-status 보존): ${agyHooksPath}`);
-  }
+  });
 
   }
 
   if (hosts.includes("claude")) {
   // 2. Claude Code ~/.claude.json MCP 등록
   const claudeJsonPath = path.join(home, ".claude.json");
-  const claudeJson = readJsonOrEmpty(claudeJsonPath);
-  if (claudeJson) {
+  update("Claude MCP 등록", claudeJsonPath, (claudeJson) => {
     claudeJson.mcpServers = {
       ...(claudeJson.mcpServers && typeof claudeJson.mcpServers === "object" ? claudeJson.mcpServers : {}),
       gortex: { type: "stdio", command: mcpCmd, args: ["mcp", "--tools", "compact"], env: { GORTEX_TOOLS: "compact" } },
     };
-    if (writeJsonIfChanged(claudeJsonPath, claudeJson, dry)) notes.push(`Claude MCP 등록: ${claudeJsonPath}`);
-  }
+  });
 
   }
 
@@ -305,18 +281,11 @@ export function installGortex({ root, home = os.homedir(), dotHome, env = proces
   // 3. Codex 홈마다 config.toml MCP 등록 (기존 hooks/servers 보존)
   for (const codexDir of codexHomes({ home, env })) {
   const codexTomlPath = path.join(codexDir, "config.toml");
-  const curToml = fs.existsSync(codexTomlPath) ? fs.readFileSync(codexTomlPath, "utf8") : "";
-  const nextToml = upsertCodexTomlMcp(curToml, mcpCmd);
-  if (curToml.replace(/\r\n/g, "\n") !== nextToml) {
-    if (!dry) {
-      fs.mkdirSync(codexDir, { recursive: true });
-      fs.writeFileSync(codexTomlPath, nextToml, "utf8");
-    }
-    notes.push(`Codex MCP 등록: ${codexTomlPath}`);
-  }
+  const changed = configs.editText(codexTomlPath, (text) => { const next = upsertCodexTomlMcp(text, mcpCmd); return text.replace(/\r\n/g, "\n") === next ? text : next; });
+  if (changed) notes.push(`Codex MCP 등록: ${codexTomlPath}`);
   }
 
   }
 
-  return { ok: true, gortexBin, notes };
-}
+  return { ok, gortexBin, notes };
+});

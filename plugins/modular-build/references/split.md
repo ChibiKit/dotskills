@@ -2,6 +2,10 @@
 
 ## 분할 실행 (파이썬)
 
+**선택 확장이다.** modular-build 의 지도 검사와 쓰기 훅은 Node 만으로 돌고, `scripts/split.py` 만 파이썬 3.9 이상이 필요하다.
+파이썬이 없으면 이 도구만 못 쓴다. 이때는 새로 설치하지 말고 [boundaries](boundaries.md) §B 의 경계대로 직접 나눈 뒤 테스트를 돌린다.
+`python` 이 PATH 에 없으면 아래 명령의 `python` 자리에 실행 파일 경로를 쓴다(`python3`, Windows 는 `py -3` 도 된다).
+
 알려주기만 하는 도구의 절감은 0 이다. `scripts/split.py` 는 직접 옮긴다.
 
 ```bash

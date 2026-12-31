@@ -1,6 +1,12 @@
 // 시험용 가짜 cargo(DOTSKILLS_CARGO 로 지정). 인자·CARGO_TARGET_DIR 을 FAKE_CARGO_LOG 에 적고 가짜 산출물을 만든다.
 // FAKE_CARGO_MODE: ok(기본) | fail(종료 101) | nobin(산출물 없이 종료 0), FAKE_CARGO_TAG: 산출물 내용 꼬리표.
 const fs = require("fs"), path = require("path");
+const image = "FAKE-ENGINE-" + (process.env.FAKE_CARGO_TAG || "x");
+if (process.argv[2] === "--verify") {
+  if (fs.readFileSync(process.argv[3], "utf8") !== image) process.exit(1);
+  console.log("dotskills " + require("../package.json").version);
+  process.exit(0);
+}
 const log = process.env.FAKE_CARGO_LOG;
 if (log) fs.appendFileSync(log, JSON.stringify({ argv: process.argv.slice(2), target: process.env.CARGO_TARGET_DIR || null, cwd: process.cwd() }) + "\n");
 const mode = process.env.FAKE_CARGO_MODE || "ok";
@@ -14,5 +20,5 @@ const dir = process.env.FAKE_CARGO_TRIPLE
   ? path.join(process.env.CARGO_TARGET_DIR, ...process.env.FAKE_CARGO_TRIPLE.split(","), "release")
   : path.join(process.env.CARGO_TARGET_DIR, "release");
 fs.mkdirSync(dir, { recursive: true });
-fs.writeFileSync(path.join(dir, exe), "FAKE-ENGINE-" + (process.env.FAKE_CARGO_TAG || "x"));
+fs.writeFileSync(path.join(dir, exe), image);
 process.exit(0);

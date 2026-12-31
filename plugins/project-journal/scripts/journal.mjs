@@ -26,7 +26,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { runChecklist } from "./checklist.mjs";
+import { runChecklistAsync } from "./checklist.mjs";
 
 const MARKERS = [".git", ".claude", "package.json", "pyproject.toml", "go.mod", "Cargo.toml", "MODULE_MAP.md", "bot.json"];
 const SECTIONS = ["지금", "확정", "폐기"];
@@ -425,7 +425,7 @@ if (invokedDirectly) {
   } else if (cmd === "trace") {
     trace(P, rest[0] || "", rest[1], rest[2]);
   } else if (cmd === "checklist") {
-    process.exitCode = runChecklist(rest, { cwd: process.cwd() });
+    runChecklistAsync(rest, { cwd: process.cwd() }).then((code) => { process.exitCode = code; });
   } else {
     console.error("명령: init | status | sweep | check | context | show | trace | checklist");
     process.exit(2);

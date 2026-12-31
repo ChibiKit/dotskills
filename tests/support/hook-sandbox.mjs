@@ -5,6 +5,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { hostlessEnv } from "../../scripts/lib/hostless-env.mjs";
+import { fakeEngineEnv } from "./fake-engine.mjs";
 import { createTempDir, removeTempDir } from "../../scripts/lib/tmp-cleanup.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -21,7 +22,7 @@ export async function sandbox(run) {
   write(files.toml, '[marketplaces.dotskills]\nsource = "x"\n');
   write(files.agy, "{}");
   write(files.openCode, { plugins: ["file:///opt/other"] });
-  const env = { ...hostlessEnv(), HOME: home, USERPROFILE: home, TEMP: base, TMP: base, TMPDIR: base, DOTSKILLS_CODEX_BIN: path.join(ROOT, "tests", "support", "fake-codex.mjs"), DOTSKILLS_CARGO: path.join(ROOT, "tests", "fake-cargo.cjs"), DOTSKILLS_PROTECT_SCAN_ROOTS: work };
+  const env = { ...hostlessEnv(), ...fakeEngineEnv(), HOME: home, USERPROFILE: home, TEMP: base, TMP: base, TMPDIR: base, DOTSKILLS_CODEX_BIN: path.join(ROOT, "tests", "support", "fake-codex.mjs"), DOTSKILLS_PROTECT_SCAN_ROOTS: work };
   for (const name of ["DOTSKILLS_HOME", "DM_DB", "DM_CLI", "DUALTRACK_CODEX", "BLIND_AUDIT_WORKER", "APPDATA", "XDG_CONFIG_HOME"]) delete env[name];
   const spawn = (args, input) => spawnSync(process.execPath, args, { env, cwd: work, input, encoding: "utf8", windowsHide: true, timeout: 60000 });
   const tryCli = (...args) => spawn([path.join(ROOT, "scripts", "cli.mjs"), ...args]);

@@ -1,11 +1,11 @@
 // 뼈대(ds12a): Codex 호스트 쓰기 쪽 라이브러리 단위. apply 흐름(스킬 설치·보관, 마켓플레이스 버전 비교, 백업·잠금, 명령줄)은 ds12b 몫이다.
-// 규칙의 단일 진실은 `.dualtrack/ds12a/spec.md` 와 `engine/tests/codex_*.rs` 다. 공개 모양은 바꾸지 않는다.
+// 규칙의 단일 진실은 `.dualtrack/ds12a/spec.md` 와 `engine/tests/codex/*.rs` 다. 공개 모양은 바꾸지 않는다.
 pub mod agents_md;
 pub mod file_io;
 pub mod toml_edit;
 
 // 뼈대(ds12b2): `apply_codex` 흐름. 본체는 Codex 가 채운다. 규칙의 단일 진실은 `.dualtrack/ds12b2/spec.md` 와
-// `engine/tests/apply_codex_*.rs` 다. 공개 모양은 바꾸지 않는다.
+// `engine/tests/apply/codex_*.rs` 다. 공개 모양은 바꾸지 않는다.
 use crate::active::Active;
 use crate::host::claude_apply::{skills, ApplyError, ApplyOpt, ApplyReport};
 use crate::host::{codex::Codex, HostReader, HostState, Homes};

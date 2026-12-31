@@ -6,7 +6,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { codexHomes } from "./codex-homes.mjs";
-import { discoverAgyConfigDirs, hookNameIn, placeGrokHooks, readJsonOrEmpty, placeHooks, syncHookFiles, withOpenCodePlugin, writeJsonIfChanged } from "./hook-files.mjs";
+import { discoverAgyConfigDirs, hookNameIn, placeGrokHooks, placeHooks, syncHookFiles, withOpenCodePlugin } from "./hook-files.mjs";
+import { patching } from "./host-config-patch.mjs";
 import { ALL_HOSTS } from "./machine.mjs";
 
 const HOOK_BASENAME = "push-worktree-cleanup.mjs";
@@ -112,7 +113,7 @@ export default {
 `;
 }
 
-export function installPushCleanupHooks({ root, home = os.homedir(), env = process.env, dry = false, hosts = ALL_HOSTS } = {}) {
+export const installPushCleanupHooks = patching(function registerPushCleanup({ root, home = os.homedir(), env = process.env, dry = false, hosts = ALL_HOSTS, configs }) {
   const notes = [];
   let ok = true;
   const fail = (what, file, e) => { notes.push(`오류: ${what}(${file}): ${e?.message || e}`); ok = false; };
@@ -134,10 +135,7 @@ export function installPushCleanupHooks({ root, home = os.homedir(), env = proce
   });
   const update = (label, file, change) => {
     try {
-      const obj = readJsonOrEmpty(file);
-      if (!obj) throw new Error("JSON 파싱 실패");
-      change(obj);
-      if (writeJsonIfChanged(file, obj, dry)) notes.push(`${label} push-worktree-cleanup 등록: ${file}`);
+      if (configs.editJson(file, change).changed) notes.push(`${label} push-worktree-cleanup 등록: ${file}`);
     } catch (e) {
       fail(`${label} 등록 실패`, file, e);
     }
@@ -196,7 +194,7 @@ export function installPushCleanupHooks({ root, home = os.homedir(), env = proce
   // 5) Grok
   if (hosts.includes("grok")) {
     try {
-      const file = placeGrokHooks({ home, env, dry, nameOf: hookNameIn([HOOK_BASENAME]), events: { PostToolUse: [{ matcher: "Bash", hooks: [handler("post", "grok")] }], Stop: [{ hooks: [handler("stop", "grok")] }] } });
+      const file = placeGrokHooks({ home, env, configs, nameOf: hookNameIn([HOOK_BASENAME]), events: { PostToolUse: [{ matcher: "Bash", hooks: [handler("post", "grok")] }], Stop: [{ hooks: [handler("stop", "grok")] }] } });
       if (file) notes.push(`Grok push-worktree-cleanup 등록: ${file}`);
     } catch (e) {
       fail("Grok 등록 실패", "hooks/dotskills.json", e);
@@ -204,4 +202,4 @@ export function installPushCleanupHooks({ root, home = os.homedir(), env = proce
   }
 
   return { notes, ok, hookDest };
-}
+});

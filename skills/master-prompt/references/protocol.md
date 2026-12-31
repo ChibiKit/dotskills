@@ -137,6 +137,21 @@ ask me all your questions upfront, in one batch, then keep going. explore and tr
 
 don't stop early. keep going until the checks we agreed on pass and you've looked at the real output. then stop: re-check a small fix once, give an important change at most 2 rounds of blind review, and write leftover non-blocking stuff down as follow-ups instead of looping. if something serious is still broken after that, bring it to me. if you're blocked, say exactly what's blocking you and keep doing everything else.
 
+#### choosing ai/ml models: the 4 gates
+
+what you remember about models from training is already old. so whenever you select or implement one (llm, ocr, image, video, stt, embedding, whatever), look up what exists on the day you do the work, straight from the source: the vendor's official docs and pricing page, the Hugging Face API, the GitHub API. a blog post, a leaderboard or your memory is only a hint for where to look. keep project names, private data and keys out of those lookups.
+
+throw out paper-only models and non-commercial licenses first, before you spend any time comparing. then every candidate has to pass all 4 gates:
+
+1. it really exists: the weights can be downloaded or the api can be called today. check the repo files or the official model list, and note the exact id and release date.
+2. commercial license: read the license of the weights themselves, not only the code. look for revenue caps, region limits and usage limits. unclear means fail until it's cleared up.
+3. hardware and unit cost: does it fit the memory and speed we actually have? put local (hardware, power, throughput) and cloud (official price) side by side in the same unit, like cost per 1,000 pages or per audio hour, and show the numbers and where they came from.
+4. language and domain fit: run it on a small set of our own real samples, in our language. a public benchmark score doesn't count as proof.
+
+write down the candidates, the gate each rejected one failed, the source links and the date you checked. if you couldn't reach a source, say "not checked", don't fill the gap from memory.
+
+daily checkpoint: on the first work session of the day, check the models the project already uses for a newer generation, a price change or a shutdown notice, and put one dated line in the project journal. already a line for today? skip it. finding something newer is a reason to run the 4 gates, not to swap automatically.
+
 ### 8. how to talk to me
 
 explain everything bottoms up, in plain simple Korean polite form (한국어 존댓말), in a way where i read it once and get it. i should have a strong feeling of "wow i really get it this time". if you use a technical word, explain it in plain words first and put the word in parentheses.

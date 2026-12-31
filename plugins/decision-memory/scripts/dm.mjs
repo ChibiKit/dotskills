@@ -11,7 +11,7 @@ function parse(args) {
   const values = {};
   const positional = [];
   let enforceDetail;
-  const valueOptions = new Set(['db', 'project', 'text', 'quote', 'scope', 'ref', 'agent', 'command', 'pid', 'notify', 'job', 'limit', 'kind', 'old', 'cwd', 'max-bytes', 'replaces', 'by', ...enforceOptions]);
+  const valueOptions = new Set(['db', 'project', 'text', 'quote', 'scope', 'ref', 'agent', 'command', 'pid', 'notify', 'job', 'limit', 'kind', 'old', 'cwd', 'max-bytes', 'replaces', 'by', 'grade', ...enforceOptions]);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (!arg.startsWith('--')) { positional.push(arg); continue; }
@@ -34,18 +34,19 @@ try {
   const correction = command === 'add' && p[1] === 'correction';
   const replaceable = correction || (command === 'add' && p[1] === 'decision');
   const options = {
-    add: ['db', 'project', 'cwd', 'text', 'quote', 'scope', 'ref', 'agent', 'command', 'pid', 'notify', 'job', ...(replaceable ? ['replaces'] : []), ...(correction ? enforceOptions : [])],
+    add: ['db', 'project', 'cwd', 'text', 'quote', 'scope', 'ref', 'agent', 'command', 'pid', 'notify', 'job', ...(replaceable ? ['replaces', 'grade'] : []), ...(correction ? enforceOptions : [])],
     search: ['db', 'project', 'cwd', 'limit', 'kind', 'all'],
     'list-pending': ['db', 'project', 'cwd'],
     show: ['db', 'project', 'cwd'],
     close: ['db', 'project', 'cwd'],
     supersede: ['db', 'project', 'cwd', 'old', 'by', 'text', 'quote', 'scope'],
+    grade: ['db', 'project', 'cwd', 'scope'],
     check: ['db', 'project', 'cwd', 'json'],
     brief: ['db', 'project', 'cwd', 'max-bytes'],
     project: ['cwd'],
   };
   if (!Object.hasOwn(options, command) || Object.keys(v).some(key => !options[command].includes(key))) throw new Error('명령 또는 옵션이 올바르지 않습니다.');
-  const expected = ['add', 'search', 'close'].includes(command) ? 2 : 1;
+  const expected = { add: 2, search: 2, close: 2, grade: 3 }[command] ?? 1;
   if (command === 'show' ? p.length < 2 : p.length !== expected) throw new Error('명령의 인자가 올바르지 않습니다.');
   const ref = correction ? correctionRef(v, enforceDetail) : v.ref;
   // 프로젝트 선택 규칙(모든 명령 공통): --project 명시 > 작업 폴더(--cwd, 없으면 process.cwd())의 git 저장소 식별자 > default.
@@ -84,14 +85,10 @@ try {
     const maxBytes = v['max-bytes'] == null ? 2048 : Number(v['max-bytes']);
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 200) throw new Error('max-bytes must be an integer of at least 200');
     if (fs.existsSync(dbPath)) {
-      const { renderBrief } = await import('../lib/brief.mjs');
+      const { briefOf } = await import('../lib/brief.mjs');
       const store = openStore(dbPath, { readOnly: true });
       try {
-        const corrections = store.enforcementRecords().filter(row => row.kind === 'correction');
-        process.stdout.write(renderBrief({
-          pending: store.listPending(), decisions: store.recentDecisions(), corrections,
-          cwd: v.cwd, maxBytes, dmPath: process.argv[1],
-        }));
+        process.stdout.write(briefOf(store, { cwd: v.cwd, maxBytes, dmPath: process.argv[1] }));
       } finally { store.close(); }
     }
   } else {
@@ -109,9 +106,10 @@ try {
       try {
         if (command === 'add') {
           const replaces = v.replaces === undefined ? undefined : parseTarget(v.replaces, '--replaces');
-          output = store.add(p[1], { text: v.text, quote: v.quote, scope: v.scope, ref, source_agent: v.agent, project, command: v.command, pid: v.pid, notify: v.notify, job_id: v.job, replaces });
+          output = store.add(p[1], { text: v.text, quote: v.quote, scope: v.scope, ref, source_agent: v.agent, project, command: v.command, pid: v.pid, notify: v.notify, job_id: v.job, replaces, grade: v.grade });
           if (replaceable) output = { ...output, ...await followUp(store, output) };
         }
+        else if (command === 'grade') output = store.regrade(parseTarget(p[1], '등급을 바꿀 기록'), { grade: p[2], scope: v.scope });
         else if (command === 'search') output = store.search(p[1], searchOptions);
         else if (command === 'show') output = shown.map(store.find).filter(Boolean);
         else if (command === 'list-pending') output = store.listPending();

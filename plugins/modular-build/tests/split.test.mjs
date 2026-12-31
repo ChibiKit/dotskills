@@ -1,6 +1,7 @@
 // node --test plugins/modular-build/tests/split.test.mjs
 // split.py 는 조각 폴더를 영구 삭제하지 않는다 — revert·실패한 apply --force 모두 .modular-build-backup/ 로 옮긴다(2026-11-07 재리뷰 CRITICAL).
 // 임시 폴더(ACCEPT_TMP 또는 OS 임시 폴더) 안에서만 돈다. 파이썬은 PYTHON 환경변수, 없으면 python.
+// split.py 는 선택 확장이라 파이썬 3.9+ 가 없으면 이유를 남기고 건너뛴다. PYTHON 을 직접 정했으면 건너뛰지 않고 실패한다.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -13,6 +14,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SPLIT = path.join(HERE, "..", "scripts", "split.py");
 const PY = process.env.PYTHON || "python";
 const base = process.env.ACCEPT_TMP || os.tmpdir();
+const usable = spawnSync(PY, ["-c", "import sys; sys.exit(sys.version_info < (3, 9))"], { stdio: "ignore" }).status === 0;
+const skip = !usable && !process.env.PYTHON && "파이썬 3.9 이상이 없습니다(split.py 는 선택 확장)";
 
 const SRC = [
   "import os",
@@ -45,7 +48,7 @@ function setup() {
 
 const ok = (r, code = 0) => assert.equal(r.status, code, `exit ${r.status}\n${r.stdout}\n${r.stderr}`);
 
-test("apply writes a manifest; revert restores the original and moves _parts to the backup instead of deleting it", () => {
+test("apply writes a manifest; revert restores the original and moves _parts to the backup instead of deleting it", { skip }, () => {
   const t = setup();
   try {
     ok(t.run(["apply", t.file]));
@@ -67,7 +70,7 @@ test("apply writes a manifest; revert restores the original and moves _parts to 
   } finally { t.cleanup(); }
 });
 
-test("revert refuses (exit 1) when a piece was edited after apply, and --yes still moves it to the backup", () => {
+test("revert refuses (exit 1) when a piece was edited after apply, and --yes still moves it to the backup", { skip }, () => {
   const t = setup();
   try {
     ok(t.run(["apply", t.file]));
@@ -93,7 +96,7 @@ test("revert refuses (exit 1) when a piece was edited after apply, and --yes sti
   } finally { t.cleanup(); }
 });
 
-test("revert refuses when _parts has no manifest unless --yes", () => {
+test("revert refuses when _parts has no manifest unless --yes", { skip }, () => {
   const t = setup();
   try {
     ok(t.run(["apply", t.file]));
@@ -105,7 +108,7 @@ test("revert refuses when _parts has no manifest unless --yes", () => {
   } finally { t.cleanup(); }
 });
 
-test("a failed apply --force keeps the pre-existing _parts in the backup and restores it", () => {
+test("a failed apply --force keeps the pre-existing _parts in the backup and restores it", { skip }, () => {
   const t = setup();
   try {
     fs.mkdirSync(t.parts);

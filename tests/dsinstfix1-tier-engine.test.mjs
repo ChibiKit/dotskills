@@ -11,13 +11,13 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { hostlessEnv } from "../scripts/lib/hostless-env.mjs";
+import { fakeEngineEnv, verifyFakeEngine } from "./support/fake-engine.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TMP = process.env.DOTSKILLS_TEST_TMP || os.tmpdir();
 const WIN = process.platform === "win32";
 const EXE = WIN ? "dotskills.exe" : "dotskills";
 const PREV = WIN ? "dotskills.prev.exe" : "dotskills.prev";
-const FAKE = path.join(ROOT, "tests", "fake-cargo.cjs");
 fs.mkdirSync(TMP, { recursive: true });
 let n = 0;
 const freshHome = () => {
@@ -31,7 +31,7 @@ const put = (dir, name, text) => { fs.mkdirSync(dir, { recursive: true }); fs.wr
 const read = (dir, name) => fs.readFileSync(path.join(dir, name), "utf8");
 // 실제 설치 스크립트를 임시 홈에서 돌린다. dotskillsHome 이 있으면 DOTSKILLS_HOME 으로 넘긴다.
 function install(home, tag, dotskillsHome) {
-  const e = { ...hostlessEnv(), USERPROFILE: home, HOME: home, DOTSKILLS_CODEX_BIN: path.join(home, "no-such-codex"), TEMP: TMP, TMP, DOTSKILLS_CARGO: FAKE, FAKE_CARGO_TAG: tag };
+  const e = { ...hostlessEnv(), ...fakeEngineEnv(), USERPROFILE: home, HOME: home, DOTSKILLS_CODEX_BIN: path.join(home, "no-such-codex"), TEMP: TMP, TMP, FAKE_CARGO_TAG: tag };
   delete e.DOTSKILLS_HOME;
   delete e.CARGO_TARGET_DIR;
   if (dotskillsHome) e.DOTSKILLS_HOME = dotskillsHome;
@@ -58,12 +58,12 @@ async function installInProcess(home, inject) {
   };
   console.error = (...a) => { errs.push(a.join(" ")); };
   console.log = () => {};
-  const env = { ...hostlessEnv(), DOTSKILLS_CARGO: FAKE, FAKE_CARGO_TAG: "NEW" };
+  const env = { ...hostlessEnv(), ...fakeEngineEnv(), FAKE_CARGO_TAG: "NEW" };
   delete env.CARGO_TARGET_DIR;
   delete env.DOTSKILLS_HOME;
   let ok;
   try {
-    ok = installEngine({ root: ROOT, home: path.join(home, ".dotskills"), env, dry: false });
+    ok = installEngine({ verifyVersion: verifyFakeEngine, root: ROOT, home: path.join(home, ".dotskills"), env, dry: false });
   } finally {
     fs.renameSync = realRename; console.error = realErr; console.log = realLog;
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }

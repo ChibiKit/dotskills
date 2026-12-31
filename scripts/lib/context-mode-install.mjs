@@ -4,6 +4,7 @@ import path from "node:path";
 import { dotskillsHome } from "../dotskills-config.mjs";
 import { codexHomes, hasCodexPlugin } from "./codex-homes.mjs";
 import { discoverAgyConfigDirs, grokHome, hookNameIn, placeGrokHooks, placeHooks, withOpenCodePlugin } from "./hook-files.mjs";
+import { patching } from "./host-config-patch.mjs";
 import { ALL_HOSTS } from "./machine.mjs";
 
 const OPENCODE_PLUGIN_NAME = "context-mode";
@@ -26,27 +27,6 @@ export function contextEngine({ home, env }) {
  */
 const shellPath = (file) => (/^[\p{L}\p{N}_:./~-]+$/u.test(file) ? file : file.replace(/^([A-Za-z]:|\/)(.*)$/, '$1"$2"'));
 const engineHook = (engine, host) => ({ type: "command", command: `${shellPath(engine)} context hook --host ${host}`, timeout: 5 });
-
-function readJsonOrEmpty(file) {
-  if (!fs.existsSync(file)) return {};
-  try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeJsonIfChanged(file, obj, dry) {
-  const next = JSON.stringify(obj, null, 2) + "\n";
-  const prev = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-  if (prev === next) return false;
-  if (!dry) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, next, "utf8");
-  }
-  return true;
-}
 
 function syncDirRecursive(src, dst, dry) {
   if (!fs.existsSync(src)) return 0;
@@ -118,7 +98,7 @@ export default {
 }
 
 /** @returns {{ok:boolean, notes:string[], codexCommands:string[]}} codexCommands 는 codex-trust 가 신뢰할 명령 */
-export function installContextModeHooks({ root, home = os.homedir(), env = process.env, dry = false, hosts = ALL_HOSTS } = {}) {
+export const installContextModeHooks = patching(function registerContextMode({ root, home = os.homedir(), env = process.env, dry = false, hosts = ALL_HOSTS, configs }) {
   const notes = [], codexCommands = [];
   let ok = true;
   const src = path.join(root, "plugins", "context-mode");
@@ -131,13 +111,16 @@ export function installContextModeHooks({ root, home = os.homedir(), env = proce
   // 0) Claude Code — 스킬 폴더의 hooks.json 에는 홈마다 다른 엔진 자리를 적을 수 없어 settings.json 에 적는다.
   if (hosts.includes("claude")) {
     const settings = path.join(env.CLAUDE_HOME ? path.resolve(env.CLAUDE_HOME) : path.join(home, ".claude"), "settings.json");
-    const value = readJsonOrEmpty(settings);
-    if (!value) { notes.push(`오류: Claude settings.json 파싱 실패(${settings})`); ok = false; }
-    else {
-      const wanted = engine ? [{ matcher: CLAUDE_MATCHER, hooks: [engineHook(engine, "claude")] }] : [], hooks = value.hooks && typeof value.hooks === "object" ? value.hooks : {};
-      const next = placeHooks(hooks.PostToolUse, wanted, nameOf);
-      if (next.length || hooks.PostToolUse) value.hooks = { ...hooks, PostToolUse: next };
-      if (writeJsonIfChanged(settings, value, dry)) notes.push(`Claude context-mode 훅 등록: ${settings}`);
+    try {
+      const { changed } = configs.editJson(settings, (value) => {
+        const wanted = engine ? [{ matcher: CLAUDE_MATCHER, hooks: [engineHook(engine, "claude")] }] : [], hooks = value.hooks && typeof value.hooks === "object" ? value.hooks : {};
+        const next = placeHooks(hooks.PostToolUse, wanted, nameOf);
+        if (next.length || hooks.PostToolUse) value.hooks = { ...hooks, PostToolUse: next };
+      });
+      if (changed) notes.push(`Claude context-mode 훅 등록: ${settings}`);
+    } catch (e) {
+      notes.push(`오류: Claude context-mode 등록 실패(${settings}): ${e?.message || e}`);
+      ok = false;
     }
   }
 
@@ -148,14 +131,8 @@ export function installContextModeHooks({ root, home = os.homedir(), env = proce
     try {
       const updated = syncDirRecursive(src, dest, dry);
       if (updated) notes.push(`Antigravity context-mode 스킬 갱신(${dir}): ${updated}개 파일`);
-      const hooksObj = readJsonOrEmpty(hooksPath);
-      if (!hooksObj) {
-        notes.push(`오류: Antigravity hooks.json 파싱 실패(${hooksPath})`);
-        ok = false;
-        continue;
-      }
       const syncCmd = `node "${path.join(dest, "hooks-handlers", "on-opencode-model-sync.mjs").replace(/\\/g, "/")}"`;
-      hooksObj["dotskills-context-mode"] = {
+      const block = {
         PreToolUse: [
           {
             matcher: "run_command",
@@ -170,7 +147,7 @@ export function installContextModeHooks({ root, home = os.homedir(), env = proce
           },
         ],
       };
-      if (writeJsonIfChanged(hooksPath, hooksObj, dry)) {
+      if (configs.editJson(hooksPath, (value) => { value["dotskills-context-mode"] = block; }).changed) {
         notes.push(`Antigravity context-mode 훅 등록: ${hooksPath}`);
       }
     } catch (e) {
@@ -184,26 +161,22 @@ export function installContextModeHooks({ root, home = os.homedir(), env = proce
   for (const codexDir of codexDirs) {
     const codexHooksPath = path.join(codexDir, "hooks.json");
     try {
-      const codexObj = readJsonOrEmpty(codexHooksPath);
-      if (!codexObj) {
-        notes.push(`오류: Codex hooks.json 파싱 실패(${codexHooksPath})`);
-        ok = false;
-        continue;
-      }
       const codexDest = path.join(codexDir, "skills", "context-mode");
       syncDirRecursive(src, codexDest, dry);
       const hasPluginCache = hasCodexPlugin(codexDir, "context-mode");
-      codexObj.hooks = codexObj.hooks && typeof codexObj.hooks === "object" ? codexObj.hooks : {};
       const syncCmd = `node "${path.join(codexDest, "hooks-handlers", "on-opencode-model-sync.mjs").replace(/\\/g, "/")}"`;
       const sync = (matcher) => (hasPluginCache ? [] : [{ matcher, hooks: [{ type: "command", command: syncCmd, timeout: 5 }] }]);
-      const place = (event, wanted) => {
-        codexObj.hooks[event] = placeHooks(codexObj.hooks[event], wanted, nameOf);
-        codexCommands.push(...wanted.flatMap((entry) => entry.hooks).map((hook) => hook.command));
+      const wanted = {
+        PreToolUse: sync("Bash|PowerShell|shell"),
+        // 옛 판 플러그인 사본이 제 훅으로 같은 엔진을 불러도 등록한다. 겹친 호출은 엔진이 하나만 받고, 사본이 새 판으로 바뀌면 이 등록만 남는다.
+        PostToolUse: [...(engine ? [{ matcher: POST_TOOL_MATCHER, hooks: [engineHook(engine, "codex")] }] : []), ...sync("Write|Edit|MultiEdit|apply_patch")],
       };
-      place("PreToolUse", sync("Bash|PowerShell|shell"));
-      // 옛 판 플러그인 사본이 제 훅으로 같은 엔진을 불러도 등록한다. 겹친 호출은 엔진이 하나만 받고, 사본이 새 판으로 바뀌면 이 등록만 남는다.
-      place("PostToolUse", [...(engine ? [{ matcher: POST_TOOL_MATCHER, hooks: [engineHook(engine, "codex")] }] : []), ...sync("Write|Edit|MultiEdit|apply_patch")]);
-      if (writeJsonIfChanged(codexHooksPath, codexObj, dry)) {
+      const { changed } = configs.editJson(codexHooksPath, (value) => {
+        value.hooks = value.hooks && typeof value.hooks === "object" ? value.hooks : {};
+        for (const [event, entries] of Object.entries(wanted)) value.hooks[event] = placeHooks(value.hooks[event], entries, nameOf);
+      });
+      codexCommands.push(...Object.values(wanted).flat().flatMap((entry) => entry.hooks).map((hook) => hook.command));
+      if (changed) {
         notes.push(`Codex context-mode 훅 등록: ${codexHooksPath}`);
       }
     } catch (e) {
@@ -234,21 +207,15 @@ export function installContextModeHooks({ root, home = os.homedir(), env = proce
         }
         notes.push(`OpenCode context-mode 플러그인 갱신: ${pluginDir}`);
       }
-      const ocObj = readJsonOrEmpty(openCodeCfgPath);
-      if (!ocObj) {
-        notes.push(`오류: OpenCode opencode.json 파싱 실패(${openCodeCfgPath})`);
-        ok = false;
-      } else {
+      const { changed } = configs.editJson(openCodeCfgPath, (ocObj) => {
         ocObj.plugins = withOpenCodePlugin(ocObj.plugins, pluginDir);
         if (Array.isArray(ocObj.plugin)) {
           const rest = ocObj.plugin.filter((x) => x !== OPENCODE_PLUGIN_NAME);
           if (rest.length === 0) delete ocObj.plugin;
           else ocObj.plugin = rest;
         }
-        if (writeJsonIfChanged(openCodeCfgPath, ocObj, dry)) {
-          notes.push(`OpenCode context-mode 플러그인 등록: ${openCodeCfgPath}`);
-        }
-      }
+      });
+      if (changed) notes.push(`OpenCode context-mode 플러그인 등록: ${openCodeCfgPath}`);
     } catch (e) {
       notes.push(`오류: OpenCode context-mode 등록 실패(${openCodeCfgPath}): ${e?.message || e}`);
       ok = false;
@@ -260,7 +227,7 @@ export function installContextModeHooks({ root, home = os.homedir(), env = proce
     try {
       const dest = path.join(grokHome({ home, env }), "skills", "context-mode"), updated = syncDirRecursive(src, dest, dry);
       if (updated) notes.push(`Grok context-mode 스킬 갱신: ${updated}개 파일`);
-      const file = placeGrokHooks({ home, env, dry, nameOf, events: { PostToolUse: engine ? [{ matcher: "Bash|WebFetch|web_fetch", hooks: [engineHook(engine, "grok")] }] : [] } });
+      const file = placeGrokHooks({ home, env, configs, nameOf, events: { PostToolUse: engine ? [{ matcher: "Bash|WebFetch|web_fetch", hooks: [engineHook(engine, "grok")] }] : [] } });
       if (file) notes.push(`Grok context-mode 훅 등록: ${file}`);
     } catch (e) {
       notes.push(`오류: Grok context-mode 등록 실패: ${e?.message || e}`);
@@ -269,4 +236,4 @@ export function installContextModeHooks({ root, home = os.homedir(), env = proce
   }
 
   return { notes, ok, codexCommands: [...new Set(codexCommands)] };
-}
+});

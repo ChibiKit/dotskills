@@ -9,6 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { listen } from "./support/listen.mjs";
+import { FAKE_OPENAI, FAKE_TYPESAFE } from "./support/fake-keys.mjs";
 
 process.env.JEV_MODEL_AUTO_REFRESH = "0";   // 시험이 실제 공급자의 모델 목록을 조회하지 않게 한다
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -49,8 +51,8 @@ async function fakeServer(handler) {
       res.end(JSON.stringify(out.json));
     });
   });
-  await new Promise(r => server.listen(0, "127.0.0.1", r));
-  return { url: `http://127.0.0.1:${server.address().port}`, reqs, close: () => new Promise(r => { server.closeAllConnections(); server.close(r); }) };
+  const url = await listen(server);
+  return { url, reqs, close: () => new Promise(r => { server.closeAllConnections(); server.close(r); }) };
 }
 function runCli(args, env, cwd = tmp) {
   return new Promise((resolve, reject) => {
@@ -64,8 +66,8 @@ function runCli(args, env, cwd = tmp) {
   });
 }
 const noul = p => ({ json: { model: "gpt-6-luna", answers: [{ type: "predicate", name: "safety", probability: p }], usage: { input_tokens: 5, output_tokens: 0, total_tokens: 5 } } });
-const decEnv = (url, extra = {}) => cleanEnv({ OPENAI_API_KEY: "sk-test-FAKEOPENAIKEY0123456789", DECISIONS_BASE_URL: `${url}/v1/`, ...extra });
-const jevEnv = (url, extra = {}) => cleanEnv({ TYPESAFE_API_KEY: "ts-test-FAKETYPESAFEKEY0123456789", TYPESAFE_ENDPOINT: `${url}/v1/systemone`, ...extra });
+const decEnv = (url, extra = {}) => cleanEnv({ OPENAI_API_KEY: FAKE_OPENAI, DECISIONS_BASE_URL: `${url}/v1/`, ...extra });
+const jevEnv = (url, extra = {}) => cleanEnv({ TYPESAFE_API_KEY: FAKE_TYPESAFE, TYPESAFE_ENDPOINT: `${url}/v1/systemone`, ...extra });
 let n = 0;
 function reqFile(title, body) {
   const f = path.join(tmp, `req-${++n}.txt`);

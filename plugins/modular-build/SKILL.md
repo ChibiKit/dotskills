@@ -9,6 +9,7 @@ description: 프로젝트를 강제로 모듈화하고 MODULE_MAP.md를 유지�
 
 - 코디네이터와 워커는 착수 전에 `JOURNAL.md`와 `MODULE_MAP.md`를 먼저 읽고, 마감 전에 두 파일이 최신인지 확인한다.
 - 파일을 추가·이동·삭제했으면 지도를 고치고 `node ${CLAUDE_PLUGIN_ROOT}/scripts/module-map.mjs check` 를 통과시킨다. 이번 변경분이 실패하면 커밋하지 않는다.
+- 설계 의도는 소스 첫 문서 주석 한 줄에 쓴다. `dotskills map index` 후 `dotskills map query 키워드`로 후보를 좁힌다. 하위 지도와 링크는 `node ${CLAUDE_PLUGIN_ROOT}/scripts/module-map.mjs check --recursive`로 검증한다.
 - hard 800줄을 넘은 파일은 코드를 더 넣기 전에 나눈다.
 
 때에 맞는 파일을 읽고 따른다. 그 안의 `CLAUDE_PLUGIN_ROOT` 는 `${CLAUDE_PLUGIN_ROOT}` 다.
@@ -18,4 +19,4 @@ description: 프로젝트를 강제로 모듈화하고 MODULE_MAP.md를 유지�
 | 처음 쓸 때, 기록·코디네이터 점검, 금지 | [usage](references/usage.md) |
 | §A 착수 전 위치, §B 경계·크기 | [boundaries](references/boundaries.md) |
 | §C 지도 갱신, §D 신규 도입 | [map](references/map.md) |
-| 파이썬 파일 분할 실행 | [split](references/split.md) |
+| (선택, 파이썬 3.9+) 파이썬 파일 분할 실행 | [split](references/split.md) |

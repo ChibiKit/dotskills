@@ -38,7 +38,10 @@ pub fn ts(s: &str) -> DateTime<Utc> {
 
 /// 시험마다 따로 쓰는 빈 작업 폴더(E: 의 target 아래, tag 로 구분).
 pub fn sandbox(tag: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ds01-{}-{}", tag, std::process::id()));
+    // 여러 시험 파일이 한 프로세스에서 돌아 꼬리표만으로는 겹칠 수 있다.
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ds01-{}-{}-{}", tag, std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("create sandbox");
     d
@@ -112,4 +115,26 @@ pub fn cli(args: &[&str], cwd: Option<&Path>) -> Output {
 
 pub fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
+}
+
+/// 시험 실행 파일에 `--exact` 로 넘길 이름. `module_path!()` 에서 크레이트 이름을 뗀다.
+pub fn test_path(module: &str, test: &str) -> String {
+    format!("{}::{test}", module.split_once("::").expect("module inside a test crate").1)
+}
+
+/// 프로세스 전체에 걸리는 것(환경 변수)을 바꾸는 시험의 첫 줄에 둔다. 같은 크레이트의 시험들이 스레드로 함께 돌기 때문이다.
+/// 그 시험만 도는 자식 프로세스를 띄워 통과를 확인하고 `false` 를 돌려준다. 자식 안에서는 `true` 다.
+pub fn alone_in_process(test: &str) -> bool {
+    const MARK: &str = "DOTSKILLS_TEST_ALONE";
+    if std::env::var_os(MARK).is_some() {
+        return true;
+    }
+    let output = Command::new(std::env::current_exe().expect("current_exe"))
+        .args(["--exact", test, "--nocapture", "--test-threads=1"])
+        .env(MARK, "1")
+        .output()
+        .expect("run the test alone");
+    let (out, err) = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success() && out.contains("1 passed"), "{test}: 자식 프로세스에서 실패\n{out}\n{err}");
+    false
 }

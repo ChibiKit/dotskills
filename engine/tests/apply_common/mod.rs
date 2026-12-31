@@ -1,5 +1,5 @@
 // ds11 계약 시험 공용 도구(가짜 HOME·저장소 조립, 트리 비교). 계약의 일부라서 구현 과제가 고칠 수 없다.
-// 시험 파일은 `mod common; mod apply_common;` 로 쓴다. 실제 HOME·저장소는 읽지도 쓰지도 않는다.
+// 시험 파일은 `use crate::apply_common::*;` 로 쓴다. 실제 HOME·저장소는 읽지도 쓰지도 않는다.
 #![allow(dead_code)]
 
 use crate::common::*;

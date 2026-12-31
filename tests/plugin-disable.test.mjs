@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { codexHomes, disableCodexPlugins, enabledCodexPlugins } from "../scripts/lib/codex-homes.mjs";
 import { hostlessEnv } from "../scripts/lib/hostless-env.mjs";
+import { fakeEngineEnv } from "./support/fake-engine.mjs";
 import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,7 +40,7 @@ function sandbox(run) {
   // 홈 밖의 앱 폴더. 임시 홈에서 도는 설치기가 건드리면 안 된다.
   const outside = path.join(base, "outside");
   accountHome(outside);
-  const env = { ...hostlessEnv(), HOME: home, USERPROFILE: home, [APP_DATA_VAR]: outside, TEMP: base, TMP: base, TMPDIR: base, DOTSKILLS_CODEX_BIN: path.join(ROOT, "tests", "support", "fake-codex.mjs"), DOTSKILLS_CARGO: path.join(ROOT, "tests", "fake-cargo.cjs"), DOTSKILLS_PROTECT_SCAN_ROOTS: work };
+  const env = { ...hostlessEnv(), ...fakeEngineEnv(), HOME: home, USERPROFILE: home, [APP_DATA_VAR]: outside, TEMP: base, TMP: base, TMPDIR: base, DOTSKILLS_CODEX_BIN: path.join(ROOT, "tests", "support", "fake-codex.mjs"), DOTSKILLS_PROTECT_SCAN_ROOTS: work };
   const start = (args) => spawnSync(process.execPath, [path.join(ROOT, "scripts", "cli.mjs"), ...args], { env, cwd: work, encoding: "utf8", windowsHide: true });
   const cli = (...args) => {
     const r = start(args);

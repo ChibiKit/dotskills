@@ -8,14 +8,14 @@ import { fetchPrebuiltEngine } from "./engine-prebuilt.mjs";
 
 const isBusy = error => ["EPERM", "EBUSY", "EACCES"].includes(error.code);
 
-function renameWithRetry(source, destination) {
+function renameWithRetry(source, destination, limit = 120) {
   const delay = new Int32Array(new SharedArrayBuffer(4));
   for (let retries = 0; ; retries++) {
     try {
       fs.renameSync(source, destination);
       return;
     } catch (error) {
-      if (retries >= 120 || !isBusy(error)) throw error;
+      if (retries >= limit || !isBusy(error)) throw error;
       Atomics.wait(delay, 0, 0, 25);
     }
   }
@@ -23,21 +23,26 @@ function renameWithRetry(source, destination) {
 
 function publishEngine(fresh, file, backup, stage) {
   try {
-    renameWithRetry(fresh, file);
+    // A short-lived reader can also block replacement. Keep the path continuous in that case.
+    renameWithRetry(fresh, file, process.platform === "win32" && backup ? 12 : undefined);
   } catch (error) {
     if (!backup || !isBusy(error)) throw error;
     // Windows에서 실행 중인 이미지의 덮어쓰기가 막혀도 기존 파일을 다른 이름으로 옮길 수 있다.
-    renameWithRetry(file, backup);
-    stage.moved = true;
+    const old = file + ".old";
+    const moved = fs.existsSync(old) ? `${old}.${Date.now()}.${process.pid}` : old;
+    renameWithRetry(file, moved);
+    stage.moved = moved;
     renameWithRetry(fresh, file);
   }
   stage.installed = true;
 }
 
-function copyEngine(source, destination) {
-  fs.copyFileSync(source, destination);
+function copyEngine(source, destination, flags = 0) {
+  fs.copyFileSync(source, destination, flags);
   if (process.platform !== "win32") fs.chmodSync(destination, fs.statSync(source).mode & 0o7777);
 }
+
+const hash = file => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
 function enginePaths(home) {
   const suffix = process.platform === "win32" ? ".exe" : "";
@@ -56,38 +61,35 @@ function cleanOldEngines(files) {
   const dir = path.dirname(files[0]);
   let entries;
   try { entries = fs.readdirSync(dir); } catch { return; }
-  const prefixes = files.map(file => `${path.basename(file)}.old-`);
+  const engines = files.map(file => path.basename(file));
   for (const name of entries) {
-    const prefix = prefixes.find(prefix => name.startsWith(prefix));
-    if (!prefix) continue;
-    const writer = Number(name.slice(prefix.length).match(/^(?:\d{13}-)?(\d+)$/)?.[1]);
+    const match = /^(.+)\.(?:old|(?:old-(?:\d{13}-)?|old\.\d+\.|failed\.)(\d+))$/.exec(name);
+    if (!match || !engines.includes(match[1])) continue;
+    const writer = Number(match[2]);
     if (Number.isSafeInteger(writer) && writer > 0 && writer !== process.pid) {
       try { process.kill(writer, 0); continue; }
       catch (error) { if (error.code !== "ESRCH") continue; }
     }
-    removeIfPossible(path.join(dir, name));
+    try { fs.unlinkSync(path.join(dir, name)); }
+    catch (error) { if (error.code !== "ENOENT") console.warn(`engine cleanup: ${error.message}`); }
   }
 }
 
-function restoreMovedEngine(backup, file, fresh, installed) {
-  if (installed) renameWithRetry(file, fresh);
+function rollbackEngine(file, backup, stage) {
+  const restore = stage.moved || backup;
+  if (!stage.installed) {
+    if (stage.moved) renameWithRetry(stage.moved, file);
+    return;
+  }
+  const failed = file + ".failed." + process.pid;
+  renameWithRetry(file, failed);
   try {
-    renameWithRetry(backup, file);
+    if (restore) renameWithRetry(restore, file);
   } catch (error) {
-    if (installed) {
-      try { renameWithRetry(fresh, file); }
-      catch (restoreError) {
-        console.error(`새 실행 파일 복원 실패: ${restoreError.message}: ${file}`);
-      }
-    }
+    renameWithRetry(failed, file);
     throw error;
   }
-}
-
-function rollbackEngine(fresh, file, backup, stage) {
-  if (stage.moved) restoreMovedEngine(backup, file, fresh, stage.installed);
-  else if (stage.installed && backup) renameWithRetry(backup, file);
-  else if (stage.installed) fs.rmSync(file, { force: true });
+  removeIfPossible(failed);
 }
 
 function installTierEngine(source) {
@@ -129,7 +131,6 @@ function installTierEngine(source) {
     replacingEngine = true;
     publishEngine(fresh, destination, currentBackup, currentStage);
     console.log(`훅 엔진 갱신: ${destination} (${fs.statSync(destination).size} bytes)`);
-    const hash = file => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
     const sourceHash = hash(source);
     if (sourceHash !== hash(destination)) {
       throw new Error(`tier-engine-mismatch: ${destination} 의 판이 ~/.dotskills 와 다릅니다`);
@@ -139,7 +140,7 @@ function installTierEngine(source) {
     return true;
   } catch (error) {
     if (currentStage.installed || currentStage.moved) {
-      try { rollbackEngine(fresh, destination, currentBackup, currentStage); }
+      try { rollbackEngine(destination, currentBackup, currentStage); }
       catch (restoreError) {
         // 이름 되돌리기가 막혀도 빈 자리에 바이트를 복원할 수 있는지 확인한다.
         try {
@@ -154,7 +155,7 @@ function installTierEngine(source) {
     }
     if (prevStage.installed || prevStage.moved) {
       try {
-        rollbackEngine(prevFresh, prev, hadPrev && prevBackup, prevStage);
+        rollbackEngine(prev, hadPrev && prevBackup, prevStage);
       } catch (restoreError) {
         if (hadPrev) {
           keepPrevBackup = true;
@@ -272,7 +273,7 @@ function buildEngine({ root, home, env }) {
  * 검증한 릴리스 실행 파일 → cargo 빌드 순으로 엔진을 놓는다.
  * 둘 다 없으면 JS 플러그인만으로 설치를 마친다. 컴파일이 실패한 것은 그대로 실패(false)다.
  */
-export function installEngine({ root, home, env, dry }) {
+export function installEngine({ root, home, env, dry, verifyVersion = verifyWindowsEngine }) {
   if (!fs.existsSync(path.join(root, "engine", "Cargo.toml"))) {
     console.log("엔진 단계 건너뜀: engine/Cargo.toml 없음");
     return true;
@@ -287,7 +288,7 @@ export function installEngine({ root, home, env, dry }) {
     const prebuilt = fetchPrebuiltEngine({ root, env, stage });
     if (prebuilt.file) {
       console.log(`엔진 릴리스 ${prebuilt.version} 검증: sha256 ${prebuilt.sha256}`);
-      return publishBuilt({ root, home, built: prebuilt.file });
+      return publishBuilt({ root, home, built: prebuilt.file, env, verifyVersion });
     }
     const built = buildEngine({ root, home, env });
     if (built.error) {
@@ -300,18 +301,28 @@ export function installEngine({ root, home, env, dry }) {
       if (fs.existsSync(enginePaths(home)[0])) console.log("  전에 설치한 엔진은 그대로 둡니다.");
       return true;
     }
-    return publishBuilt({ root, home, built: built.file });
+    return publishBuilt({ root, home, built: built.file, env, verifyVersion });
   } finally {
     try { fs.rmSync(stage, { recursive: true, force: true }); } catch { /* tmp-clean 이 지운다. */ }
   }
 }
 
-function publishBuilt({ root, home, built }) {
+function verifyWindowsEngine(file, root, env) {
+  if (process.platform !== "win32") return;
+  const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  const result = spawnSync(file, ["--version"], { env, encoding: "utf8", timeout: 10000, windowsHide: true });
+  if (!version || result.status !== 0 || result.stdout.trim() !== `dotskills ${version}`) {
+    throw new Error(`engine version mismatch: expected ${version}, got ${result.error?.message || result.stdout?.trim()}`);
+  }
+}
+
+function publishBuilt({ root, home, built, env, verifyVersion }) {
   const [destination, prev] = enginePaths(home);
   const repoPath = path.join(home, "state", "repo-path");
   let current = destination;
   const files = [prev, destination, repoPath];
   const fresh = files.map(file => `${file}.new-${process.pid}`);
+  fresh[1] = `${destination}.new.${process.pid}`;
   const backup = files.map(oldPath);
   const saved = files.map(() => false);
   const stages = files.map(() => ({}));
@@ -322,7 +333,9 @@ function publishBuilt({ root, home, built }) {
     fs.mkdirSync(path.dirname(repoPath), { recursive: true });
     fs.writeFileSync(fresh[2], `${path.resolve(root)}\n`);
     current = destination;
-    copyEngine(built, fresh[1]);
+    copyEngine(built, fresh[1], fs.constants.COPYFILE_EXCL);
+    if (hash(fresh[1]) !== hash(built)) throw new Error("engine copy checksum mismatch");
+    verifyVersion(fresh[1], root, env);
     const hasCurrent = fs.existsSync(destination);
     if (hasCurrent) {
       if (!fs.lstatSync(destination).isFile()) throw new Error("기존 경로가 파일이 아니다");
@@ -336,8 +349,9 @@ function publishBuilt({ root, home, built }) {
         copyEngine(files[i], backup[i]);
         saved[i] = true;
       }
-      if (i < 2) publishEngine(fresh[i], files[i], saved[i] && backup[i], stages[i]);
-      else {
+      if (i < 2) {
+        publishEngine(fresh[i], files[i], saved[i] && backup[i], stages[i]);
+      } else {
         renameWithRetry(fresh[i], files[i]);
         stages[i].installed = true;
       }
@@ -348,7 +362,7 @@ function publishBuilt({ root, home, built }) {
   } catch (error) {
     for (let i = files.length - 1; i >= 0; i--) {
       try {
-        rollbackEngine(fresh[i], files[i], saved[i] && backup[i], stages[i]);
+        rollbackEngine(files[i], saved[i] && backup[i], stages[i]);
       } catch (rollbackError) {
         preserveBackup[i] = saved[i];
         const backupInfo = preserveBackup[i] ? ` (백업: ${backup[i]})` : "";

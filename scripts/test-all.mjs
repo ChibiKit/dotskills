@@ -1,5 +1,6 @@
 import { readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTempDir, removeTempDir } from "./lib/tmp-cleanup.mjs";
@@ -10,7 +11,21 @@ const REPO_ROOT = path.resolve(path.dirname(SCRIPT), "..");
 const SKIP = new Set(["node_modules", ".git", ".dualtrack", "target"]);
 const TEMP_KEYS = ["TEMP", "TMP", "TMPDIR", "ACCEPT_TMP", "CHECKLIST_TMP", "DOC_CODE_TMP", "DOTSKILLS_TEST_TMP"];
 
-export const CONCURRENCY = 4;
+const MIN_CONCURRENCY = 2;
+// shortcut: 상한 12 — 시험 파일마다 자식 프로세스를 여럿 띄우고 시간 제한 시험도 있어 더 늘린 값은 재지 않았다. 32코어 PC 에서도 느리면 환경변수로 재 보고 올린다.
+const MAX_CONCURRENCY = 12;
+
+/** 함께 돌릴 시험 파일 수. DOTSKILLS_TEST_CONCURRENCY 가 있으면 그 값, 없으면 코어 수의 절반을 상·하한 안에서 쓴다. */
+export function testConcurrency({ env = process.env, cores = os.availableParallelism() } = {}) {
+  const raw = env.DOTSKILLS_TEST_CONCURRENCY?.trim();
+  if (raw) {
+    if (!/^[1-9]\d{0,2}$/.test(raw)) throw new Error(`DOTSKILLS_TEST_CONCURRENCY 는 1~999 의 정수여야 합니다: ${raw}`);
+    return Number(raw);
+  }
+  return Math.min(MAX_CONCURRENCY, Math.max(MIN_CONCURRENCY, Math.floor(cores / 2)));
+}
+
+export const CONCURRENCY = testConcurrency();
 
 function discover(root) {
   const files = [];

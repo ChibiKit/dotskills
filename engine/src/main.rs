@@ -7,6 +7,10 @@ fn main() {
 
 fn run() -> i32 {
     let all: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    // 도구를 쓸 때마다 불리므로 다른 명령보다 먼저 본다.
+    if all.first().is_some_and(|a| a == "hook") {
+        return dotskills::hook::run(&all[1..]);
+    }
     if all.len() == 1 && all[0] == "--version" {
         println!("dotskills {}", env!("CARGO_PKG_VERSION"));
         return 0;
@@ -24,9 +28,15 @@ fn run() -> i32 {
         return code;
     }
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().is_some_and(|a| a == "runtime") {
+        return dotskills::runtime_db::run(&argv[1..]);
+    }
     #[cfg(dotskills_private)]
     if let Some(code) = dotskills::private_cli::run(&argv) {
         return code;
+    }
+    if argv.first().map(String::as_str) == Some("map") {
+        return dotskills::map::run(&argv[1..]);
     }
     if argv.first().map(String::as_str) == Some("context") {
         return dotskills::context::run(&argv[1..]);

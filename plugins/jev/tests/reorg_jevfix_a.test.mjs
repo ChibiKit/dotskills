@@ -8,6 +8,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { listen } from "./support/listen.mjs";
+import { FAKE_OPENAI } from "./support/fake-keys.mjs";
 
 process.env.JEV_MODEL_AUTO_REFRESH = "0";   // 시험이 실제 공급자의 모델 목록을 조회하지 않게 한다
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -48,11 +50,11 @@ async function fakeServer(answerFor, failFor) {
       res.end(JSON.stringify({ model: "gpt-6-luna", answers, usage: { input_tokens: 5, output_tokens: 0, total_tokens: 5 } }));
     });
   });
-  await new Promise(r => server.listen(0, "127.0.0.1", r));
-  return { url: `http://127.0.0.1:${server.address().port}`, reqs, close: () => new Promise(r => { server.closeAllConnections(); server.close(r); }) };
+  const url = await listen(server);
+  return { url, reqs, close: () => new Promise(r => { server.closeAllConnections(); server.close(r); }) };
 }
 function useServer(s) {
-  process.env.OPENAI_API_KEY = "sk-test-FAKEOPENAIKEY0123456789";
+  process.env.OPENAI_API_KEY = FAKE_OPENAI;
   process.env.DECISIONS_BASE_URL = `${s.url}/v1/`;
 }
 function clearServer() { delete process.env.OPENAI_API_KEY; delete process.env.DECISIONS_BASE_URL; }

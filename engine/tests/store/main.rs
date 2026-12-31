@@ -1,0 +1,13 @@
+//! 문맥·지도·실행 상태·스킬 DB의 통합 시험. 새 시험 파일은 이 폴더에 두고 아래에 `mod` 로 적는다. 파일마다 크레이트를 만들지 않는다.
+
+mod db_common;
+
+mod context_mode;
+mod context_store_size;
+mod db_claim;
+mod db_claim2;
+mod db_claim3;
+mod db_claim4;
+mod db_claim5;
+mod map_query;
+mod runtime_db;

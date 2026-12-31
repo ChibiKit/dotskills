@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { GRADES } from './grade.mjs';
 import { mostOverlapping } from './overlap.mjs';
 import { columnsOf, prepareSchema } from './schema.mjs';
 import { redact } from './secrets.mjs';
@@ -53,6 +54,11 @@ function required(value, label) {
   return value;
 }
 
+function validGrade(value) {
+  if (!GRADES.includes(value)) throw new Error(`등급은 ${GRADES.join('·')} 가운데 하나여야 합니다.`);
+  return value;
+}
+
 function positive(value, label) {
   const n = Number(value);
   if (!Number.isSafeInteger(n) || n < 1) throw new Error(`${label}은 양의 정수여야 합니다.`);
@@ -77,17 +83,18 @@ export function openStore(dbPath, { readOnly = false } = {}) {
   const target = validPath(dbPath);
   if (!readOnly) fs.mkdirSync(path.dirname(target), { recursive: true });
   const db = new DatabaseSync(target, { readOnly });
-  let correctionStatus;
+  let columns;
   try {
     db.exec(`PRAGMA busy_timeout=${readOnly ? 3000 : 10000}`);
     if (!readOnly) {
       db.exec('PRAGMA journal_mode=WAL');
       prepareSchema(db, target);
     }
-    // 읽기만 할 때는 열을 더하지 않는다. 옛 DB 의 정정은 모두 활성이다.
-    correctionStatus = columnsOf(db, 'corrections').has('status');
+    // 읽기만 할 때는 열을 더하지 않는다. 옛 DB 의 정정은 모두 활성이고 등급과 스코프가 없다.
+    columns = { decisions: columnsOf(db, 'decisions'), corrections: columnsOf(db, 'corrections') };
   } catch (error) { db.close(); throw error; }
-  const activeCorrections = correctionStatus ? "WHERE status = 'active'" : '';
+  const activeCorrections = columns.corrections.has('status') ? "WHERE status = 'active'" : '';
+  const optional = (table, name) => columns[table].has(name) ? name : `NULL AS ${name}`;
 
   const transaction = (fn) => {
     db.exec('BEGIN IMMEDIATE');
@@ -95,32 +102,34 @@ export function openStore(dbPath, { readOnly = false } = {}) {
     catch (error) { db.exec('ROLLBACK'); throw error; }
   };
 
+  const insertRule = (table, ts, data) => db.prepare(`INSERT INTO ${table}(ts,text,quote,scope,ref,project,source_agent,supersedes_id,supersedes_kind,grade) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+    .run(ts, data.text, data.quote ?? null, data.scope ?? null, data.ref ?? null, data.project ?? null, data.source_agent ?? null, data.replaces?.id ?? null, data.replaces?.kind ?? null, data.grade ?? null);
+
   function insert(kind, data) {
     if (!Object.hasOwn(tables, kind)) throw new Error('기록 종류가 올바르지 않습니다.');
     const sanitized = sanitizeRecord(data);
     data = sanitized.data;
     required(data.text, '내용');
+    if (data.grade != null) validGrade(data.grade);
     if (data.source_agent != null && !['claude', 'codex', 'opencode'].includes(data.source_agent)) throw new Error('에이전트가 올바르지 않습니다.');
     const ts = data.ts ?? new Date().toISOString();
     let result;
     if (kind === 'decision') {
-      result = db.prepare('INSERT INTO decisions(ts,text,quote,scope,ref,project,source_agent,supersedes_id,supersedes_kind) VALUES(?,?,?,?,?,?,?,?,?)')
-        .run(ts, data.text, data.quote ?? null, data.scope ?? null, data.ref ?? null, data.project ?? null, data.source_agent ?? null, data.replaces?.id ?? null, data.replaces?.kind ?? null);
+      result = insertRule('decisions', ts, data);
     } else if (kind === 'pending') {
       required(data.command, '명령');
       const pid = data.pid == null ? null : positive(data.pid, 'PID');
       result = db.prepare('INSERT INTO pending(ts,job_id,command,pid,notify,text,opened_at) VALUES(?,?,?,?,?,?,?)')
         .run(ts, data.job_id ?? null, data.command, pid, data.notify ?? null, data.text, ts);
     } else if (kind === 'correction') {
-      result = db.prepare('INSERT INTO corrections(ts,text,quote,ref,project,source_agent,supersedes_id,supersedes_kind) VALUES(?,?,?,?,?,?,?,?)')
-        .run(ts, data.text, data.quote ?? null, data.ref ?? null, data.project ?? null, data.source_agent ?? null, data.replaces?.id ?? null, data.replaces?.kind ?? null);
+      result = insertRule('corrections', ts, data);
     } else {
       result = db.prepare(`INSERT INTO ${tables[kind]}(ts,text,quote,ref,project,source_agent) VALUES(?,?,?,?,?,?)`)
         .run(ts, data.text, data.quote ?? null, data.ref ?? null, data.project ?? null, data.source_agent ?? null);
     }
     const id = Number(result.lastInsertRowid);
     db.prepare('INSERT INTO memory_fts(kind,record_id,text,quote,scope,ref) VALUES(?,?,?,?,?,?)')
-      .run(kind, id, data.text, kind === 'pending' ? null : data.quote ?? null, kind === 'decision' ? data.scope ?? null : null, kind === 'pending' ? null : data.ref ?? null);
+      .run(kind, id, data.text, kind === 'pending' ? null : data.quote ?? null, Object.hasOwn(labels, kind) ? data.scope ?? null : null, kind === 'pending' ? null : data.ref ?? null);
     return { id, kind, ...(sanitized.kinds.length ? { redacted: sanitized.kinds } : {}) };
   }
 
@@ -184,6 +193,18 @@ export function openStore(dbPath, { readOnly = false } = {}) {
       retire(old, by);
       return { ...by, replaces: old };
     }),
+    /** 이미 있는 기록의 등급을 바꾼다. scope 를 주면 함께 바꾼다. */
+    regrade: (target, { grade, scope }) => transaction(() => {
+      activeRow(target, '등급을 바꿀');
+      const table = tables[target.kind];
+      db.prepare(`UPDATE ${table} SET grade=? WHERE id=?`).run(validGrade(grade), target.id);
+      if (scope !== undefined) {
+        const { data } = sanitizeRecord({ scope });
+        db.prepare(`UPDATE ${table} SET scope=? WHERE id=?`).run(data.scope, target.id);
+        db.prepare('UPDATE memory_fts SET scope=? WHERE kind=? AND record_id=?').run(data.scope, target.kind, target.id);
+      }
+      return { ...target, grade, scope: row(target).scope };
+    }),
     /** 번호로 기록 하나를 찾는다. 없으면 null. 옛 DB 의 정정에는 상태가 없고 모두 활성이다. */
     find(target) {
       const found = row(target);
@@ -206,12 +227,12 @@ export function openStore(dbPath, { readOnly = false } = {}) {
       return mostOverlapping(text, active, item => item.text, limit);
     },
     file: target,
-    /** 결정·정정에 있는 번호와 대체 관계를 모두 담은 값. 건수나 마지막 번호만 보면 중간 기록이 지워진 것을 놓친다. */
+    /** 결정·정정의 내용·스코프·등급·대체 관계를 모두 담은 값. 결정에서 얻은 답을 캐시할 때는 이 값 하나로 견준다. 건수나 마지막 번호만 보면 중간 기록이 지워진 것을 놓친다. */
     revision() {
       const digest = createHash('sha256');
       for (const kind of Object.keys(labels)) {
         const have = columnsOf(db, tables[kind]);
-        const shown = ['id', 'status', 'superseded_by', 'superseded_by_kind'].filter(name => have.has(name)).map(name => `coalesce(${name}, '')`).join(" || ',' || ");
+        const shown = ['id', 'ts', 'text', 'scope', 'grade', 'status', 'superseded_by', 'superseded_by_kind'].filter(name => have.has(name)).map(name => `quote(${name})`).join(" || ',' || ");
         const { state } = db.prepare(`SELECT group_concat(state, ';') AS state FROM (SELECT ${shown} AS state FROM ${tables[kind]} ORDER BY id)`).get();
         digest.update(`${kind}:${state ?? ''}\n`);
       }
@@ -220,14 +241,12 @@ export function openStore(dbPath, { readOnly = false } = {}) {
     lastIds: () => Object.fromEntries(Object.keys(labels).map(kind => [kind, db.prepare(`SELECT coalesce(max(id), 0) AS id FROM ${tables[kind]}`).get().id])),
     search,
     enforcementRecords() {
-      return db.prepare(`SELECT 'correction' AS kind, id, ts, text, ref FROM corrections ${activeCorrections}
-        UNION ALL SELECT 'decision' AS kind, id, ts, text, NULL AS ref FROM decisions WHERE status = 'active'
+      return db.prepare(`SELECT 'correction' AS kind, id, ts, text, quote, ref, ${optional('corrections', 'scope')}, ${optional('corrections', 'grade')} FROM corrections ${activeCorrections}
+        UNION ALL SELECT 'decision' AS kind, id, ts, text, quote, NULL AS ref, scope, ${optional('decisions', 'grade')} FROM decisions WHERE status = 'active'
         ORDER BY kind, ts DESC, id DESC`).all();
     },
-    recentDecisions({ limit } = {}) {
-      const sql = "SELECT * FROM decisions WHERE status='active' ORDER BY ts DESC, id DESC";
-      return limit == null ? db.prepare(sql).all() : db.prepare(`${sql} LIMIT ?`).all(positive(limit, 'limit'));
-    },
+    /** 그때부터의 정정을 최신순으로. 같은 일을 또 고쳤는지 보려고 대체된 것도 넣는다. */
+    correctionsSince: ts => db.prepare('SELECT id, text FROM corrections WHERE ts >= ? ORDER BY ts DESC, id DESC').all(ts),
     listPending: () => db.prepare("SELECT * FROM pending WHERE status='open' ORDER BY id").all(),
     closePending(id) {
       id = positive(id, '대기 ID');

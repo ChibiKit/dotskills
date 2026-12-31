@@ -110,6 +110,7 @@ const PRINCIPLES_BODY = [
   "- Comment deliberate trade-offs as `shortcut: <limit>, <when to upgrade>`. End the report with 1–2 lines on skipped checks and remaining risks.",
   "- Prove, don't assume: run the obvious checks, inspect real outputs end-to-end, label every claim proven vs guessed.",
   "- Perfect a small slice end-to-end first, then scale.",
+  "- AI/ML models (LLM, OCR, image, video, STT, embedding…): never choose from training memory. On the day you choose, query official docs and the Hugging Face/GitHub APIs and verify 4 gates: weights/API really exist · commercial license · hardware/unit cost · language/domain fit. Re-check models in use once a day for newer generations or price changes.",
   "- Treat these as thinking pointers, not a rigid checklist — do not turn one-off observations into permanent rules; before adding a rule, delete the stale or duplicate ones it replaces.",
   "- Delegate with the goal, how to verify it, and the boundaries; leave the steps to the worker.",
   "- Continuous Rolling QA: use idle capacity to run independent checks immediately while N+1 is being built or integrated. Switch to the latest integrated build as soon as it is ready, keep unaffected passes, and automatically carry over all unfinished checks and regression tests only.",

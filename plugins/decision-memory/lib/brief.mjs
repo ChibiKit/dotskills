@@ -1,5 +1,8 @@
+/** 세션 시작에 싣는 결정 목록. 기록마다 번호와 한 줄 요약만 적고, 상한을 넘으면 막는 등급·이 폴더·최신 순으로 남긴다. */
 import path from 'node:path';
+import { gradedRecords } from './grade.mjs';
 
+const LINE_CHARS = 140;
 const oneLine = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 const shorten = (value, limit) => {
   const chars = Array.from(oneLine(value));
@@ -7,95 +10,75 @@ const shorten = (value, limit) => {
 };
 const size = lines => Buffer.byteLength(lines.join('\n'), 'utf8');
 const newestFirst = (a, b) => String(b.ts ?? '').localeCompare(String(a.ts ?? '')) || b.id - a.id;
-const decisionPrefix = (row, scopeLimit = 40) => `- ${oneLine(row.ts).slice(0, 10)} [${shorten(row.scope, scopeLimit)}] `;
-const fitText = (value, prefix, suffix, before, after, maxBytes, limit) => {
-  const chars = Array.from(shorten(value, limit));
+
+/** prefix + value + suffix 를 room 바이트 안에 넣는다. 한 글자도 못 넣으면 null. */
+function fitLine(prefix, value, suffix, room, limit) {
+  const chars = Array.from(shorten(value, limit)), fixed = Buffer.byteLength(prefix + suffix);
   let text = chars.join('');
-  while (chars.length && size([...before, prefix + text + suffix, ...after]) > maxBytes) {
+  while (chars.length && fixed + Buffer.byteLength(text) > room) {
     chars.pop();
     text = `${chars.join('').replace(/…$/u, '')}…`;
   }
-  return chars.length && size([...before, prefix + text + suffix, ...after]) <= maxBytes ? prefix + text + suffix : null;
-};
+  return chars.length ? prefix + text + suffix : null;
+}
 
-function renderCorrections(corrections, maxBytes) {
-  const heading = '### 최근 정정';
-  const section = [heading];
-  for (const row of [...corrections].sort(newestFirst)) {
-    const prefix = `- ${oneLine(row.ts).slice(0, 10)} `;
-    const line = prefix + oneLine(row.text);
-    if (size([...section, line]) <= maxBytes) {
-      section.push(line);
-      continue;
-    }
-    if (section.length === 1) {
-      const fitted = fitText(row.text, prefix, '', section, [], maxBytes, maxBytes);
-      if (fitted) section.push(fitted);
-    }
+/** heading 아래에 들어가는 만큼의 기록. 한 건도 못 넣으면 빈 배열. */
+function section(heading, rows, room) {
+  const lines = [heading];
+  for (const { id, ts, scope, why, text } of rows) {
+    const left = room - size(lines) - 1, tags = `${why ? `[${why}] ` : ''}${scope ? `[${shorten(scope, lines.length > 1 ? 40 : 12)}] ` : ''}`;
+    const line = fitLine(`- #${id} ${oneLine(ts).slice(0, 10)} ${tags}`, text, '', left, LINE_CHARS);
+    // 앞부분도 안 되게 잘리는 줄은 넣지 않는다. 첫 줄만은 줄여서라도 넣는다.
+    if (!line || (lines.length > 1 && line.endsWith('…') && Array.from(oneLine(text)).length <= LINE_CHARS)) break;
+    lines.push(line);
+  }
+  return lines.length > 1 ? lines : [];
+}
+
+function pendingSection(open, room) {
+  const lines = ['### 대기 중'];
+  for (const [i, row] of open.entries()) {
+    const prefix = `- #${row.id} `, suffix = ` (pid ${shorten(row.pid, 20)}, 알림 ${shorten(row.notify, 40)}, ${oneLine(row.opened_at ?? row.ts).slice(0, 10)})`;
+    const omitted = count => `- 외 ${count}건: list-pending 으로 전체 확인`;
+    const rest = open.length - i - 1, left = room - size(lines) - 1 - (rest ? Buffer.byteLength(omitted(rest)) + 1 : 0);
+    const line = fitLine(prefix, row.command, suffix, left, Math.max(1, 160 - Array.from(prefix + suffix).length));
+    if (line) { lines.push(line); continue; }
+    if (size([...lines, omitted(rest + 1)]) <= room) lines.push(omitted(rest + 1));
     break;
   }
-  return section.length > 1 ? section : [];
+  return lines.length > 1 ? lines : [];
 }
 
-export function renderBrief({ pending = [], decisions = [], corrections = [], cwd, maxBytes = 2048, dmPath } = {}) {
-  const open = pending.filter(row => row.status == null || row.status === 'open')
-    .sort((a, b) => String(a.opened_at ?? a.ts ?? '').localeCompare(String(b.opened_at ?? b.ts ?? '')) || a.id - b.id);
+export function renderBrief({ pending = [], records = [], cwd, maxBytes = 2048, dmPath } = {}) {
+  const open = [...pending].sort((a, b) => String(a.opened_at ?? a.ts ?? '').localeCompare(String(b.opened_at ?? b.ts ?? '')) || a.id - b.id);
   const folder = cwd ? path.basename(path.resolve(cwd)).toLowerCase() : '';
-  const active = decisions.filter(row => row.status == null || row.status === 'active')
-    .sort((a, b) => {
-      const relevant = row => folder && String(row.scope ?? '').toLowerCase() === folder ? 1 : 0;
-      return relevant(b) - relevant(a) || newestFirst(a, b);
-    });
+  const here = row => Number(Boolean(folder) && String(row.scope ?? '').toLowerCase() === folder);
+  const ranked = [...records].sort((a, b) => (b.tier === 'block') - (a.tier === 'block') || here(b) - here(a) || newestFirst(a, b));
+  const corrections = ranked.filter(({ kind }) => kind === 'correction'), decisions = ranked.filter(({ kind }) => kind === 'decision');
+  if (!open.length && !ranked.length) return '';
 
-  const lines = ['## 결정 기억 (decision-memory)'];
-  const sectionBudget = maxBytes - size(lines) - 1;
-  const correctionLines = renderCorrections(corrections, active.length ? Math.min(sectionBudget, Math.floor(maxBytes / 2)) : sectionBudget);
-  if (!open.length && !active.length && !correctionLines.length) return '';
+  // 안내가 상한의 1/4(총계는 1/6)을 넘을 만큼 상한이 작으면 목록에 양보한다. 기본 상한에서는 총계를 언제나 적는다.
+  const guideOf = (text, share = 4) => (text && Buffer.byteLength(text) <= maxBytes / share ? [text] : []);
+  const footer = guideOf(dmPath && `검색: node "${oneLine(dmPath)}" search "<질의>" (번호로 전문 보기: show <번호>)`);
+  const notice = shown => (ranked.length ? guideOf(`총 ${ranked.length}건(결정 ${decisions.length}·정정 ${corrections.length}) 중 ${shown}건 표시`, 6) : []);
 
-  const decisionHeading = '### 이미 정한 결정';
-  const pendingHeading = '### 대기 중';
-  let pendingBudget = maxBytes;
-  if (correctionLines.length) {
-    // 대기 목록이 최신 정정이나 결정의 첫 줄에 필요한 공간을 쓰지 않도록 한다.
-    pendingBudget -= size(correctionLines) + 1;
-    if (active.length) {
-      pendingBudget -= size([decisionHeading, decisionPrefix(active[0]) + shorten(active[0].text, 2)]) + 1;
+  /** 안내 줄(tail)의 자리를 먼저 떼고 목록을 채운다. */
+  const fill = tail => {
+    const lines = ['## 결정 기억 (decision-memory)'], room = () => maxBytes - size(lines) - 1 - tail.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
+    const correctionLines = section('### 최근 정정', corrections, decisions.length ? Math.min(room(), Math.floor(maxBytes / 2)) : room());
+    if (open.length) {
+      // 대기 목록이 정정이나 결정의 첫 줄에 필요한 공간을 쓰지 않도록 한다.
+      const first = correctionLines.length ? section('### 이미 정한 결정', decisions.slice(0, 1).map(row => ({ ...row, text: shorten(row.text, 20) })), room()) : [];
+      lines.push(...pendingSection(open, room() - [correctionLines, first].reduce((sum, part) => sum + (part.length ? size(part) + 1 : 0), 0)));
     }
-  }
-  if (open.length && (!correctionLines.length || size([...lines, pendingHeading]) <= pendingBudget)) {
-    lines.push(pendingHeading);
-    for (let i = 0; i < open.length; i++) {
-      const row = open[i];
-      const suffix = ` (pid ${shorten(row.pid, 20)}, 알림 ${shorten(row.notify, 40)}, ${oneLine(row.opened_at ?? row.ts).slice(0, 10)})`;
-      const prefix = `- #${row.id} `;
-      const remaining = open.length - i - 1;
-      const notice = remaining ? `- 외 ${remaining}건: list-pending 으로 전체 확인` : null;
-      const line = fitText(row.command, prefix, suffix, lines, notice ? [notice] : [], pendingBudget, Math.max(1, 160 - Array.from(prefix + suffix).length));
-      if (!line) {
-        const omitted = `- 외 ${open.length - i}건: list-pending 으로 전체 확인`;
-        if (size([...lines, omitted]) <= pendingBudget) lines.push(omitted);
-        break;
-      }
-      lines.push(line);
-    }
-  }
-  lines.push(...correctionLines);
-  if (active.length) {
-    const selected = [];
-    for (const row of active) {
-      const before = [...lines, decisionHeading, ...selected];
-      let line = fitText(row.text, decisionPrefix(row), '', before, [], maxBytes, 140);
-      if (!line && correctionLines.length && !selected.length) {
-        line = fitText(row.text, decisionPrefix(row, 4), '', before, [], maxBytes, 140);
-      }
-      if (!line) break;
-      selected.push(line);
-    }
-    if (selected.length) lines.push(decisionHeading, ...selected);
-  }
-  if (dmPath) {
-    const footer = `검색: node "${oneLine(dmPath)}" search "<질의>"`;
-    if (size([...lines, footer]) <= maxBytes) lines.push(footer);
-  }
-  return size(lines) <= maxBytes ? lines.join('\n') : '';
+    lines.push(...correctionLines);
+    const decisionLines = section('### 이미 정한 결정', decisions, room());
+    return { lines: [...lines, ...decisionLines], shown: Math.max(0, correctionLines.length - 1) + Math.max(0, decisionLines.length - 1) };
+  };
+  // 실은 건수는 채운 뒤에 알 수 있다. 가장 긴 숫자로 자리를 떼어 둔다.
+  const { lines, shown } = fill([...footer, ...notice(ranked.length)]);
+  const text = [...lines, ...footer, ...notice(shown)].join('\n');
+  return Buffer.byteLength(text) <= maxBytes ? text : '';
 }
+
+export const briefOf = (store, options) => renderBrief({ ...options, pending: store.listPending(), records: gradedRecords(store) });

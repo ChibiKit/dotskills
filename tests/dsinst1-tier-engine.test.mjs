@@ -11,13 +11,13 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { hostlessEnv } from "../scripts/lib/hostless-env.mjs";
+import { fakeEngineEnv } from "./support/fake-engine.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TMP = process.env.DOTSKILLS_TEST_TMP || process.env.ACCEPT_TMP || os.tmpdir();
 const WIN = process.platform === "win32";
 const EXE = WIN ? "dotskills.exe" : "dotskills";
 const PREV = WIN ? "dotskills.prev.exe" : "dotskills.prev";
-const FAKE = path.join(ROOT, "tests", "fake-cargo.cjs");
 fs.mkdirSync(TMP, { recursive: true });
 let n = 0;
 const freshHome = () => {
@@ -27,7 +27,7 @@ const freshHome = () => {
   return home;
 };
 function install(home, { tag = "A", extra = [], env = {} } = {}) {
-  const e = { ...hostlessEnv(), USERPROFILE: home, HOME: home, DOTSKILLS_CODEX_BIN: path.join(home, "no-such-codex"), TEMP: TMP, TMP, DOTSKILLS_CARGO: FAKE, FAKE_CARGO_TAG: tag, ...env };
+  const e = { ...hostlessEnv(), ...fakeEngineEnv(), USERPROFILE: home, HOME: home, DOTSKILLS_CODEX_BIN: path.join(home, "no-such-codex"), TEMP: TMP, TMP, FAKE_CARGO_TAG: tag, ...env };
   delete e.DOTSKILLS_HOME;
   delete e.CARGO_TARGET_DIR;
   Object.assign(e, env);

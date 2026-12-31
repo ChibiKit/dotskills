@@ -23,14 +23,41 @@ export function readJsonOrEmpty(file) {
   }
 }
 
+const HOOK_FILE_NAMES = new Set(["hooks.json", "dotskills.json"]);
+/** 훅 등록 파일은 ASCII 로만 적는다. Windows 의 cp949 콘솔과 파이프가 UTF-8 한글(statusMessage)을 다른 글자로 바꾼다. */
+export const needsAscii = (file, text) => HOOK_FILE_NAMES.has(path.basename(file).toLowerCase()) && /[^\x00-\x7f]/.test(text);
+/** 훅 등록 파일의 JSON 글이면 ASCII 가 아닌 글자를 \uXXXX 로 적는다. 읽는 쪽이 받는 값은 같다. */
+export const asciiIfNeeded = (file, text) => (needsAscii(file, text) ? text.replace(/[^\x00-\x7f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`) : text);
+/** 호스트 설정 파일에 적을 JSON. */
+export const hostJson = (file, value) => asciiIfNeeded(file, `${JSON.stringify(value, null, 2)}\n`);
+
+const RENAME_TRIES = 5, RENAME_WAIT_MS = 40;
+/**
+ * 같은 폴더의 임시 파일에 쓴 뒤 바꿔 넣는다. 링크로 둔 설정 파일은 링크가 가리키는 파일을 바꾼다.
+ * @param isCurrent 바꿔 넣기 직전마다 부른다. false 면 그사이 파일이 바뀐 것이라 쓰지 않는다
+ * @returns {boolean} 바꿔 넣었는지
+ */
+export function writeTextAtomic(file, text, isCurrent = () => true) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const target = fs.existsSync(file) ? fs.realpathSync(file) : file, fresh = `${target}.new-${process.pid}`;
+  try {
+    fs.writeFileSync(fresh, text, "utf8");
+    if (process.platform !== "win32" && fs.existsSync(target)) fs.chmodSync(fresh, fs.statSync(target).mode & 0o777);
+    for (let tries = 1; ; tries++) {
+      if (!isCurrent()) return false;
+      try { fs.renameSync(fresh, target); return true; } catch (error) {
+        // Windows 에서는 호스트가 그 파일을 읽는 짧은 순간에 바꿔 넣기가 거절된다.
+        if (tries === RENAME_TRIES || !["EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_WAIT_MS * tries);
+      }
+    }
+  } finally { fs.rmSync(fresh, { force: true }); }
+}
+
 export function writeJsonIfChanged(file, obj, dry) {
-  const next = JSON.stringify(obj, null, 2) + "\n";
-  const prev = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  const next = hostJson(file, obj), prev = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   if (prev === next) return false;
-  if (!dry) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, next, "utf8");
-  }
+  if (!dry) writeTextAtomic(file, next);
   return true;
 }
 
@@ -113,13 +140,19 @@ export const grokHooksFile = (options) => path.join(grokHome(options), "hooks", 
 
 /**
  * Grok 훅 파일에서 nameOf 가 알아보는 훅을 events({ 이벤트: 묶음들 })로 바꾼다. 나머지 훅은 그대로 둔다.
+ * @param configs 설정을 모으는 HostConfigPatch. 저장소 밖의 설치 단계는 이것 없이 불러 바로 쓴다
  * @returns {string|null} 바꾼 파일. 바꿀 것이 없으면 null
  */
-export function placeGrokHooks({ home, env, dry, events, nameOf }) {
-  const file = grokHooksFile({ home, env }), value = readJsonOrEmpty(file);
+export function placeGrokHooks({ home, env, dry, configs, events, nameOf }) {
+  const file = grokHooksFile({ home, env });
+  const change = (value) => {
+    if (!value.hooks || typeof value.hooks !== "object") value.hooks = {};
+    for (const [event, wanted] of Object.entries(events)) value.hooks[event] = placeHooks(value.hooks[event], wanted, nameOf);
+  };
+  if (configs) return configs.editJson(file, change).changed ? file : null;
+  const value = readJsonOrEmpty(file);
   if (!value) throw new Error(`JSON 파싱 실패: ${file}`);
-  if (!value.hooks || typeof value.hooks !== "object") value.hooks = {};
-  for (const [event, wanted] of Object.entries(events)) value.hooks[event] = placeHooks(value.hooks[event], wanted, nameOf);
+  change(value);
   return writeJsonIfChanged(file, value, dry) ? file : null;
 }
 

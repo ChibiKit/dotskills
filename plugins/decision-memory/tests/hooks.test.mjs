@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isAutomatic, signalOf, userText } from "../lib/signals.mjs";
 import { itemMail, mail } from "./agent-mail.mjs";
-import { needsReadGate } from "../lib/tool-gate.mjs";
+import { callTarget } from "../lib/tool-gate.mjs";
 
 const PLUGIN = fileURLToPath(new URL("..", import.meta.url));
 
@@ -112,20 +112,7 @@ test("이번 턴에 생긴 충돌만 Stop 에서 막고, 전부터 있던 충돌
   assert.match(session("SessionStart", { source: "startup" }), /## 결정 충돌\n- E01/);
 });
 
-test("읽기 관문: 편집 전에 한 번 전달하고, 새 결정이 생기면 다시 전달한다", () => {
-  const { hook, decide } = fixture();
-  const edit = (input = {}) => hook("pretool", { hook_event_name: "PreToolUse", tool_name: "Edit", tool_input: {}, ...input })?.hookSpecificOutput;
-  assert.equal(edit(), undefined, "기록이 없으면 지나간다");
-  decide("첫 결정");
-  assert.equal(hook("pretool", { tool_name: "Bash", tool_input: { command: "ls" } }), null);
-  const denied = edit();
-  assert.equal(denied.permissionDecision, "deny");
-  assert.match(denied.permissionDecisionReason, /첫 결정/);
-  assert.equal(edit(), undefined);
-  assert.equal(edit({ agent_id: "a1" }), undefined, "부모가 읽었으면 하위 에이전트도 지나간다");
-  decide("둘째 결정");
-  assert.match(edit().permissionDecisionReason, /둘째 결정/);
-});
+// 도구 호출 전의 관문은 two-tier.test.mjs 가 본다.
 
 test("작업자와 자동 입력에는 아무 일도 하지 않는다", () => {
   const { base, cwd, prompt, session, stop, hook, decide } = fixture();
@@ -164,12 +151,13 @@ test("입력이 깨졌거나 상태를 못 쓰면 막지 않는다. 프롬프트
   assert.equal(stop(), null);
 });
 
-test("신호와 관문 판정", () => {
+test("신호와 도구 대상 판정", () => {
   assert.deepEqual(["앞으로 이렇게 하자", "아니, 그거 말고", "건드리지 마", "이걸로 할까요?", "```\n금지\n``` 확인해줘", "고마워"].map(signalOf), ["decision", "correction", "correction", null, null, null]);
   assert.deepEqual(["<task-notification>", "[push-worktree-cleanup 자동 — 사용자가 쓴 글이 아님]\nx", "[1] 하자"].map(isAutomatic), [true, true, false]);
   const gated = [["Task", {}], ["Bash", { command: "cd x && codex exec y" }], ["shell", { command: ["codex", "exec", "x"] }], ["PowerShell", { command: "node C:\\t\\track.mjs run a" }]];
-  const open = [["Read", {}], ["Bash", { command: "echo 'codex exec'" }], ["Bash", { command: "codex --version" }], ["Bash", {}]];
-  assert.deepEqual([...gated, ...open].map(([tool, input]) => needsReadGate(tool, input)), [...gated.map(() => true), ...open.map(() => false)]);
+  gated.push(["Bash", { command: "echo x > a.txt" }], ["Bash", { command: "ls && git push --force" }], ["Bash", { command: "find . -name x -delete" }], ["Bash", { command: "echo \"$(rm -rf x)\"" }], ["Bash", { command: "git branch -D x" }]);
+  const open = [["Read", {}], ["Bash", { command: "echo 'codex exec'" }], ["Bash", { command: "codex --version" }], ["Bash", {}], ["Bash", { command: "cd x && git status; ls 2>&1 | grep y 2>/dev/null" }], ["PowerShell", { command: "Get-Content a.txt | Select-String x" }]];
+  assert.deepEqual([...gated, ...open].map(([tool, input]) => callTarget(tool, input) !== null), [...gated.map(() => true), ...open.map(() => false)]);
 });
 
 test("에이전트 메일이 인용한 정정·결정으로는 막지 않고, 관련 결정은 그대로 싣는다", () => {

@@ -34,5 +34,5 @@ export function recordingReason(signal, dm, cwd) {
   const lines = signal === 'correction'
     ? ['사용자의 정정이 아직 기록되지 않았습니다. 기록한 뒤 마치십시오.', `${command} --enforce <장치 파일>`, '장치가 없으면 --enforce doc "<문서 경로>" 또는 --enforce none "<사유>" 를 쓰십시오.']
     : ['사용자의 결정이 아직 기록되지 않았습니다. 기록한 뒤 마치십시오.', command];
-  return [...lines, '옛 결정을 바꾸는 내용이면 --replaces <번호> 를 붙이십시오. 결정이나 정정이 아니면 그대로 마치십시오.'].join('\n');
+  return [...lines, '옛 결정을 바꾸는 내용이면 --replaces <번호> 를 붙이십시오. 어기면 막아야 할 규칙이면 --grade critical --scope "<경로나 명령>" 을 붙이십시오. 결정이나 정정이 아니면 그대로 마치십시오.'].join('\n');
 }

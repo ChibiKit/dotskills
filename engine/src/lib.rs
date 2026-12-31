@@ -4,11 +4,14 @@ pub mod check;
 pub mod context;
 pub mod db;
 pub mod guard;
+pub mod hook;
 pub mod host;
 pub mod inject;
 pub mod kind;
+pub mod map;
 pub mod nopy;
 pub mod project;
+pub mod runtime_db;
 pub mod state;
 pub mod tmpclean;
 pub mod triggers;
@@ -20,8 +23,6 @@ pub mod scripts;
 pub mod checklist;
 #[cfg(dotskills_private)]
 pub mod contract;
-#[cfg(dotskills_private)]
-pub mod hook;
 #[cfg(dotskills_private)]
 pub mod inbox;
 #[cfg(dotskills_private)]

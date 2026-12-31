@@ -1,8 +1,6 @@
-/** 결정·정정을 읽은 뒤에만 실행할 도구 호출인지. 편집·위임·깨우기와, 셸에서 작업을 새로 시작하는 명령이 대상이다. */
-const gatedTools = new Set([
-  'edit', 'write', 'multiedit', 'notebookedit', 'apply_patch', 'patch',
-  'agent', 'task', 'sendmessage', 'spawn_agent', 'send_input', 'resume_agent', 'followup_task', 'send_message', 'subagent',
-]);
+/** 도구 호출이 무엇을 건드리는지 뽑는다. 디스크를 보지 않는다. */
+const editors = new Set(['edit', 'write', 'multiedit', 'notebookedit', 'apply_patch', 'patch']);
+const delegates = new Set(['agent', 'task', 'sendmessage', 'spawn_agent', 'send_input', 'resume_agent', 'followup_task', 'send_message', 'subagent']);
 const shells = new Set(['bash', 'powershell', 'shell', 'shell_command', 'exec_command']);
 const unquote = token => token?.replace(/^(["'])([\s\S]*)\1$/, '$2') ?? '';
 const executableName = token => unquote(token).split(/[\\/]/).at(-1).toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '');
@@ -75,51 +73,41 @@ function* shellCommands(command, shell) {
   if (tokens.length) yield commandStart(tokens);
 }
 
-const nodeValueFlags = new Set([
-  '-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions',
-  '--env-file', '--env-file-if-exists', '--inspect-port', '--title', '--icu-data-dir',
+// 아무것도 바꾸지 않는 명령. 여기 없으면 바꿀 수 있다고 보고 결정을 확인한다.
+const readers = new Set([
+  'ls', 'dir', 'cat', 'type', 'head', 'tail', 'wc', 'pwd', 'cd', 'echo', 'printf', 'which', 'where', 'grep', 'rg', 'find', 'tree', 'stat', 'file', 'date', 'whoami', 'hostname', 'true', 'test', 'sleep', 'diff', 'jq',
+  'get-content', 'get-childitem', 'get-item', 'get-command', 'get-process', 'get-location', 'select-string', 'select-object', 'where-object', 'measure-object', 'test-path', 'write-output', 'write-host', 'set-location',
 ]);
+const gitReaders = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'blame', 'grep', 'describe']);
+const writesAnyway = /`|\$\(|>|^-(?:delete|exec|execdir|ok|okdir|fls|fprint\w*)$|^--(?:output|pre)(?:=|$)/;
+// 출력을 합치거나 버리는 것은 쓰기가 아니다.
+const discarded = /\d?>&\d|(?:\d|&|\*)?>\s*(?:\/dev\/null|\$null|nul)\b/gi;
 
-function nodeScriptIndex(tokens) {
-  for (let i = 1; i < tokens.length; i++) {
-    const token = unquote(tokens[i]);
-    if (token === '--') return i + 1;
-    if (token === '-' || /^(?:-[ep]|--(?:eval|print|run)(?:=|$))/.test(token)) return tokens.length;
-    if (!token.startsWith('-')) return i;
-    if (nodeValueFlags.has(token)) i++;
-  }
-  return tokens.length;
+function onlyReads([first, ...rest]) {
+  const executable = executableName(first), args = rest.map(unquote);
+  if (args.some(arg => writesAnyway.test(arg))) return false;
+  return readers.has(executable) || (executable === 'git' && gitReaders.has(args[0])) || (args.length === 1 && /^--(?:version|help)$/.test(args[0]));
 }
 
-const valuedFlags = new Set([
-  '-c', '--config', '-C', '--cd', '-m', '--model', '-p', '--profile', '-s', '--sandbox',
-  '-a', '--ask-for-approval', '--enable', '--disable', '--add-dir', '--log-level', '--port', '--hostname',
-]);
+const stringsIn = value => typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(stringsIn) : [];
+const PATCHED = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$/gm;
 
-function firstOperand(tokens, start) {
-  for (let i = start; i < tokens.length; i++) {
-    const token = unquote(tokens[i]);
-    if (token === '--') return unquote(tokens[i + 1]);
-    if (!token.startsWith('-')) return token;
-    if (valuedFlags.has(token)) i++;
-  }
-  return '';
-}
-
-function startsNextStep(tokens) {
-  const executable = executableName(tokens[0]);
-  const step = /^(?:start|run|resume|land)$/;
-  if (executable === 'track.mjs') return step.test(unquote(tokens[1]));
-  if (executable === 'node') {
-    const script = nodeScriptIndex(tokens);
-    return executableName(tokens[script]) === 'track.mjs' && step.test(unquote(tokens[script + 1]));
-  }
-  if (/^opencode(?:-cli)?$/.test(executable)) return firstOperand(tokens, 1) === 'run';
-  return executable === 'codex' && firstOperand(tokens, 1) === 'exec';
-}
-
-export function needsReadGate(tool, input) {
+/**
+ * commands: 명령마다 따옴표를 벗긴 낱말들. dir: 호출이 작업 폴더를 따로 적었으면 그 값.
+ * @returns {{ paths: string[], texts: string[], commands: string[][], dir?: string } | null} 결정을 확인할 필요가 없는 호출이면 null
+ */
+export function callTarget(tool, input) {
   const name = typeof tool === 'string' ? tool.toLowerCase() : '';
-  if (gatedTools.has(name)) return true;
-  return shells.has(name) && [...shellCommands(input?.command ?? input?.cmd, name)].some(startsNextStep);
+  if (editors.has(name)) {
+    const named = ['file_path', 'filePath', 'notebook_path', 'path'].map(key => input?.[key]).filter(value => typeof value === 'string' && value);
+    // 패치는 본문에 경로가 있다. 다른 편집의 본문은 대상이 아니므로 보지 않는다.
+    const patched = name.endsWith('patch') ? stringsIn(input).flatMap(text => [...text.matchAll(PATCHED)].map(([, file]) => file)) : [];
+    return { paths: [...named, ...patched], texts: [], commands: [] };
+  }
+  if (delegates.has(name)) return { paths: [], texts: stringsIn(input), commands: [] };
+  if (!shells.has(name)) return null;
+  const command = input?.command ?? input?.cmd;
+  const commands = [...shellCommands(typeof command === 'string' ? command.replace(discarded, ' ') : command, name)]
+    .filter(tokens => tokens.length && !onlyReads(tokens)).map(tokens => tokens.map(unquote));
+  return commands.length ? { paths: [], texts: [], commands, dir: [input.workdir, input.Cwd].find(value => typeof value === 'string' && value) } : null;
 }

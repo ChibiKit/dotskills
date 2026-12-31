@@ -14,7 +14,8 @@ import path from "node:path";
 import { dotskillsHome, pathKey } from "../dotskills-config.mjs";
 import { commandGroups, readHooks as hooksIn, timeoutOf } from "../hook-bridge.mjs";
 import { codexHomes, disableCodexPlugins, hasCodexPlugin } from "./codex-homes.mjs";
-import { discoverAgyConfigDirs, grokHome, grokHooksFile, openCodePluginKey, placeHooks, readJsonOrEmpty, syncFile, withOpenCodePlugin, writeJsonIfChanged } from "./hook-files.mjs";
+import { discoverAgyConfigDirs, grokHome, grokHooksFile, openCodePluginKey, placeHooks, syncFile, withOpenCodePlugin } from "./hook-files.mjs";
+import { patching } from "./host-config-patch.mjs";
 import { ALL_HOSTS } from "./machine.mjs";
 
 const DECISIONS = "decision-memory";
@@ -94,25 +95,24 @@ function place(target, wanted, ours, recorded) {
  * @param plugins [{ name, local }] decision-memory 와, 설정에 적힌 로컬 플러그인
  * @param recorded 전 설치의 records
  * @param sessionStart 세션 시작 훅을 낼 플러그인이 하나라도 켜져 있는지. 아니면 다리 항목을 뺀다
+ * @param configs 설정을 모으는 HostConfigPatch. 주지 않으면 끝에 바로 쓴다
  * @returns {{ok:boolean, notes:string[], codexCommands:string[], records:object[]}} codexCommands 는 codex-trust 가 신뢰할 명령, records 는 설치 목록에 적을 등록 { plugin, local, file, event, matcher, command }
  */
-export function installPluginHooks({ root, home = os.homedir(), env = process.env, dry = false, hosts = ALL_HOSTS, plugins, recorded = [], sessionStart = plugins.some(({ name }) => name === DECISIONS) }) {
+export const installPluginHooks = patching(function registerPluginHooks({ root, home = os.homedir(), env = process.env, dry = false, hosts = ALL_HOSTS, plugins, recorded = [], sessionStart = plugins.some(({ name }) => name === DECISIONS), configs }) {
   const dotHome = dotskillsHome({ home, env }), bridge = bridgeFile(dotHome);
   const notes = [], codexCommands = [];
   let ok = true, records = recorded;
   const update = (label, file, change) => {
     try {
-      const value = readJsonOrEmpty(file);
-      if (!value) throw new Error("JSON 파싱 실패");
-      const before = JSON.stringify(value), result = change(value);
-      if (JSON.stringify(value) !== before && writeJsonIfChanged(file, value, dry)) notes.push(`${label}: ${file}`);
+      const { changed, result } = configs.editJson(file, change);
+      if (changed) notes.push(`${label}: ${file}`);
       return result;
     } catch (error) { ok = false; notes.push(`오류: ${label} 실패(${file}): ${error.message}`); return null; }
   };
   /** 훅 파일 하나를 고치고 그 파일의 기록을 바꾼다. 고치지 못했으면 옛 기록을 둔다. 적은 명령들을 돌려준다. */
   const register = ({ name, local }, label, file, change) => {
     const its = (item) => item.plugin === name && pathKey(item.file) === pathKey(file);
-    const placed = update(label, file, (value) => change(value, records.filter(its)));
+    const known = records.filter(its), placed = update(label, file, (value) => change(value, known));
     if (placed) records = [...records.filter((item) => !its(item)), ...placed.map((item) => ({ plugin: name, ...(local && { local }), file, ...item }))];
     return (placed ?? []).map((item) => item.command);
   };
@@ -151,11 +151,7 @@ export function installPluginHooks({ root, home = os.homedir(), env = process.en
     for (const dir of targets.includes("codex") ? codexHomes({ home, env }).filter((item) => fs.existsSync(item)) : []) {
       const config = path.join(dir, "config.toml");
       if (local && declared && fs.existsSync(config)) {
-        const before = fs.readFileSync(config, "utf8"), after = disableCodexPlugins(before, new Set([name]));
-        if (after !== before) {
-          if (!dry) fs.writeFileSync(config, after);
-          notes.push(`Codex ${name}@dotskills 끔: ${config}`);
-        }
+        if (configs.editText(config, (text) => disableCodexPlugins(text, new Set([name])))) notes.push(`Codex ${name}@dotskills 끔: ${config}`);
       }
       const skill = at(path.join(home, ".codex", "skills")), journalDir = hasCodexPlugin(dir, "project-journal") ? path.join(dir, "plugins", "cache", "dotskills", "project-journal") : null;
       codexCommands.push(...register(plugin, `Codex ${name} 훅 등록`, path.join(dir, "hooks.json"), nested(entriesFor(direct, skill, journal(journalDir)), skill)));
@@ -213,9 +209,11 @@ export function installPluginHooks({ root, home = os.homedir(), env = process.en
           if (Array.isArray(value.plugins)) value.plugins = value.plugins.filter((item) => openCodePluginKey(item) !== openCodePluginKey(folder));
           return true;
         });
-        if (!removed || dry) return;
-        for (const file of ["index.js", "package.json"]) fs.rmSync(path.join(folder, file), { force: true });
-        if (!fs.readdirSync(folder).length) fs.rmdirSync(folder);
+        // 등록을 뺀 설정을 쓴 다음에 파일을 지운다. 순서가 반대면 없는 파일을 부르는 등록이 남을 수 있다.
+        if (removed) configs.after(openCodeConfig, () => {
+          for (const file of ["index.js", "package.json"]) fs.rmSync(path.join(folder, file), { force: true });
+          if (!fs.readdirSync(folder).length) fs.rmdirSync(folder);
+        });
         return;
       }
       const files = {
@@ -255,4 +253,4 @@ export function installPluginHooks({ root, home = os.homedir(), env = process.en
   }
   try { installSessionStart(); } catch (error) { ok = false; notes.push(`오류: 세션 시작 훅을 등록하지 못했습니다: ${error.message}`); }
   return { ok, notes, codexCommands: [...new Set(codexCommands)], records };
-}
+});

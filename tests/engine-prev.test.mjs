@@ -10,6 +10,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { hostlessEnv } from "../scripts/lib/hostless-env.mjs";
+import { fakeEngineEnv } from "./support/fake-engine.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TMP = process.env.DOTSKILLS_TEST_TMP || os.tmpdir();
@@ -25,7 +26,7 @@ const freshHome = () => {
   return home;
 };
 function install(home, { extra = [], env = {} } = {}) {
-  const e = { ...hostlessEnv(), USERPROFILE: home, HOME: home, DOTSKILLS_CODEX_BIN: path.join(home, "no-such-codex"), TEMP: TMP, TMP, DOTSKILLS_CARGO: path.join(ROOT, "tests", "fake-cargo.cjs"), ...env };
+  const e = { ...hostlessEnv(), ...fakeEngineEnv(), USERPROFILE: home, HOME: home, DOTSKILLS_CODEX_BIN: path.join(home, "no-such-codex"), TEMP: TMP, TMP, ...env };
   delete e.DOTSKILLS_HOME;
   delete e.CARGO_TARGET_DIR;
   delete e.DUALTRACK_CODEX;

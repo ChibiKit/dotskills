@@ -62,7 +62,7 @@ try {
     for (const [project, list] of groups) {
       const store = openStore(dbOf(project));
       try {
-        const active = new Set(store.recentDecisions().map(item => item.text));
+        const active = new Set(store.enforcementRecords().filter(item => item.kind === 'decision').map(item => item.text));
         for (const item of list) {
           try {
             const safeText = sanitizeRecord(item).data.text;

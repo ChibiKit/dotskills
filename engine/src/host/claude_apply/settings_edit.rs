@@ -1,6 +1,6 @@
 // 뼈대(ds11a1): `settings.json` 을 글자 단위로 읽고·검증하고·계획하고·고치는 순수 라이브러리.
 // apply 본체(ds11a3)는 이 함수들을 그대로 불러 쓴다. 규칙의 단일 진실은 `.dualtrack/ds11a1/spec.md` 와
-// `engine/tests/apply_settings_edit*.rs` 다.
+// `engine/tests/apply/settings_edit*` 다.
 //
 // 이 모듈은 환경 변수(`std::env`)·`TEMP`/`TMP`·현재 작업 폴더를 읽지 않고, `serde_json` 으로 설정을 다시 직렬화하지 않는다
 // (바꾸는 부분 말고는 바이트가 그대로여야 하므로 글자 위치 추적기를 직접 쓴다).

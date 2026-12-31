@@ -19,7 +19,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-stop.mjs\"",
             "timeout": 20,
-            "statusMessage": "기록 확인"
+            "statusMessage": "\uae30\ub85d \ud655\uc778"
           }
         ]
       }
@@ -42,7 +42,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-compact.mjs\"",
             "timeout": 20,
-            "statusMessage": "기록 복원"
+            "statusMessage": "\uae30\ub85d \ubcf5\uc6d0"
           }
         ]
       }

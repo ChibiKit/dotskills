@@ -117,10 +117,10 @@ function inspect(filePath) {
 
   if (n > CAPS.hard) {
     notes.push(`${rel} 가 ${n}줄로 hard 임계(${CAPS.hard})를 넘었다. 이 파일에 코드를 더 넣기 전에 분할하라. modular-build §B.`);
-    // 파이썬은 손으로 옮기지 말고 도구를 쓴다. 계획은 읽기만 하니 부담 없이 먼저 보면 된다.
+    // split.py 는 선택 확장이다. 훅은 파이썬을 찾거나 실행하지 않고, 있을 때 쓸 명령만 알려 준다.
     if (path.extname(filePath).toLowerCase() === ".py") {
       const sp = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "split.py");
-      notes.push(`  파이썬은 손으로 옮기지 마라. 계획: python "${sp}" plan "${filePath}" — 실행은 같은 명령의 apply (백업·검증·롤백 포함).`);
+      notes.push(`  파이썬 3.9+ 가 있으면 손으로 옮기지 말고 도구를 써라(선택). 계획: python "${sp}" plan "${filePath}" — 실행은 같은 명령의 apply (백업·검증·롤백 포함). 없으면 modular-build §B 대로 직접 나눠라.`);
     }
   } else if (n > CAPS.soft) {
     notes.push(`${rel} 가 ${n}줄로 soft 임계(${CAPS.soft})를 넘었다. 분할 계획을 MODULE_MAP 에 적어라.`);

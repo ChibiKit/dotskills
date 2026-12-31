@@ -1,4 +1,4 @@
-// 뼈대: 스킬 DB 빌더. 규칙은 명세(.dualtrack/ds13a/spec.md)와 시험(engine/tests/db_*.rs)이 정한다.
+// 뼈대: 스킬 DB 빌더. 규칙은 명세(.dualtrack/ds13a/spec.md)와 시험(engine/tests/store/db_*.rs)이 정한다.
 use super::discover::SourceRoot;
 use std::ffi::OsString;
 use std::io::Write;

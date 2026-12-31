@@ -8,7 +8,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-write.mjs\"",
             "timeout": 10,
-            "statusMessage": "모듈 경계 확인"
+            "statusMessage": "\ubaa8\ub4c8 \uacbd\uacc4 \ud655\uc778"
           }
         ]
       }

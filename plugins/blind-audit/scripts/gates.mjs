@@ -17,7 +17,7 @@ import {
   stampPath,
   suiteIds,
 } from "../lib/blind-worker.mjs";
-import { dmRecordError } from "../lib/dm-record.mjs";
+import { dmDeadline, dmRecordError } from "../lib/dm-record.mjs";
 import { extractRoundNumber } from "./blind-audit.mjs";
 
 function normalizeToolCall(payload) {
@@ -119,6 +119,9 @@ export function resolveTargetRepo(cmd, cwd, env = process.env) {
   return cwdRoot;
 }
 
+// 관문마다 우회 기록을 확인하므로 잠긴 결정 기억을 기다리는 시간을 한 번의 검사(checkBlindAuditGates, 동기)가 함께 쓴다.
+let overrideDeadline;
+
 function hasOverride(repoRoot, gateName, head) {
   const file = overridesPath(repoRoot);
   if (!fs.existsSync(file)) return false;
@@ -133,7 +136,7 @@ function hasOverride(repoRoot, gateName, head) {
       return true;
     });
     // 파일은 손으로도 쓸 수 있으므로, 적힌 번호가 결정 기억에 실제로 있는지 여기서도 본다.
-    return matching.length > 0 && dmRecordError(repoRoot, matching.map(o => o.dm)) === null;
+    return matching.length > 0 && dmRecordError(repoRoot, matching.map(o => o.dm), process.env, overrideDeadline) === null;
   } catch {
     return false;
   }
@@ -597,6 +600,8 @@ function checkPolicyWiring(repoRoot, profile, cmd, cwd, head) {
  * - 4개 관문 명령(git commit, git push, orca orchestration send, orca orchestration worker-start) 외에는 즉시 { deny: false }
  */
 export function checkBlindAuditGates(payload, opts = {}) {
+  // 저장소 확인·git 이 쓴 시간도 예산에서 빠지도록 들어오자마자 마감 시각을 정한다.
+  overrideDeadline = dmDeadline();
   const norm = normalizeToolCall(payload);
   if (!norm || !["bash", "shell", "run_command", "powershell", "pwsh"].includes(norm.tool)) return { deny: false };
 

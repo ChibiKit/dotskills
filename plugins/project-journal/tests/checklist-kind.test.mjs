@@ -1,6 +1,6 @@
 // node --test plugins/project-journal/tests/checklist-kind.test.mjs   (임시 폴더는 CHECKLIST_TMP 또는 OS 임시 폴더)
 // ds04 계약 시험(node): `journal checklist add` 는 kind 가 없으면 거절하고, 읽는 쪽은 kind 를 Rust(`engine/src/kind.rs`)와 똑같이 읽는다.
-// 공용 골든: engine/tests/golden/checklist_kind.md · checklist_kind.expected.json (Rust 시험 engine/tests/kind.rs 가 같은 파일을 쓴다).
+// 공용 골든: engine/tests/golden/checklist_kind.md · checklist_kind.expected.json (Rust 시험 engine/tests/workflow/kind.rs 가 같은 파일을 쓴다).
 // 구현 과제는 이 파일을 고칠 수 없다.
 import test from "node:test";
 import assert from "node:assert/strict";

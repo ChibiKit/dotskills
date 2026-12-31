@@ -1,0 +1,13 @@
+//! 훅·점검표·프로젝트 시작의 통합 시험. 새 시험 파일은 이 폴더에 두고 아래에 `mod` 로 적는다. 파일마다 크레이트를 만들지 않는다.
+
+#[path = "../common/mod.rs"]
+mod common;
+mod gitrepo;
+mod hook_common;
+
+mod hook_cli;
+mod hook_differential;
+mod hook_golden;
+mod kind;
+mod kind_id_suffix;
+mod project_init_rollback;

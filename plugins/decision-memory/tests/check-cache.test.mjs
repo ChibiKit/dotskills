@@ -7,7 +7,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { checkDecisions } from "../lib/conflicts.mjs";
 import { openStore } from "../lib/store.mjs";
-import { readGate } from "../lib/read-gate.mjs";
+import { withReceipt } from "../lib/receipts.mjs";
 
 const BASE = fs.mkdtempSync(path.join(os.tmpdir(), "dm-check-")), saved = process.env.DOTSKILLS_HOME;
 after(() => {
@@ -131,13 +131,36 @@ test("저장소와 DB 가 다르면 캐시도 따로다", () => {
   a.store.close(); b.store.close();
 });
 
-test("읽기 관문의 영수증은 쓰는 동안 오래된 파일로 보이지 않는다", () => {
-  const { base, cwd, store } = fixture(), env = { DOTSKILLS_HOME: process.env.DOTSKILLS_HOME, DM_DB: path.join(base, "d.db") };
-  store.add("decision", { text: "하나" }); store.close();
-  assert.equal(readGate({ cwd, session: "s" }, env).allow, false);
-  const dir = path.join(env.DOTSKILLS_HOME, "state", "decision-read"), project = fs.readdirSync(dir)[0], file = path.join(dir, project, fs.readdirSync(path.join(dir, project))[0]);
+test("추가·본문 수정·스코프·승격·대체·삭제 뒤에는 옛 캐시가 한 번도 맞지 않는다", () => {
+  const { base, check, edit, decide, store } = fixture();
+  const sql = (text) => { const db = new DatabaseSync(path.join(base, "d.db")); try { db.exec(text); } finally { db.close(); } };
+  decide("하나"); decide("둘"); store.add("correction", { text: "정정" });
+  edit("- [ ] A01 일 dm #1\n");
+  check();
+  const decision = { kind: "decision", id: 1 }, correction = { kind: "correction", id: 1 };
+  const changes = {
+    "결정 추가": () => decide("셋"), "정정 추가": () => store.add("correction", { text: "정정 둘" }),
+    "결정 본문": () => sql("UPDATE decisions SET text = '하나!' WHERE id = 1"), "정정 본문": () => sql("UPDATE corrections SET text = '정정!' WHERE id = 1"),
+    "결정 승격": () => store.regrade(decision, { grade: "critical" }), "정정 승격": () => store.regrade(correction, { grade: "security" }),
+    "스코프": () => store.regrade(decision, { grade: "critical", scope: "src/" }), "강등": () => store.regrade(decision, { grade: "normal" }),
+    "대체": () => store.link(decision, { kind: "decision", id: 2 }), "정정 삭제": () => sql("DELETE FROM corrections WHERE id = 1"), "결정 삭제": () => sql("DELETE FROM decisions WHERE id = 3"),
+  };
+  const stale = Object.entries(changes).filter(([, change]) => {
+    assert.equal(check().computed, false, "바꾸기 전에는 캐시가 맞는다");
+    change();
+    return !check().computed;
+  }).map(([name]) => name);
+  assert.deepEqual(stale, []);
+  store.close();
+});
+
+test("막은 기록의 영수증은 쓰는 동안 오래된 파일로 보이지 않는다", () => {
+  const { cwd, store } = fixture();
+  store.close();
+  withReceipt(cwd, "s", [], () => ({ denied: ["k"] }));
+  const dir = path.join(process.env.DOTSKILLS_HOME, "state", "decision-read"), project = fs.readdirSync(dir)[0], file = path.join(dir, project, fs.readdirSync(path.join(dir, project))[0]);
   const old = new Date(Date.now() - 3 * 86_400_000);
   fs.utimesSync(file, old, old);
-  assert.equal(readGate({ cwd, session: "s" }, env).allow, true);
-  assert.ok(Date.now() - fs.statSync(file).mtimeMs < 60_000, "쓰고 있는 세션의 영수증이 청소되면 결정을 다시 전달하게 된다");
+  withReceipt(cwd, "s", [], (denied) => { assert.deepEqual([...denied], ["k"]); return {}; });
+  assert.ok(Date.now() - fs.statSync(file).mtimeMs < 60_000, "쓰고 있는 세션의 영수증이 청소되면 같은 기록으로 또 막게 된다");
 });

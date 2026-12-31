@@ -7,7 +7,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-session-start.mjs\"",
             "timeout": 15,
-            "statusMessage": "호환성 점검 확인"
+            "statusMessage": "\ud638\ud658\uc131 \uc810\uac80 \ud655\uc778"
           }
         ]
       }

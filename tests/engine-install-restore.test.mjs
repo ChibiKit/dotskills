@@ -9,12 +9,12 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { hostlessEnv } from "../scripts/lib/hostless-env.mjs";
+import { fakeEngineEnv, verifyFakeEngine } from "./support/fake-engine.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TMP = process.env.DOTSKILLS_TEST_TMP || os.tmpdir();
 const EXE = process.platform === "win32" ? "dotskills.exe" : "dotskills";
 fs.mkdirSync(TMP, { recursive: true });
-const FAKE = path.join(ROOT, "tests", "fake-cargo.cjs");
 
 test("restore_failure_keeps_backup_and_reports_its_path: 복원 rename 이 계속 거부돼도 .old-* 백업은 남고 오류에 그 경로가 나온다", async () => {
   const home = path.join(TMP, `rel1r-${process.pid}`);
@@ -22,7 +22,7 @@ test("restore_failure_keeps_backup_and_reports_its_path: 복원 rename 이 계�
   for (const host of [".claude", ".codex"]) fs.mkdirSync(path.join(home, host), { recursive: true });
   const dotHome = path.join(home, ".dotskills");
   // 이전 엔진을 실제 설치 경로로 먼저 깐다(별도 프로세스).
-  const e = { ...hostlessEnv(), USERPROFILE: home, HOME: home, DOTSKILLS_CODEX_BIN: path.join(home, "no-such-codex"), TEMP: TMP, TMP, DOTSKILLS_CARGO: FAKE, FAKE_CARGO_TAG: "keep" };
+  const e = { ...hostlessEnv(), ...fakeEngineEnv(), USERPROFILE: home, HOME: home, DOTSKILLS_CODEX_BIN: path.join(home, "no-such-codex"), TEMP: TMP, TMP, FAKE_CARGO_TAG: "keep" };
   delete e.DOTSKILLS_HOME; delete e.CARGO_TARGET_DIR;
   const r0 = spawnSync(process.execPath, [path.join(ROOT, "scripts", "install.mjs")], { env: e, encoding: "utf8", windowsHide: true, timeout: 600000 });
   assert.equal(r0.status, 0, r0.stdout + r0.stderr);
@@ -46,7 +46,7 @@ test("restore_failure_keeps_backup_and_reports_its_path: 복원 rename 이 계�
   console.log = () => {};
   let ok;
   try {
-    ok = installEngine({ root: ROOT, home: dotHome, env: { ...hostlessEnv(), DOTSKILLS_CARGO: FAKE, FAKE_CARGO_TAG: "bad" }, dry: false });
+    ok = installEngine({ verifyVersion: verifyFakeEngine, root: ROOT, home: dotHome, env: { ...hostlessEnv(), ...fakeEngineEnv(), FAKE_CARGO_TAG: "bad" }, dry: false });
   } finally {
     fs.renameSync = realRename; console.error = realErr; console.log = realLog;
   }

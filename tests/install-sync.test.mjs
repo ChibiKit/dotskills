@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { mappedSkillNames } from "../scripts/lib/install-map.mjs";
 import { hostlessEnv } from "../scripts/lib/hostless-env.mjs";
+import { fakeEngineEnv } from "./support/fake-engine.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TMP = process.env.DOTSKILLS_TEST_TMP || os.tmpdir();
@@ -24,7 +25,7 @@ const list = (dir, rel = "", out = []) => {
 const version = dir => JSON.parse(fs.readFileSync(path.join(dir, ".claude-plugin", "plugin.json"), "utf8")).version;
 
 function install(home, extra = []) {
-  const env = { ...hostlessEnv(), USERPROFILE: home, HOME: home, DOTSKILLS_CODEX_BIN: path.join(home, "no-such-codex"), TEMP: TMP, TMP, DOTSKILLS_CARGO: path.join(ROOT, "tests", "fake-cargo.cjs") };
+  const env = { ...hostlessEnv(), ...fakeEngineEnv(), USERPROFILE: home, HOME: home, DOTSKILLS_CODEX_BIN: path.join(home, "no-such-codex"), TEMP: TMP, TMP };
   delete env.DOTSKILLS_HOME;
   return spawnSync(process.execPath, [path.join(ROOT, "scripts", "install.mjs"), ...extra], { env, encoding: "utf8", windowsHide: true });
 }

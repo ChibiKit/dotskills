@@ -44,7 +44,7 @@ test("결정 훅이 네 호스트에 한 번씩 등록되고, 다시 설치해�
   const first = read();
   cli("install");
   assert.deepEqual(read(), first);
-  dm("add", "decision", "--text", "배포서버는 알파다");
+  dm("add", "decision", "--text", "배포서버는 알파다", "--grade", "critical");
 
   for (const file of [files.settings, files.codex]) {
     const { hooks } = json(file);
@@ -93,7 +93,7 @@ const dmFiles = (dot) => fs.readdirSync(path.join(dot, "decision-memory")).filte
 
 test("OpenCode: 프롬프트·도구·압축·종료에서 결정 훅이 돈다", () => sandbox(async ({ at, dot, work, env, cli, dm }) => {
   cli("install", "--host", "opencode");
-  dm("add", "decision", "--text", "배포서버는 알파다");
+  dm("add", "decision", "--text", "배포서버는 알파다", "--grade", "critical");
   // 서버 안에서 도는 플러그인은 이 프로세스의 환경변수를 물려준다.
   const saved = Object.assign({}, process.env);
   Object.assign(process.env, env, { DOTSKILLS_HOME: dot });

@@ -1,12 +1,14 @@
 /**
  * 표를 만들고, 옛 DB 에는 없는 열만 더한다. 열을 지우거나 바꾸지 않으므로 옛 CLI 도 같은 DB 를 계속 읽고 쓴다.
- * 기록이 든 DB 를 바꾸기 전에는 같은 폴더에 <이름>.db.before-replaces.bak 사본을 남긴다.
+ * 기록이 든 DB 를 바꾸기 전에는 같은 폴더에 사본을 남긴다: <이름>.db.before-replaces.bak(대체 관계), <이름>.db.before-grade.bak(등급).
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { GRADES } from './grade.mjs';
 
 const AGENT = "TEXT CHECK(source_agent IN ('claude','codex','opencode'))";
 const STATUS = "TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','superseded'))";
+const GRADE = `TEXT CHECK(grade IN (${GRADES.map(grade => `'${grade}'`).join(',')}))`;
 const note = table => `CREATE TABLE IF NOT EXISTS ${table} (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, text TEXT NOT NULL, quote TEXT, ref TEXT, project TEXT, source_agent ${AGENT});`;
 const CREATE = `CREATE TABLE IF NOT EXISTS decisions (
     id INTEGER PRIMARY KEY, ts TEXT NOT NULL, text TEXT NOT NULL, quote TEXT, scope TEXT,
@@ -17,8 +19,8 @@ const CREATE = `CREATE TABLE IF NOT EXISTS decisions (
   CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(kind UNINDEXED, record_id UNINDEXED, text, quote, scope, ref, tokenize='trigram');`;
 /** 처음 판 뒤에 더한 열. *_kind 는 그 번호가 결정(decision)인지 정정(correction)인지다. 비어 있으면 결정이다. */
 const ADDED = {
-  decisions: { ref: 'TEXT', supersedes_kind: 'TEXT', superseded_by_kind: 'TEXT' },
-  corrections: { status: STATUS, supersedes_id: 'INTEGER', supersedes_kind: 'TEXT', superseded_by: 'INTEGER', superseded_by_kind: 'TEXT' },
+  decisions: { ref: 'TEXT', supersedes_kind: 'TEXT', superseded_by_kind: 'TEXT', grade: GRADE },
+  corrections: { status: STATUS, supersedes_id: 'INTEGER', supersedes_kind: 'TEXT', superseded_by: 'INTEGER', superseded_by_kind: 'TEXT', scope: 'TEXT', grade: GRADE },
 };
 
 export const columnsOf = (db, table) => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name));
@@ -28,7 +30,7 @@ const missing = db => Object.entries(ADDED).flatMap(([table, columns]) => {
 });
 
 function keepCopy(db, file) {
-  const copy = `${file}.before-replaces.bak`;
+  const copy = `${file}.before-${columnsOf(db, 'corrections').has('superseded_by') ? 'grade' : 'replaces'}.bak`;
   if (fs.existsSync(copy)) return;
   const temp = `${copy}.${crypto.randomUUID()}.tmp`;
   try {

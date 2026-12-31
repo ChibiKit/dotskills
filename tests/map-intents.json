@@ -1,0 +1,12 @@
+[["rs","//!\n//! Real","Real"],
+ ["rs","#![allow(dead_code)]\n//! Design","Design"],
+ ["js","/* eslint-disable\n no-console */\n// Real","Real"],
+ ["ts","'use client';\n// @flow\n/// <reference path=\"x\"/>\n// @ts-check\n// Real","Real"],
+ ["js","\"use server\"\n/**\n * Real\n */","Real"],
+ ["js","// @flow\n// Real","Real"],
+ ["ts","/// <reference types=\"node\" />\n// Real","Real"],
+ ["py","# type: ignore\nr\"\"\"Real\"\"\"","Real"],
+ ["py","# -*- coding: utf-8 -*-\nu'''Real'''","Real"],
+ ["py","# coding=utf-8\n\"\"\"Real\"\"\"","Real"],
+ ["rs","pub fn x() {}\n//! Late",""],
+ ["js","// @ts-ignore\nconst a = 1",""]]

@@ -10,6 +10,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { hostlessEnv } from "../scripts/lib/hostless-env.mjs";
+import { fakeEngineEnv } from "./support/fake-engine.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TMP = process.env.DOTSKILLS_TEST_TMP || os.tmpdir();
@@ -22,10 +23,9 @@ const freshHome = (name = "h") => {
   for (const host of [".claude", ".codex"]) fs.mkdirSync(path.join(home, host), { recursive: true });
   return home;
 };
-const FAKE = path.join(ROOT, "tests", "fake-cargo.cjs");
 
 function install(home, { extra = [], env = {} } = {}) {
-  const e = { ...hostlessEnv(), USERPROFILE: home, HOME: home, DOTSKILLS_CODEX_BIN: path.join(home, "no-such-codex"), TEMP: TMP, TMP, DOTSKILLS_CARGO: FAKE, ...env };
+  const e = { ...hostlessEnv(), ...fakeEngineEnv(), USERPROFILE: home, HOME: home, DOTSKILLS_CODEX_BIN: path.join(home, "no-such-codex"), TEMP: TMP, TMP, ...env };
   delete e.DOTSKILLS_HOME;
   delete e.CARGO_TARGET_DIR;
   Object.assign(e, env);
@@ -159,7 +159,7 @@ test("stale_artifact_from_previous_build_is_not_reused: 이전 빌드의 산출�
 test("relative_dotskills_home_is_resolved_once: DOTSKILLS_HOME 이 상대 경로여도 설치 위치·빌드 폴더가 실행한 폴더(cwd) 기준 한 곳으로 정해진다(저장소 루트 아래에 새지 않는다)", () => {
   const work = freshHome("cwd");
   const log = path.join(work, "cargo.log");
-  const e = { ...hostlessEnv(), USERPROFILE: work, HOME: work, DOTSKILLS_CODEX_BIN: path.join(work, "no-such-codex"), TEMP: TMP, TMP, DOTSKILLS_CARGO: FAKE, FAKE_CARGO_LOG: log, DOTSKILLS_HOME: "rel-home" };
+  const e = { ...hostlessEnv(), ...fakeEngineEnv(), USERPROFILE: work, HOME: work, DOTSKILLS_CODEX_BIN: path.join(work, "no-such-codex"), TEMP: TMP, TMP, FAKE_CARGO_LOG: log, DOTSKILLS_HOME: "rel-home" };
   delete e.CARGO_TARGET_DIR;
   const r = spawnSync(process.execPath, [path.join(ROOT, "scripts", "install.mjs")], { env: e, cwd: work, encoding: "utf8", windowsHide: true, timeout: 600000 });
   assert.equal(r.status, 0, r.stdout + r.stderr);

@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   ensureFreshModelCache, pickLatestAgyModels, pickLatestClaudeFamilies, pickLatestGeminiModels, refreshModelCache, RETRY_AFTER_MS, staleReason,
 } from "../scripts/model-resolver.mjs";
+import { listen } from "./support/listen.mjs";
 
 const JEV_CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "jev.mjs");
 const HOUR = 3600 * 1000;
@@ -151,15 +152,7 @@ test("만료·누락 판정: TTL 은 환경변수 → 설정 → 기본 순이�
 async function withCli(handler, seed, fn) {
   const hits = [];
   const server = http.createServer((req, res) => { hits.push(req.url); handler(req, res); });
-  // fetch 는 6000·5060 같은 금지 포트를 거부하는데, 동적 포트 범위가 1024 부터인 PC 에서는 listen(0) 이 그 포트를 줄 수 있다.
-  let url;
-  for (;;) {
-    await new Promise(r => server.listen(0, "127.0.0.1", r));
-    url = `http://127.0.0.1:${server.address().port}`;
-    if (await fetch(url, { signal: AbortSignal.timeout(100) }).then(() => true, e => !/bad port/.test(e?.cause?.message))) break;
-    await new Promise(r => server.close(r));
-  }
-  hits.length = 0;
+  const url = await listen(server);
   try {
     await inTmp(async ({ dir, file, read }) => {
       const env = {

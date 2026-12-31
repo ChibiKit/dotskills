@@ -8,7 +8,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-pre-write.mjs\"",
             "timeout": 5,
-            "statusMessage": "Python 구현 및 하드코딩 검사"
+            "statusMessage": "Python \uad6c\ud604 \ubc0f \ud558\ub4dc\ucf54\ub529 \uac80\uc0ac"
           }
         ]
       },
@@ -19,7 +19,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-pre-shell-py.mjs\"",
             "timeout": 5,
-            "statusMessage": "셸 Python 구현 검사"
+            "statusMessage": "\uc178 Python \uad6c\ud604 \uac80\uc0ac"
           }
         ]
       }
