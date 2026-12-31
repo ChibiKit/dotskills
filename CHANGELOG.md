@@ -3,6 +3,32 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## [1.45.0] - 2027-01-01
+
+### Added
+- Search a local FTS5 index of module intent and symbols with `dotskills map index` and `dotskills map query <keywords>`. Later index runs update only what changed.
+- Check module maps in nested folders with `dotskills map check --recursive`. `--strict` and `--root` are also accepted.
+- Give decisions and corrections a grade and a scope with `dm add --grade --scope` and `dm grade`.
+- Opt in to the Rust decision hook with `dotskills hook-mode rust`. `dotskills hook-mode js` restores the original registrations in one command. The default stays `js`.
+- Hold the Claude Code, Codex, Antigravity, OpenCode and Grok hooks to one shared golden contract, for both the JavaScript and Rust versions.
+- Keep the Rust hook state in a WAL-mode `runtime.db`, so reads do not wait for a writer.
+- Add `dotskills --version`.
+- Add four gates for choosing AI and ML models: availability, commercial license, hardware and unit cost, and language and domain fit. Sources are checked on the day of the work, and models already in use are checked once a day.
+
+### Changed
+- Split `decision-memory` into two tiers. Session start lists records by ID with one-line summaries within 2 KB. Before a tool runs, only records whose scope matches are used. Critical, security, destructive and repeated corrections stop the call once per session, and other records are added as context.
+- Write each host settings file at most once per install, atomically. A file changed by another program in the meantime is edited again on its new content, and an unreadable file is left alone.
+- Load each `dotskills` command only when it is used.
+- Keep one shared copy of `impeccable` and link it into each host. Installing and uninstalling never write or delete through a link.
+- Split the `jev` scripts into small modules and call sibling plugins in the same process.
+- Make `split.py` in `modular-build` optional. It needs Python 3.9 or later.
+- Link the engine integration tests as six crates instead of one per file, and split the remaining source files that were over 800 lines.
+
+### Fixed
+- Replace a running Windows engine binary atomically, so an install no longer fails on a locked file.
+
+Run `dotskills install` after updating.
+
 ## 1.44.8
 
 ### Changed
