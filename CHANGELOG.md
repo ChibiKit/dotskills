@@ -3,6 +3,22 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## 1.44.8
+
+### Changed
+- Run hook handlers in one process. In a local measurement, Claude Code session start went from 6 Node processes to 1 and from about 420 ms to 116 ms.
+- Register one SessionStart entry for Claude Code and Codex instead of one per plugin.
+- Keep the context database within 20 MiB by dropping the least recently used runs. Existing databases are migrated in place. A single result larger than the limit is left unchanged instead of being stored. Set `DOTSKILLS_CONTEXT_MAX_DB_BYTES` to change the limit.
+- Delete session state that was not used for 7 days. Active sessions are kept. Set `DOTSKILLS_STATE_TTL_DAYS` to change the period.
+- Cache decision conflict checks until the checklist or a recorded decision changes.
+- Split six large `SKILL.md` files into short indexes with reference files, from about 103 KB to 9 KB in total.
+
+### Fixed
+- Trust the Codex context hook during install, and register it when an older plugin copy is still cached.
+- Run the engine hook from paths that contain spaces.
+
+Run `dotskills install` after updating to apply the new hook layout.
+
 ## 1.44.7
 
 ### Changed

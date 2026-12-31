@@ -1,6 +1,6 @@
 [package]
 name = "dotskills"
-version = "1.44.2"
+version = "1.44.8"
 edition = "2021"
 publish = false
 
