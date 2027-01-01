@@ -207,6 +207,7 @@ fn index_carries_a_fresh_token_and_assets_are_fixed() {
     for (name, mime, source) in [
         ("styles.css", "text/css", include_str!("../../src/hub/ui/styles.css")),
         ("app.js", "text/javascript", include_str!("../../src/hub/ui/app.js")),
+        ("i18n.js", "text/javascript", include_str!("../../src/hub/ui/i18n.js")),
         ("specs.js", "text/javascript", include_str!("../../src/hub/ui/specs.js")),
         ("board.js", "text/javascript", include_str!("../../src/hub/ui/board.js")),
         ("artifacts.js", "text/javascript", include_str!("../../src/hub/ui/artifacts.js")),
@@ -216,7 +217,15 @@ fn index_carries_a_fresh_token_and_assets_are_fixed() {
         assert_eq!(reply.header("X-Content-Type-Options"), Some("nosniff"));
         assert!(reply.body == source.as_bytes(), "{name}");
     }
-    for path in ["/assets/nope.js", "/assets/..%2F..%2FCargo.toml", "/assets/../Cargo.toml", "/nope", "/api/nope"] {
+    for name in ["en.js", "ko.js", "ja.js", "zh-CN.js", "zh-TW.js", "es.js", "fr.js", "de.js"] {
+        let source = std::fs::read(format!("{}/src/hub/ui/locales/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let reply = a.get(&format!("/assets/locales/{name}"));
+        assert_eq!((reply.status, reply.header("Content-Type"), reply.body == source), (200, Some("text/javascript; charset=utf-8"), true), "{name}");
+    }
+    for path in ["nope.js", "..%2F..%2FCargo.toml", "../Cargo.toml", "locales/pt.js", "locales/..%2Fapp.js", "locales/../app.js", "locales/", "locales/EN.js"] {
+        a.get(&format!("/assets/{path}")).fails(404, "not_found");
+    }
+    for path in ["/nope", "/api/nope"] {
         a.get(path).fails(404, "not_found");
     }
 }

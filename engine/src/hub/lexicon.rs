@@ -34,6 +34,29 @@ const STOP_WORDS: &[&str] = &[
     "않는다", "말라", "마라",
 ];
 
+/// 낱말 끝에 붙는 조사. 긴 것부터 견준다.
+const KO_PARTICLES: &[&str] = &[
+    "에서는", "에서도", "에서의", "으로는", "으로도", "으로의", "으로써", "으로서", "에게는", "에게도", "까지는", "까지도", "부터는",
+    "에서", "으로", "까지", "부터", "처럼", "보다", "마저", "조차", "밖에", "에는", "에도", "에게", "한테", "이나", "과는", "와는",
+    "이라", "로서", "로써", "은", "는", "이", "가", "을", "를", "의", "에", "로", "와", "과", "도", "만",
+];
+
+/// 한글 조사를 한 번만 뗀다. 어간이 두 글자보다 짧아지면 낱말의 일부로 보고 그대로 둔다(`결과`, `평가`).
+/// shortcut: 사전이 없어 `고양이` 도 `고양` 이 된다. `same_word` 가 끝 두 글자 차이를 같게 보므로 겹침은 유지된다. 뜻을 가려야 하면 형태소 분석기를 쓴다.
+fn strip_ko_particle(word: &str) -> &str {
+    let stem = KO_PARTICLES.iter().find_map(|particle| word.strip_suffix(particle));
+    stem.filter(|stem| stem.chars().count() >= 2).unwrap_or(word)
+}
+
+/// `재시도` 와 `재시도를` 은 `재시` 와 `재시도` 가 된다. 한 낱말을 둘로 세면 겹친 비율이 떨어지므로 짧은 쪽만 남긴다.
+fn distinct(found: BTreeSet<String>) -> BTreeSet<String> {
+    let twice = |w: &str| {
+        let stem = strip_ko_particle(w);
+        stem != w && found.contains(stem)
+    };
+    found.iter().filter(|w| !twice(w)).cloned().collect()
+}
+
 struct Patterns {
     neutral: Regex,
     double_negative: Regex,
@@ -55,7 +78,16 @@ static BUILT_IN: LazyLock<Patterns> = LazyLock::new(|| {
 
 /// 한글·한자·가나. 조사나 다음 낱말이 붙어 쓰이므로 낱말 경계로 찾을 수 없다.
 fn is_cjk(c: char) -> bool {
-    is_ideograph(c) || is_kana(c) || matches!(c, '\u{ac00}'..='\u{d7a3}')
+    is_ideograph(c) || is_kana(c) || is_hangul(c)
+}
+
+fn is_hangul(c: char) -> bool {
+    matches!(c, '\u{ac00}'..='\u{d7a3}')
+}
+
+/// 중국어·일본어에서 낱말 사이를 잇는 글자.
+fn is_joiner(c: char) -> bool {
+    matches!(c, '的' | '了' | '在' | '和' | '与' | '與' | '及' | '或' | '将' | '將' | '被' | '把' | '不' | '要' | '\u{3040}'..='\u{309f}')
 }
 
 fn is_ideograph(c: char) -> bool {
@@ -112,23 +144,47 @@ impl Lexicon {
         }
     }
 
-    /// 방향을 나타내는 낱말과 흔한 낱말을 뺀 핵심어.
-    pub(super) fn keywords(&self, text: &str) -> BTreeSet<String> {
+    /// 방향을 나타내는 말과 흔한 낱말을 지운 글의 낱말. 조사는 뗀다.
+    fn stems(&self, text: &str) -> Vec<String> {
         let mut plain = text.to_lowercase();
         let built_in = [&BUILT_IN.neutral, &BUILT_IN.double_negative, &BUILT_IN.forbid, &BUILT_IN.allow];
         for signal in built_in.into_iter().chain(&self.forbid).chain(&self.allow) {
             plain = signal.replace_all(&plain, " ").into_owned();
         }
-        let pieces = words(&plain).into_iter().flat_map(|w| segments(&w));
-        pieces.filter(|w| w.chars().count() > 1 && !STOP_WORDS.contains(&w.as_str())).collect()
+        let known = words(&plain).into_iter().filter(|w| !STOP_WORDS.contains(&w.as_str()));
+        known.map(|w| strip_ko_particle(&w).to_owned()).filter(|w| !STOP_WORDS.contains(&w.as_str())).collect()
+    }
+
+    /// 방향을 나타내는 낱말과 흔한 낱말을 뺀 핵심어.
+    pub(super) fn keywords(&self, text: &str) -> BTreeSet<String> {
+        let pieces = self.stems(text).into_iter().flat_map(|w| segments(&w));
+        distinct(pieces.filter(|w| w.chars().count() > 1).collect())
+    }
+
+    /// 핵심어로 나누기 전의 이어진 한글·한자·가나. 붙여 쓴 복합어의 가운데를 찾는 데 쓴다.
+    pub(super) fn cjk_runs(&self, text: &str) -> BTreeSet<String> {
+        let stems = self.stems(text);
+        let runs = stems.iter().flat_map(|w| w.split(|c| !is_cjk(c) || is_joiner(c)));
+        runs.filter(|run| run.chars().count() > 1).map(str::to_owned).collect()
     }
 
     /// 핵심어 둘 이상이 겹치고 짧은 쪽에서 겹친 몫이 `least` 이상이면 그 비율. 핵심어가 하나뿐인 글은 그 하나만 맞으면 된다.
     pub(super) fn overlap(&self, a: &BTreeSet<String>, b: &BTreeSet<String>) -> Option<f64> {
+        self.share(a, b, same_word, |_| 1)
+    }
+
+    /// 비슷한 명세를 찾을 때의 겹침. 복합어 속의 낱말(`결제인증모듈` 과 `인증모듈`)도 같다고 보고, 네 글자 이상인 한글은 두 낱말로 센다.
+    /// 규칙 충돌은 승인을 막으므로 이 너그러운 비교를 쓰지 않는다.
+    pub(super) fn similarity(&self, a: &BTreeSet<String>, b: &BTreeSet<String>) -> Option<f64> {
+        self.share(a, b, related, |word| if word.chars().count() >= 4 && word.chars().all(is_hangul) { 2 } else { 1 })
+    }
+
+    fn share(&self, a: &BTreeSet<String>, b: &BTreeSet<String>, same: fn(&str, &str) -> bool, size: fn(&str) -> usize) -> Option<f64> {
         let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-        let common = short.iter().filter(|word| contains(long, word)).count();
-        let score = common as f64 / short.len().max(1) as f64;
-        (common >= short.len().clamp(1, 2) && score >= self.least.get()).then_some(score)
+        let common: Vec<&String> = short.iter().filter(|word| long.iter().any(|other| same(word, other))).collect();
+        let score = common.len() as f64 / short.len().max(1) as f64;
+        let evidence: usize = common.iter().map(|word| size(word)).sum();
+        (evidence >= short.len().clamp(1, 2) && score >= self.least.get()).then_some(score)
     }
 
     pub(super) fn of_node(&self, node: &Node) -> Statement {
@@ -165,7 +221,7 @@ impl Lexicon {
         let inherited = self.polarity(title).or(fallback);
         let clauses = sentences
             .into_iter()
-            .filter_map(|s| Some((self.polarity(s).or(inherited)?, &self.keywords(s) | &title_words)))
+            .filter_map(|s| Some((self.polarity(s).or(inherited)?, distinct(&self.keywords(s) | &title_words))))
             .collect();
         Statement { text, clauses }
     }
@@ -194,8 +250,7 @@ fn segments(word: &str) -> Vec<String> {
         return vec![word.to_owned()];
     }
     let class = |c: char| match c {
-        '的' | '了' | '在' | '和' | '与' | '與' | '及' | '或' | '将' | '將' | '被' | '把' | '不' | '要' => 0,
-        '\u{3040}'..='\u{309f}' => 0,
+        c if is_joiner(c) => 0,
         c if is_ideograph(c) => 1,
         c if is_kana(c) => 2,
         _ => 3,
@@ -210,8 +265,10 @@ fn segments(word: &str) -> Vec<String> {
     .collect()
 }
 
-pub(super) fn contains(words: &BTreeSet<String>, word: &str) -> bool {
-    words.iter().any(|other| same_word(word, other))
+/// 같은 낱말이거나, 붙여 쓴 한글·한자·가나 복합어가 다른 쪽을 품고 있다.
+pub(super) fn related(a: &str, b: &str) -> bool {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    same_word(a, b) || (short.chars().count() >= 2 && short.chars().all(is_cjk) && long.contains(short))
 }
 
 /// 조사(`네트워크를`)와 복수형(`tokens`)만큼의 차이는 같은 낱말로 본다.
@@ -224,4 +281,26 @@ fn same_word(a: &str, b: &str) -> bool {
                 true => matches!(rest, "s" | "es"),
                 false => rest.chars().count() <= 2,
             }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{strip_ko_particle, KO_PARTICLES};
+
+    #[test]
+    fn particles_are_stripped_once_and_short_nouns_survive() {
+        for (word, stem) in [
+            ("인증기능에서", "인증기능"), ("인증기능으로", "인증기능"), ("모드에서는", "모드"), ("서버까지", "서버"), ("보안을", "보안"), ("api에서", "api"),
+            ("결제", "결제"), ("로고", "로고"), ("결과", "결과"), ("평가", "평가"), ("회의에", "회의"), ("차에서", "차에서"), ("tokens", "tokens"),
+        ] {
+            assert_eq!(strip_ko_particle(word), stem, "{word}");
+        }
+    }
+
+    #[test]
+    fn longer_particles_come_first() {
+        for (at, long) in KO_PARTICLES.iter().enumerate() {
+            assert!(!KO_PARTICLES[..at].iter().any(|earlier| long.ends_with(earlier)), "{long}");
+        }
+    }
 }

@@ -12,7 +12,7 @@
   <script type="module" src="/assets/app.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#main">Skip to content</a>
+  <a class="skip-link" href="#main" data-i18n="app.skip">Skip to content</a>
   <header class="topbar">
     <div class="brand">
       <svg class="brand-mark" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
@@ -22,25 +22,26 @@
       </svg>
       <h1 class="brand-name">dotskills hub</h1>
     </div>
-    <nav class="tabs" aria-label="Views">
-      <a class="tab" href="#/specs" data-tab="specs">Specs</a>
-      <a class="tab" href="#/board" data-tab="board">Board &amp; Live</a>
-      <a class="tab" href="#/artifacts" data-tab="artifacts">Artifacts</a>
+    <nav class="tabs" aria-label="Views" data-i18n-aria-label="app.views">
+      <a class="tab" href="#/specs" data-tab="specs" data-i18n="tab.specs">Specs</a>
+      <a class="tab" href="#/board" data-tab="board" data-i18n="tab.board">Board &amp; Live</a>
+      <a class="tab" href="#/artifacts" data-tab="artifacts" data-i18n="tab.artifacts">Artifacts</a>
     </nav>
     <div class="topbar-actions">
-      <span class="live" id="live" role="status" data-state="reconnecting">Reconnecting</span>
-      <button class="btn" type="button" id="new-spec">New spec</button>
-      <button class="btn btn-primary" type="button" id="new-issue">New issue</button>
+      <span class="live" id="live" role="status" data-state="reconnecting" data-i18n="live.reconnecting">Reconnecting</span>
+      <select id="hub-lang-select" aria-label="Language" data-i18n-aria-label="app.language"></select>
+      <button class="btn" type="button" id="new-spec" data-i18n="action.newSpec">New spec</button>
+      <button class="btn btn-primary" type="button" id="new-issue" data-i18n="action.newIssue">New issue</button>
       <button class="btn btn-icon" type="button" id="theme" aria-label="Switch to dark theme">
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13z" fill="currentColor"/><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
       </button>
-      <button class="btn btn-icon" type="button" id="help" aria-label="Keyboard shortcuts">?</button>
+      <button class="btn btn-icon" type="button" id="help" aria-label="Keyboard shortcuts" data-i18n-aria-label="shortcuts.title">?</button>
     </div>
   </header>
   <main id="main" tabindex="-1">
-    <section class="view" id="view-specs" aria-label="Specs" hidden></section>
-    <section class="view" id="view-board" aria-label="Board and live activity" hidden></section>
-    <section class="view" id="view-artifacts" aria-label="Artifacts" hidden></section>
+    <section class="view" id="view-specs" aria-label="Specs" data-i18n-aria-label="tab.specs" hidden></section>
+    <section class="view" id="view-board" aria-label="Board &amp; Live" data-i18n-aria-label="tab.board" hidden></section>
+    <section class="view" id="view-artifacts" aria-label="Artifacts" data-i18n-aria-label="tab.artifacts" hidden></section>
   </main>
   <aside class="drawer" id="drawer" role="dialog" aria-labelledby="drawer-title" tabindex="-1" hidden></aside>
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>

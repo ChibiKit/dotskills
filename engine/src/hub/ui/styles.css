@@ -32,6 +32,11 @@
   --r-lg: 10px;
 }
 
+/* Shared Chinese and Japanese characters have different shapes per language, so each page names its own font. */
+:root:lang(ja) { --sans: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", "Noto Sans JP", system-ui, sans-serif; }
+:root:lang(zh-CN) { --sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif; }
+:root:lang(zh-TW) { --sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", system-ui, sans-serif; }
+
 [data-theme="dark"] {
   color-scheme: dark;
   --canvas: #131418;
@@ -121,17 +126,18 @@ textarea { display: block; resize: vertical; }
 
 /* ---------- Top bar ---------- */
 
-.topbar { display: flex; flex: none; align-items: center; gap: 28px; height: 52px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.topbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 0 28px; min-height: 52px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .brand { display: flex; align-items: center; gap: 9px; }
 .brand-name { font-size: 15px; font-weight: 650; }
 .brand-mark { fill: var(--ink); }
 .brand-mark .dim { opacity: 0.25; }
 .brand-mark .hot { fill: var(--accent); }
 .tabs { display: flex; gap: 4px; align-self: stretch; }
-.tab { display: flex; align-items: center; padding: 2px 10px 0; border-bottom: 2px solid transparent; color: var(--ink-2); font-weight: 500; white-space: nowrap; }
+.tab { display: flex; align-items: center; min-height: 40px; padding: 2px 10px 0; border-bottom: 2px solid transparent; color: var(--ink-2); font-weight: 500; white-space: nowrap; }
 .tab:hover { color: var(--ink); text-decoration: none; }
 .tab[aria-current] { border-color: var(--accent); color: var(--ink); }
-.topbar-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.topbar-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; padding: 6px 0; }
+.topbar select { width: auto; }
 .live { display: inline-flex; align-items: center; gap: 7px; margin-right: 8px; color: var(--amber); font-weight: 500; }
 .live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentcolor; }
 .live[data-state="live"] { color: var(--green); }
@@ -288,8 +294,8 @@ p.node-title, p.node-body { overflow-wrap: anywhere; white-space: pre-wrap; }
 .banner strong { color: var(--red); }
 .banner .btn { margin-top: 4px; }
 .block > h3 { margin-bottom: 8px; }
-.bounds { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: baseline; gap: 8px 12px; }
-.bounds dt { color: var(--muted); font-family: var(--mono); font-size: 12.5px; }
+.bounds { display: grid; grid-template-columns: minmax(82px, max-content) minmax(0, 1fr); align-items: baseline; gap: 8px 12px; }
+.bounds dt { color: var(--muted); font-size: 12.5px; }
 .bounds .plain { padding: 0; }
 .command { display: flex; align-items: center; gap: 8px; }
 .command code { overflow-wrap: anywhere; }
@@ -384,6 +390,7 @@ kbd { padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 5px
 /* ---------- Narrow screens ---------- */
 
 @media (max-width: 1180px) {
+  .topbar { column-gap: 12px; }
   #view-specs { grid-template-columns: 240px minmax(0, 1fr); }
   #view-specs .rail { grid-column: 2; max-height: 220px; border-top: 1px solid var(--line); }
   #view-specs { grid-template-rows: minmax(0, 1fr) auto; }
@@ -395,10 +402,10 @@ kbd { padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 5px
 @media (max-width: 860px) {
   html, body { height: auto; }
   body { overflow: visible; }
-  .topbar { flex-wrap: wrap; gap: 8px 16px; height: auto; padding: 8px 12px; }
-  .topbar-actions { flex-wrap: wrap; margin-left: 0; }
+  .topbar { gap: 8px 16px; padding: 8px 12px; }
+  .topbar-actions { flex-wrap: wrap; margin-left: 0; padding: 0; }
   .tabs { order: 3; width: 100%; }
-  .tab { padding-bottom: 6px; }
+  .tab { min-height: 0; padding-bottom: 6px; }
   .view, #view-specs, #view-board, #view-artifacts { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; }
   #view-specs .rail { grid-column: auto; max-height: none; border-left: 0; }
   #view-specs .sidebar { grid-row: auto; max-height: 240px; border-right: 0; border-bottom: 1px solid var(--line); }

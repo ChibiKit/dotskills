@@ -1,21 +1,13 @@
 // Spec studio: list on the left, a typed block editor in the middle, linked issues on the right.
+import { label, number, tr, trn } from "./i18n.js";
 
 const KINDS = [
-  { kind: "Goal", label: "Goals", add: "Add goal" },
-  { kind: "Requirement", label: "Requirements", add: "Add requirement" },
-  { kind: "Invariant", label: "Invariants", add: "Add invariant" },
-  { kind: "AcceptanceCheck", label: "Acceptance checks", add: "Add acceptance check" },
-  { kind: "NonGoal", label: "Non-goals", add: "Add non-goal" },
-  { kind: "Constraint", label: "Constraints", add: "Add constraint", locks: true },
-  { kind: "Decision", label: "Decisions", add: "Add decision", locks: true },
+  { kind: "Goal" }, { kind: "Requirement" }, { kind: "Invariant" }, { kind: "AcceptanceCheck" }, { kind: "NonGoal" },
+  { kind: "Constraint", locks: true }, { kind: "Decision", locks: true },
 ];
 const SPEC_STATUSES = ["draft", "review", "approved", "archived"];
 const NODE_PRIORITIES = ["p0", "p1", "normal", "low"];
-const RESOLUTIONS = [
-  { action: "supersede", label: "Supersede Existing", hint: "This spec wins. The older rule is marked superseded." },
-  { action: "keep-existing", label: "Keep Existing", hint: "The older rule wins. This spec gives way." },
-  { action: "amend", label: "Amend Proposal", hint: "The older rule stays. You rewrite this spec to fit it." },
-];
+const RESOLUTIONS = ["supersede", "keep-existing", "amend"];
 
 const isOpen = (conflict) => conflict.status === "open";
 /** The server blocks approval only for the spec that brought the contradiction. */
@@ -36,17 +28,17 @@ export function createSpecsView(root, ctx) {
   let wantedId;
   let refreshTimer;
 
-  const listEl = h("ul.spec-list", { "aria-label": "Spec list" });
-  const editor = h("article.editor", { "aria-label": "Spec editor" });
-  const rail = h("aside.rail", { "aria-label": "Linked issues" });
-  const staleBar = h("div.stale-bar", { hidden: true }, "This spec changed somewhere else.",
-    h("button.btn", { type: "button", onclick: () => attempt(() => load(wantedId)) }, "Load latest"));
+  const listEl = h("ul.spec-list", { "aria-label": tr("specs.list") });
+  const editor = h("article.editor", { "aria-label": tr("specs.editor") });
+  const rail = h("aside.rail", { "aria-label": tr("specs.linked") });
+  const staleBar = h("div.stale-bar", { hidden: true }, tr("specs.stale"),
+    h("button.btn", { type: "button", onclick: () => attempt(() => load(wantedId)) }, tr("specs.loadLatest")));
 
   root.append(
     h("aside.sidebar", null,
       h("div.sidebar-head", null,
-        h("input.search", { type: "search", placeholder: "Search specs", "aria-label": "Search specs", oninput: (event) => { filter = event.target.value.toLowerCase(); renderList(); } }),
-        h("button.btn.btn-icon", { type: "button", "aria-label": "New spec", onclick: () => newSpec() }, "+")),
+        h("input.search", { type: "search", placeholder: tr("specs.search"), "aria-label": tr("specs.search"), oninput: (event) => { filter = event.target.value.toLowerCase(); renderList(); } }),
+        h("button.btn.btn-icon", { type: "button", "aria-label": tr("action.newSpec"), onclick: () => newSpec() }, "+")),
       listEl),
     h("div.editor-wrap", null, staleBar, editor),
     rail);
@@ -58,9 +50,9 @@ export function createSpecsView(root, ctx) {
     listEl.replaceChildren(...shown.map((spec) => h("li", null,
       h("a.spec-item", { href: `#/specs/${seg(spec.id)}`, "aria-current": spec.id === detail?.spec.id ? "true" : undefined },
         h("span.spec-item-title", null, spec.title),
-        h("span.spec-item-meta", null, h("span.badge.spec-status", { "data-status": spec.status }, spec.status),
-          h("span", null, `v${spec.version}`), spec.nodeCount !== undefined && h("span", null, `${spec.nodeCount} nodes`))))));
-    if (!shown.length) listEl.append(h("li.list-empty", null, specs.length ? "No spec matches this search." : "No specs yet."));
+        h("span.spec-item-meta", null, h("span.badge.spec-status", { "data-status": spec.status }, label("specStatus", spec.status)),
+          h("span", null, `v${spec.version}`), spec.nodeCount !== undefined && h("span", null, trn("specs.nodes", spec.nodeCount)))))));
+    if (!shown.length) listEl.append(h("li.list-empty", null, specs.length ? tr("specs.noMatch") : tr("specs.none")));
   }
 
   async function refresh() {
@@ -82,8 +74,8 @@ export function createSpecsView(root, ctx) {
     if (wantedId !== id) return;
     wantedId = id ?? detail?.spec.id ?? specs[0]?.id;
     if (wantedId) return load(wantedId);
-    showEmpty("Start with a spec", "A spec is a goal plus typed blocks: requirements, invariants and checks. Issues are generated from it.",
-      h("button.btn.btn-primary", { type: "button", onclick: () => newSpec() }, "New spec"));
+    showEmpty(tr("specs.empty"), tr("specs.emptyHint"),
+      h("button.btn.btn-primary", { type: "button", onclick: () => newSpec() }, tr("action.newSpec")));
   }
 
   async function fetchDetail(id) {
@@ -97,7 +89,7 @@ export function createSpecsView(root, ctx) {
       if (wantedId !== id) return;
       detail = next;
     } catch (error) {
-      if (wantedId === id) showEmpty("This spec could not be loaded", ctx.errorText(error));
+      if (wantedId === id) showEmpty(tr("specs.loadFailed"), ctx.errorText(error));
       return;
     }
     staleBar.hidden = true;
@@ -112,11 +104,11 @@ export function createSpecsView(root, ctx) {
 
   function newSpec() {
     ctx.formDialog({
-      title: "New spec",
-      submitLabel: "Propose spec",
+      title: tr("action.newSpec"),
+      submitLabel: tr("specs.propose"),
       fields: [
-        { name: "title", label: "Title", required: true },
-        { name: "northStar", label: "North Star", type: "textarea", required: true, hint: "The one outcome this spec exists for. Similar specs are checked before anything is created." },
+        { name: "title", label: tr("field.title"), required: true },
+        { name: "northStar", label: tr("field.northStar"), type: "textarea", required: true, hint: tr("specs.northStarHint") },
       ],
       onSubmit: async (values) => {
         const proposal = { ...values, createdBy: ctx.HUMAN };
@@ -151,19 +143,19 @@ export function createSpecsView(root, ctx) {
       openRevise(proposal);
     });
     const dialog = ctx.openDialog({
-      title: "Similar specs already exist",
+      title: tr("compare.title"),
       wide: true,
       content: h("div.compare", null,
-        h("section.compare-proposal", null, h("h3", null, "Your proposal"), h("strong", null, proposal.title), h("p", null, proposal.northStar)),
+        h("section.compare-proposal", null, h("h3", null, tr("compare.proposal")), h("strong", null, proposal.title), h("p", null, proposal.northStar)),
         h("section.compare-list", null,
-          h("h3", null, "Closest existing specs"),
+          h("h3", null, tr("compare.closest")),
           ranked.map((item) => h("article.similar", { "data-spec": item.specId },
-            h("div.similar-head", null, h("strong", null, item.title), h("span.badge", null, `${Math.round(item.score * 100)}% similar`)),
+            h("div.similar-head", null, h("strong", null, item.title), h("span.badge", null, tr("compare.score", { percent: Math.round(item.score * 100) }))),
             h("p.diff-summary", null, item.diffSummary),
-            h("button.btn.btn-primary", { type: "button", onclick: () => revise(item.specId) }, "Revise Existing Spec")))),
+            h("button.btn.btn-primary", { type: "button", onclick: () => revise(item.specId) }, tr("compare.revise"))))),
         h("div.form-actions", null,
-          h("span.muted", null, "Creating a separate spec keeps both active."),
-          h("button.btn", { type: "button", onclick: () => attempt(create) }, "Force Create New"))),
+          h("span.muted", null, tr("compare.note")),
+          h("button.btn", { type: "button", onclick: () => attempt(create) }, tr("compare.create")))),
     });
   }
 
@@ -173,7 +165,7 @@ export function createSpecsView(root, ctx) {
   async function patchSpec(body) {
     const { spec } = detail;
     Object.assign(spec, body, pick(await api("PATCH", `/api/specs/${seg(spec.id)}`, { ...body, author: ctx.HUMAN }), "spec"));
-    if (detail.spec === spec) editor.querySelector(".history").textContent = `v${spec.version} history`;
+    if (detail.spec === spec) ctx.setChildren(editor.querySelector(".history"), tr("specs.history", { version: spec.version }));
     await refresh();
   }
 
@@ -206,18 +198,18 @@ export function createSpecsView(root, ctx) {
     ctx.setChildren(editor,
       h("div.editor-bar", null,
         h("span.mono.muted", null, spec.id),
-        open.length > 0 && h("span.badge.conflict", null, `${open.length} rule ${open.length === 1 ? "conflict" : "conflicts"}`),
-        h("div.segmented", { role: "group", "aria-label": "Spec status" }, SPEC_STATUSES.map((status) => {
+        open.length > 0 && h("span.badge.conflict", null, trn("conflict.count", open.length)),
+        h("div.segmented", { role: "group", "aria-label": tr("specs.status") }, SPEC_STATUSES.map((status) => {
           const blocked = status === "approved" && spec.status !== "approved" && open.length > 0;
-          return h("button", { type: "button", "aria-pressed": String(status === spec.status), disabled: blocked, title: blocked ? "Resolve the open rule conflicts first" : undefined,
-            onclick: () => status !== spec.status && attempt(async () => { await patchSpec({ status }); await reload(); }) }, status);
+          return h("button", { type: "button", "aria-pressed": String(status === spec.status), disabled: blocked, title: blocked ? tr("conflict.resolveFirst") : undefined,
+            onclick: () => status !== spec.status && attempt(async () => { await patchSpec({ status }); await reload(); }) }, label("specStatus", status));
         })),
-        h("button.btn.history", { type: "button", onclick: openHistory }, `v${spec.version} history`),
-        h("button.btn", { type: "button", onclick: () => openRevise() }, "Revise"),
-        h("button.btn.btn-primary", { type: "button", onclick: generateIssues }, "Generate Issues")),
-      savedText("spec-title", { value: spec.title, label: "Spec title", required: true, save: (title) => patchSpec({ title }) }),
-      h("div.north-star", null, h("span.north-star-label", null, "North Star"),
-        savedText("north-star-text", { value: spec.northStar, label: "North Star", save: (northStar) => patchSpec({ northStar }) })),
+        h("button.btn.history", { type: "button", onclick: openHistory }, tr("specs.history", { version: spec.version })),
+        h("button.btn", { type: "button", onclick: () => openRevise() }, tr("specs.revise")),
+        h("button.btn.btn-primary", { type: "button", onclick: generateIssues }, tr("specs.generate"))),
+      savedText("spec-title", { value: spec.title, label: tr("specs.title"), required: true, save: (title) => patchSpec({ title }) }),
+      h("div.north-star", null, h("span.north-star-label", null, tr("field.northStar")),
+        savedText("north-star-text", { value: spec.northStar, label: tr("field.northStar"), save: (northStar) => patchSpec({ northStar }) })),
       renderConflicts(open, incoming, conflicts.filter((conflict) => !isOpen(conflict))),
       KINDS.map((group) => renderGroup(group, nodes.filter((node) => node.kind === group.kind).sort((a, b) => a.position - b.position))));
     editor.parentElement.scrollTop = scroll;
@@ -228,14 +220,14 @@ export function createSpecsView(root, ctx) {
 
   function renderConflicts(open, incoming, resolved) {
     if (!detail.conflicts.length) return null;
-    return h("section.conflicts", { "aria-label": "Rule conflicts" },
-      open.length > 0 && h("p.conflicts-lead", null, h("strong", null, "Approval is blocked."), " Resolve every open rule conflict to approve this spec."),
+    return h("section.conflicts", { "aria-label": tr("conflict.section") },
+      open.length > 0 && h("p.conflicts-lead", null, h("strong", null, tr("conflict.blocked")), " ", tr("conflict.blockedHint")),
       open.map(renderConflict),
       incoming.map((conflict) => h("p.muted", null, h("a", { href: `#/specs/${seg(conflict.sourceSpecId)}` }, specTitle(conflict.sourceSpecId)),
-        ` contradicts a rule in this spec. Resolve it there: ${conflict.summary}`)),
-      resolved.length > 0 && h("details", null, h("summary", null, `${resolved.length} resolved`),
+        ": ", tr("conflict.incoming", { summary: conflict.summary }))),
+      resolved.length > 0 && h("details", null, h("summary", null, tr("conflict.resolved", { count: number(resolved.length) })),
         h("ul.plain", null, resolved.map((conflict) => h("li", null, conflict.summary,
-          h("span.muted", null, ` ${RESOLUTIONS.find((item) => item.action === conflict.resolutionAction)?.label ?? conflict.resolutionAction ?? ""}: ${conflict.resolutionNote ?? ""}`))))));
+          h("span.muted", null, " ", label("resolution", conflict.resolutionAction ?? ""), `: ${conflict.resolutionNote ?? ""}`))))));
   }
 
   function renderConflict(conflict) {
@@ -246,24 +238,27 @@ export function createSpecsView(root, ctx) {
     const source = conflict.sourceNodeId ? detail.nodes.find((node) => node.id === conflict.sourceNodeId) : detail.spec;
     const locked = Boolean(source?.immutable);
     const amended = h("textarea", { rows: 2, required: true, value: (conflict.sourceNodeId ? source?.body : source?.northStar) ?? "" });
-    const rewrite = h("label.field", null,
-      h("span.field-label", null, conflict.sourceNodeId ? `New details for “${source?.title ?? conflict.sourceNodeId}”` : "New North Star"), amended,
-      h("span.hint", null, "This text replaces the current wording and is checked against the rule again."));
+    // Built each time it opens, because a detached field would miss a language change. The typed text lives in `amended`.
+    const rewriteField = () => h("label.field", null,
+      h("span.field-label", null, conflict.sourceNodeId ? tr("conflict.newDetails", { title: source?.title ?? conflict.sourceNodeId }) : tr("conflict.newNorthStar")), amended,
+      h("span.hint", null, tr("conflict.rewriteHint")));
+    let rewrite;
     const actions = h("div.conflict-actions");
-    const button = (action, label, hint) => h("button.btn", { type: "submit", value: action, title: hint }, label);
+    const button = (action, text, hint) => h("button.btn", { type: "submit", value: action, title: hint }, text);
     // The rewrite field exists only while amending, so the other choices never send or require it.
     const choose = () => {
-      rewrite.remove();
-      actions.replaceChildren(...RESOLUTIONS.map(({ action, label, hint }) => action === "amend"
-        ? h("button.btn", { type: "button", onclick: startAmend, disabled: locked, title: locked ? "The contradicting block is locked and cannot be rewritten." : hint }, label)
-        : button(action, label, hint)));
+      rewrite?.remove();
+      actions.replaceChildren(...RESOLUTIONS.map((action) => action === "amend"
+        ? h("button.btn", { type: "button", onclick: startAmend, disabled: locked, title: locked ? tr("conflict.locked") : label("resolutionHint", action) }, label("resolution", action))
+        : button(action, label("resolution", action), label("resolutionHint", action))));
     };
     const startAmend = () => {
+      rewrite = rewriteField();
       note.before(rewrite);
-      actions.replaceChildren(button("amend", "Save Amended Text"), h("button.btn.btn-quiet", { type: "button", onclick: choose }, "Cancel"));
+      actions.replaceChildren(button("amend", tr("conflict.saveAmended")), h("button.btn.btn-quiet", { type: "button", onclick: choose }, tr("action.cancel")));
       amended.focus();
     };
-    const note = h("input", { type: "text", required: true, placeholder: "Why is this the right call?", "aria-label": "Resolution note (required)", autocomplete: "off" });
+    const note = h("input", { type: "text", required: true, placeholder: tr("conflict.notePlaceholder"), "aria-label": tr("conflict.note"), autocomplete: "off" });
     choose();
     return h("form.conflict-card", {
       "data-conflict": conflict.id,
@@ -275,13 +270,13 @@ export function createSpecsView(root, ctx) {
         if (blank) { blank.value = ""; blank.reportValidity(); return; }
         attempt(async () => {
           await api("POST", `/api/conflicts/${seg(conflict.id)}/resolve`, { action, note: note.value.trim(), amendedText: action === "amend" ? amended.value.trim() : undefined });
-          ctx.toast("Conflict resolved");
+          ctx.toast(tr("conflict.done"));
           await reload();
         });
       },
     },
     h("p.conflict-summary", null, conflict.summary),
-    h("p.muted", null, "Contradicts a rule in ", target),
+    h("p.muted", null, tr("conflict.target"), ": ", target),
     note,
     actions);
   }
@@ -291,29 +286,29 @@ export function createSpecsView(root, ctx) {
   function renderGroup(group, nodes) {
     const current = nodes.filter((node) => !node.superseded);
     const done = current.filter((node) => node.checked).length;
-    const count = group.kind === "AcceptanceCheck" && current.length ? `${done} of ${current.length} passed` : String(current.length);
+    const count = group.kind === "AcceptanceCheck" && current.length ? tr("node.passed", { done: number(done), total: number(current.length) }) : String(current.length);
     const slot = h("div.add-slot");
-    const closed = () => slot.replaceChildren(h("button.add-node", { type: "button", onclick: open }, `+ ${group.add}`));
+    const closed = () => slot.replaceChildren(h("button.add-node", { type: "button", onclick: open }, "+ ", label("nodeAdd", group.kind)));
     const open = () => {
       const form = ctx.buildForm({
-        submitLabel: group.add,
+        submitLabel: label("nodeAdd", group.kind),
         fields: [
-          { name: "title", label: "Title", required: true },
-          { name: "body", label: "Details", type: "textarea", rows: 2 },
-          { name: "priority", label: "Priority", type: "select", options: NODE_PRIORITIES, value: "normal", half: true },
-          ...(group.locks ? [{ name: "lock", label: "Editing", type: "select", half: true, options: [{ value: "yes", label: "Lock permanently" }, { value: "", label: "Keep editable" }], value: "yes" }] : []),
+          { name: "title", label: tr("field.title"), required: true },
+          { name: "body", label: tr("field.details"), type: "textarea", rows: 2 },
+          { name: "priority", label: tr("field.priority"), type: "select", options: NODE_PRIORITIES.map((value) => ({ value, label: label("nodePriority", value) })), value: "normal", half: true },
+          ...(group.locks ? [{ name: "lock", label: tr("node.editing"), type: "select", half: true, options: [{ value: "yes", label: tr("node.lockForever") }, { value: "", label: tr("node.keepEditable") }], value: "yes" }] : []),
         ],
         onSubmit: async ({ lock, body = "", ...values }) => {
           await api("POST", `/api/specs/${seg(detail.spec.id)}/nodes`, { kind: group.kind, body, ...values, immutable: lock === "yes", createdBy: ctx.HUMAN });
           await reload();
         },
       });
-      form.querySelector(".form-actions").prepend(h("button.btn", { type: "button", onclick: closed }, "Cancel"));
+      form.querySelector(".form-actions").prepend(h("button.btn", { type: "button", onclick: closed }, tr("action.cancel")));
       slot.replaceChildren(form);
       form.querySelector("input").focus();
     };
     closed();
-    return h("section.node-group", { "data-kind": group.kind }, h("h3", null, group.label, h("span.count", null, count)), nodes.map(renderNode), slot);
+    return h("section.node-group", { "data-kind": group.kind }, h("h3", null, label("nodeGroup", group.kind), h("span.count", null, count)), nodes.map(renderNode), slot);
   }
 
   function renderNode(node) {
@@ -324,7 +319,7 @@ export function createSpecsView(root, ctx) {
     };
     const readOnly = node.immutable || node.superseded;
     const check = node.kind === "AcceptanceCheck" && h("input.check", {
-      type: "checkbox", checked: node.checked, disabled: readOnly, "aria-label": `Passed: ${node.title}`,
+      type: "checkbox", checked: node.checked, disabled: readOnly, "aria-label": tr("node.checkPassed", { title: node.title }),
       onchange: async ({ target }) => {
         if (await attempt(() => save({ checked: target.checked }))) await attempt(reload);
         else target.checked = !target.checked;
@@ -334,33 +329,33 @@ export function createSpecsView(root, ctx) {
       return h(node.superseded ? "div.node.is-locked.is-superseded" : "div.node.is-locked", { "data-node": node.id }, check,
         h("div.node-main", null, h("p.node-title", null, node.title), node.body && h("p.node-body", null, node.body)),
         node.superseded && supersededPill(node),
-        node.immutable && h("span.badge.lock", { title: "This block is immutable. It cannot be edited or deleted." }, "Locked"));
+        node.immutable && h("span.badge.lock", { title: tr("node.lockedHint") }, tr("node.locked")));
     }
     return h("div.node", { "data-node": node.id, "data-checked": node.checked ? "true" : undefined }, check,
       h("div.node-main", null,
-        savedText("node-title", { value: node.title, label: "Title", required: true, save: (title) => save({ title }) }),
-        savedText("node-body", { value: node.body, label: "Add details", save: (body) => save({ body }) })),
-      h("select.node-priority", { "aria-label": `Priority of ${node.title}`, "data-priority": node.priority,
+        savedText("node-title", { value: node.title, label: tr("field.title"), required: true, save: (title) => save({ title }) }),
+        savedText("node-body", { value: node.body, label: tr("node.addDetails"), save: (body) => save({ body }) })),
+      h("select.node-priority", { "aria-label": tr("node.priorityOf", { title: node.title }), "data-priority": node.priority,
         onchange: async ({ target }) => {
           if (await attempt(() => save({ priority: target.value }))) target.dataset.priority = target.value;
           else target.value = node.priority;
         } },
-      NODE_PRIORITIES.map((priority) => h("option", { value: priority, selected: priority === node.priority }, priority))),
-      h("button.btn.btn-icon.btn-quiet.node-delete", { type: "button", "aria-label": `Delete ${node.title}`, onclick: () => confirmDelete(node) }, "✕"));
+      NODE_PRIORITIES.map((priority) => h("option", { value: priority, selected: priority === node.priority }, label("nodePriority", priority)))),
+      h("button.btn.btn-icon.btn-quiet.node-delete", { type: "button", "aria-label": tr("node.deleteNamed", { title: node.title }), onclick: () => confirmDelete(node) }, "✕"));
   }
 
-  const supersededPill = ({ supersededBy }) => h("span.badge.superseded", { title: "A later decision replaced this block." }, supersededBy ? `Superseded by ${supersededBy}` : "Superseded");
+  const supersededPill = ({ supersededBy }) => h("span.badge.superseded", { title: tr("node.supersededHint") }, supersededBy ? tr("node.supersededBy", { id: supersededBy }) : tr("node.superseded"));
 
   function confirmDelete(node) {
     const dialog = ctx.openDialog({
-      title: "Delete this block?",
+      title: tr("node.deleteTitle"),
       content: [h("p", null, node.title), h("div.form-actions", null,
-        h("button.btn", { type: "button", onclick: () => dialog.close() }, "Cancel"),
+        h("button.btn", { type: "button", onclick: () => dialog.close() }, tr("action.cancel")),
         h("button.btn.btn-danger", { type: "button", onclick: () => attempt(async () => {
           await api("DELETE", `/api/nodes/${seg(node.id)}`);
           dialog.close();
           await reload();
-        }) }, "Delete"))],
+        }) }, tr("action.delete")))],
     });
   }
 
@@ -371,7 +366,7 @@ export function createSpecsView(root, ctx) {
       await api("POST", `/api/specs/${seg(detail.spec.id)}/generate-issues`, {});
       await reload();
       const created = detail.linkedIssues.length - before;
-      ctx.toast(created > 0 ? `${created} ${created === 1 ? "issue" : "issues"} created` : "Every requirement already has an issue");
+      ctx.toast(created > 0 ? trn("specs.generated", created) : tr("specs.allGenerated"));
     });
     button.disabled = false;
   }
@@ -379,12 +374,12 @@ export function createSpecsView(root, ctx) {
   function renderRail() {
     const { linkedIssues } = detail;
     rail.replaceChildren(
-      h("h3", null, "Linked issues", h("span.count", null, String(linkedIssues.length))),
+      h("h3", null, tr("specs.linked"), h("span.count", null, String(linkedIssues.length))),
       linkedIssues.length
         ? h("ul.linked", null, linkedIssues.map((issue) => h("li", null, h("a", { href: `#/board/${seg(issue.id)}` },
           h("span.linked-top", null, h("span.mono.muted", null, issue.id), ctx.statusBadge(issue.status)),
           h("span", null, issue.title)))))
-        : h("p.muted", null, "None yet. Generate Issues creates one Todo issue per requirement."));
+        : h("p.muted", null, tr("specs.noLinked")));
   }
 
   /* ---------- Revisions: record what a discussion changed, and why ---------- */
@@ -393,19 +388,19 @@ export function createSpecsView(root, ctx) {
     const { spec, nodes } = detail;
     const editable = nodes.filter((node) => !node.immutable && !node.superseded);
     ctx.formDialog({
-      title: `Revise ${spec.title}`,
-      submitLabel: `Save as v${spec.version + 1}`,
+      title: tr("revise.title", { title: spec.title }),
+      submitLabel: tr("revise.submit", { version: spec.version + 1 }),
       fields: [
-        { name: "note", label: "What did the discussion change, and why?", type: "textarea", rows: 2, required: true },
-        { name: "title", label: "Title", required: true, value: proposal.title ?? spec.title },
-        { name: "northStar", label: "North Star", type: "textarea", rows: 2, required: true, value: proposal.northStar ?? spec.northStar },
-        { name: "nodeId", label: "Block to reword", type: "select", half: true, options: [{ value: "", label: "None" }, ...editable.map((node) => ({ value: node.id, label: node.title }))] },
-        { name: "nodeTitle", label: "New wording", half: true },
-        { name: "addKind", label: "Kind of new blocks", type: "select", half: true, options: KINDS.map(({ kind }) => kind), value: "Requirement" },
-        { name: "addTitles", label: "New blocks", type: "lines", half: true, hint: "One per line." },
+        { name: "note", label: tr("revise.note"), type: "textarea", rows: 2, required: true },
+        { name: "title", label: tr("field.title"), required: true, value: proposal.title ?? spec.title },
+        { name: "northStar", label: tr("field.northStar"), type: "textarea", rows: 2, required: true, value: proposal.northStar ?? spec.northStar },
+        { name: "nodeId", label: tr("revise.block"), type: "select", half: true, options: [{ value: "", label: tr("option.none") }, ...editable.map((node) => ({ value: node.id, label: node.title }))] },
+        { name: "nodeTitle", label: tr("revise.wording"), half: true },
+        { name: "addKind", label: tr("revise.kind"), type: "select", half: true, options: KINDS.map(({ kind }) => ({ value: kind, label: label("nodeKind", kind) })), value: "Requirement" },
+        { name: "addTitles", label: tr("revise.blocks"), type: "lines", half: true, hint: tr("revise.blocksHint") },
       ],
       onSubmit: async ({ note, title, northStar, nodeId, nodeTitle, addKind, addTitles }) => {
-        if (Boolean(nodeId) !== Boolean(nodeTitle)) throw new Error("To reword a block, choose the block and enter its new wording.");
+        if (Boolean(nodeId) !== Boolean(nodeTitle)) throw ctx.problem(tr("revise.incomplete"));
         await api("POST", `/api/specs/${seg(spec.id)}/revise`, {
           note, author: ctx.HUMAN,
           title: title === spec.title ? undefined : title,
@@ -415,7 +410,7 @@ export function createSpecsView(root, ctx) {
         });
         wantedId = spec.id;
         await Promise.all([load(spec.id), refresh()]);
-        ctx.toast("Revision recorded");
+        ctx.toast(tr("revise.done"));
       },
     });
   }
@@ -429,7 +424,7 @@ export function createSpecsView(root, ctx) {
     const now = new Map(detail.nodes.map((node) => [node.id, node]));
     return h("ul.plain.snapshot", null, value.nodes.map((old) => {
       const node = now.get(old.id) ?? old;
-      return h("li", null, h("span.muted", null, old.kind), h("span", null, old.title), node.superseded && supersededPill(node));
+      return h("li", null, h("span.muted", null, label("nodeKind", old.kind)), h("span", null, old.title), node.superseded && supersededPill(node));
     }));
   }
 
@@ -437,17 +432,17 @@ export function createSpecsView(root, ctx) {
     const revisions = [...detail.revisions].sort((a, b) => b.version - a.version);
     const superseded = detail.nodes.filter((node) => node.superseded);
     ctx.openDrawer({
-      title: "Version history",
+      title: tr("history.title"),
       content: [
-        h("div", null, h("button.btn.btn-primary", { type: "button", onclick: () => openRevise() }, "Record a discussion update")),
-        superseded.length > 0 && h("section", null, h("h3", null, "Superseded blocks"),
-          h("ul.plain.snapshot", null, superseded.map((node) => h("li", null, h("span.muted", null, node.kind), h("span", null, node.title), supersededPill(node))))),
+        h("div", null, h("button.btn.btn-primary", { type: "button", onclick: () => openRevise() }, tr("history.record"))),
+        superseded.length > 0 && h("section", null, h("h3", null, tr("history.superseded")),
+          h("ul.plain.snapshot", null, superseded.map((node) => h("li", null, h("span.muted", null, label("nodeKind", node.kind)), h("span", null, node.title), supersededPill(node))))),
         revisions.length
           ? h("ol.revisions", null, revisions.map((revision) => h("li", { "data-version": revision.version },
             h("div.revision-head", null, h("strong", null, `v${revision.version}`), h("span", null, revision.author), ctx.timeEl(revision.createdAt)),
             revision.note && h("p", null, revision.note),
-            h("details", null, h("summary", null, "Blocks in this version"), renderSnapshot(revision.snapshot)))))
-          : ctx.empty("No earlier versions", "A version is recorded each time the spec is revised."),
+            h("details", null, h("summary", null, tr("history.blocks")), renderSnapshot(revision.snapshot)))))
+          : ctx.empty(tr("history.empty"), tr("history.emptyHint")),
       ],
     });
   }

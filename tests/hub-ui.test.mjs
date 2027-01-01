@@ -15,7 +15,9 @@ import { createTempDir } from "../scripts/lib/tmp-cleanup.mjs";
 import { findChrome, layoutProblems, openBrowser, until } from "./support/chrome.mjs";
 
 const UI = fileURLToPath(new URL("../engine/src/hub/ui/", import.meta.url));
-const SCRIPTS = ["app.js", "specs.js", "board.js", "artifacts.js"];
+const LOCALES = ["en", "ko", "ja", "zh-CN", "zh-TW", "es", "fr", "de"];
+const SCRIPTS = ["app.js", "i18n.js", "specs.js", "board.js", "artifacts.js", ...LOCALES.map((code) => `locales/${code}.js`)];
+const dictionaries = Object.fromEntries(await Promise.all(LOCALES.map(async (code) => [code, (await import(`../engine/src/hub/ui/locales/${code}.js`)).default])));
 const ASSETS = ["index.html", "styles.css", ...SCRIPTS];
 const read = (name) => fs.readFileSync(path.join(UI, name), "utf8");
 const TOKEN = crypto.randomBytes(16).toString("hex");
@@ -24,7 +26,8 @@ const XSS = `<img src=x onerror="window.__xss=1"><script>window.__xss=1</script>
 /* ---------- 정적 검사 ---------- */
 
 test("정적 자산: 모두 있고 800줄 이하이며 구문이 맞다", () => {
-  assert.deepEqual(fs.readdirSync(UI).sort(), [...ASSETS].sort());
+  const files = fs.readdirSync(UI, { recursive: true }).map((name) => name.replaceAll("\\", "/")).filter((name) => name !== "locales");
+  assert.deepEqual(files.sort(), [...ASSETS].sort());
   for (const name of ASSETS) assert.ok(read(name).split("\n").length <= 800, name);
   for (const name of SCRIPTS) {
     const run = spawnSync(process.execPath, ["--input-type=module", "--check"], { input: read(name), encoding: "utf8" });
@@ -246,7 +249,7 @@ function createHub() {
           "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'",
         });
       }
-      const asset = url.pathname.match(/^\/assets\/([\w.]+)$/)?.[1];
+      const asset = url.pathname.match(/^\/assets\/([\w./-]+)$/)?.[1];
       if (asset && ASSETS.includes(asset)) return send(200, asset.endsWith(".css") ? "text/css" : "text/javascript", read(asset));
       if (url.pathname === "/api/events/stream") {
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
@@ -333,12 +336,15 @@ function seed(hub) {
 /* ---------- 브라우저 시험 ---------- */
 
 /** 시나리오마다 서버와 Chrome 을 따로 띄워 함께 돌린다. 끝나면 토큰·주입·콘솔 오류를 똑같이 확인한다. */
-const scenario = (name, run) => test(name, { timeout: 120_000 }, async (t) => {
+const scenario = (name, run, { readOnly = false } = {}) => test(name, { timeout: 120_000 }, async (t) => {
   const hub = createHub();
   const seeded = seed(hub);
   hub.server.listen(0, "127.0.0.1");
   await once(hub.server, "listening");
-  const page = await openBrowser(`http://127.0.0.1:${hub.server.address().port}/`);
+  // 화면 언어는 브라우저를 따르므로, 시험하는 PC 의 언어와 상관없이 영어로 연다.
+  const page = await openBrowser("about:blank");
+  await page.send("Emulation.setUserAgentOverride", { userAgent: await page.evaluate(() => navigator.userAgent), acceptLanguage: "en-US" });
+  await page.send("Page.navigate", { url: `http://127.0.0.1:${hub.server.address().port}/` });
   t.after(async () => {
     await page.close();
     hub.server.closeAllConnections();
@@ -350,7 +356,7 @@ const scenario = (name, run) => test(name, { timeout: 120_000 }, async (t) => {
   const expectedRefusals = [];
   await page.see("#live", "Live");
   await run({ t, hub, page, sent, clean, visit, expectedRefusals, ...seeded });
-  assert.ok(hub.requests.length > 0);
+  assert.equal(hub.requests.length === 0, readOnly, "보기만 하는 시나리오만 변경 요청이 없다");
   assert.deepEqual(hub.requests.filter((item) => item.token !== TOKEN), [], "모든 변경 요청에 토큰이 있다");
   assert.equal(await page.evaluate(() => window.__xss), undefined, "주입한 스크립트가 실행되지 않았다");
   assert.deepEqual(page.errors.filter((text) => !expectedRefusals.some((part) => /\b4(09|22)\b/.test(text) && text.includes(part))), [], "콘솔 오류");
@@ -636,6 +642,72 @@ scenario("산출물 화면", async ({ t, hub, page, sent, clean }) => {
     assert.deepEqual(sent("POST", "/artifacts").body, { title: "notes.md", mimeType: "text/markdown", contentBase64: fs.readFileSync(file, "base64"), createdBy: "human" });
   });
 });
+
+const chooseLanguage = (page, code) => page.evaluate((value) => { const el = document.getElementById("hub-lang-select"); el.value = value; el.dispatchEvent(new Event("change")); }, code);
+
+scenario("언어 바꾸기", async ({ t, page, visit, expectedRefusals }) => {
+  await t.test("언어를 바꿔도 쓰던 글·열린 서랍·고른 보기가 남는다", async () => {
+    assert.equal(await page.evaluate(() => document.documentElement.lang), "en", "브라우저 언어를 따른다");
+    await visit("#/board/HUB-1");
+    await page.see(".issue-title", "Make checkout resumable");
+    await page.click('[data-form="constraint"] summary');
+    await page.fill('[data-form="constraint"] [name="title"]', "Half-typed rule");
+    await chooseLanguage(page, "ko");
+    await page.see(".issue-actions button", dictionaries.ko["brief.compile"]);
+    await page.see("#live", dictionaries.ko["live.live"]);
+    assert.deepEqual(await page.evaluate(() => [document.documentElement.lang, localStorage.getItem("dotskills.hub.lang"), document.querySelector('[data-form="constraint"] [name="title"]').value]), ["ko", "ko", "Half-typed rule"]);
+    await page.key("Escape");
+    expectedRefusals.push("/api/issues/HUB-3");
+    await visit("#/board/HUB-3");
+    await page.click(".transitions button", dictionaries.ko["status.R2Pass"]);
+    await page.see(".banner", dictionaries.ko["error.proof_required"]);
+    await page.click('[data-form="constraint"] summary');
+    await page.fill('[data-form="constraint"] [name="title"]', "Reuse the key");
+    await page.fill('[data-form="constraint"] [name="body"]', "Charged twice.");
+    await page.click('[data-form="constraint"] button[type=submit]');
+    await page.see(".toast", dictionaries.ko["constraint.done"]);
+    await page.send("Page.reload");
+    await page.see("#new-spec", dictionaries.ko["action.newSpec"]);
+    assert.equal(await page.evaluate(() => document.getElementById("hub-lang-select").value), "ko", "고른 언어를 기억한다");
+  });
+});
+
+// 언어마다 모든 화면을 세 너비로 그리므로 반씩 나누어 함께 돌린다.
+for (const codes of [LOCALES.slice(0, 4), LOCALES.slice(4)]) scenario(`언어별 화면: ${codes.join(", ")}`, async ({ t, page, clean, visit }) => {
+  await t.test("모든 화면에 번역이 나오고 넘치거나 겹치지 않는다", async () => {
+    for (const code of codes) {
+      const words = dictionaries[code];
+      await page.resize(1440, 900);
+      await chooseLanguage(page, code);
+      await page.see("#new-spec", words["action.newSpec"]);
+      await visit("#/specs/SPEC-1");
+      await page.see(".node-group h3", words["nodeGroup.Requirement"]);
+      await page.click(".history");
+      await page.see("#drawer-title", words["history.title"]);
+      await clean(`${code} 이력`);
+      await page.key("Escape");
+      await page.click("#new-issue");
+      await page.see("dialog h2", words["action.newIssue"]);
+      await clean(`${code} 새 이슈`);
+      await page.key("Escape");
+      await visit("#/board/HUB-1");
+      await page.see(".block h3", words["issue.boundaries"]);
+      await clean(`${code} 이슈 서랍`);
+      await page.key("Escape");
+      for (const [view, selector, key] of [["specs", ".rail h3", "specs.linked"], ["board", ".column h3", "status.R1Review"], ["artifacts", ".gallery-bar button", "artifacts.upload"]]) {
+        await visit(`#/${view}`);
+        await page.see(selector, words[key]);
+        for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]]) {
+          await page.resize(width, height);
+          await sleep(60);
+          await clean(`${code} ${view} ${width}px`);
+          await page.shot(`lang-${code}-${view}-${width}.png`);
+        }
+        await page.resize(1440, 900);
+      }
+    }
+  });
+}, { readOnly: true });
 
 scenario("단축키와 좁은 화면", async ({ t, page, sent, clean, visit }) => {
   await t.test("단축키, 어두운 화면, 좁은 화면", async () => {

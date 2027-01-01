@@ -1,16 +1,17 @@
 // Artifacts: a filterable gallery on the left and an isolated preview on the right.
+import { label, tr } from "./i18n.js";
 
 const VIEWPORTS = [
-  { name: "Desktop", width: 1280 },
-  { name: "Tablet", width: 768 },
-  { name: "Mobile", width: 390 },
+  { name: "desktop", width: 1280 },
+  { name: "tablet", width: 768 },
+  { name: "mobile", width: 390 },
 ];
 const TEXT_PREVIEW_LIMIT = 512 * 1024;
 const MIME_BY_EXTENSION = {
   html: "text/html", htm: "text/html", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp",
   json: "application/json", txt: "text/plain", log: "text/plain", md: "text/markdown",
 };
-const TYPES = [["all", "All"], ["page", "Pages"], ["image", "Images"], ["text", "Reports"]];
+const TYPES = ["all", "page", "image", "text"];
 
 /** Pages and SVG can carry scripts, so they are only ever shown inside the sandboxed frame. */
 function typeOf({ mimeType }) {
@@ -27,7 +28,7 @@ function readBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(",") + 1));
-    reader.onerror = () => reject(new Error("The file could not be read."));
+    reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
 }
@@ -43,23 +44,23 @@ export function createArtifactsView(root, ctx) {
   let viewport = VIEWPORTS[0];
   let fitFrame = () => {};
 
-  const gallery = h("ul.gallery", { "aria-label": "Artifact gallery" });
-  const preview = h("section.preview", { "aria-label": "Preview" });
-  const ownerSelect = (label) => h("select", { "aria-label": label, onchange: () => renderGallery() });
-  const issueFilter = ownerSelect("Filter by issue");
-  const specFilter = ownerSelect("Filter by spec");
-  const typeButtons = TYPES.map(([value, label]) => h("button", { type: "button", "aria-pressed": String(value === type), onclick: (event) => {
+  const gallery = h("ul.gallery", { "aria-label": tr("artifacts.gallery") });
+  const preview = h("section.preview", { "aria-label": tr("artifacts.preview") });
+  const ownerSelect = (name) => h("select", { "aria-label": name, onchange: () => renderGallery() });
+  const issueFilter = ownerSelect(tr("artifacts.byIssue"));
+  const specFilter = ownerSelect(tr("artifacts.bySpec"));
+  const typeButtons = TYPES.map((value) => h("button", { type: "button", "aria-pressed": String(value === type), onclick: (event) => {
     type = value;
     for (const button of typeButtons) button.setAttribute("aria-pressed", String(button === event.currentTarget));
     renderGallery();
-  } }, label));
+  } }, label("artifactType", value)));
 
   root.append(
     h("div.gallery-pane", null,
       h("div.gallery-bar", null,
-        h("input.search", { type: "search", placeholder: "Search artifacts", "aria-label": "Search artifacts", oninput: (event) => { search = event.target.value.toLowerCase(); renderGallery(); } }),
-        h("button.btn.btn-primary", { type: "button", onclick: () => attempt(upload) }, "Upload"),
-        h("div.segmented", { role: "group", "aria-label": "Artifact type" }, typeButtons),
+        h("input.search", { type: "search", placeholder: tr("artifacts.search"), "aria-label": tr("artifacts.search"), oninput: (event) => { search = event.target.value.toLowerCase(); renderGallery(); } }),
+        h("button.btn.btn-primary", { type: "button", onclick: () => attempt(upload) }, tr("artifacts.upload")),
+        h("div.segmented", { role: "group", "aria-label": tr("artifacts.type") }, typeButtons),
         h("div.gallery-selects", null, issueFilter, specFilter)),
       gallery),
     preview);
@@ -76,7 +77,7 @@ export function createArtifactsView(root, ctx) {
   }
 
   async function refresh() {
-    const [list, issueOptions, specOptions] = await Promise.all([api("GET", "/api/artifacts"), ctx.issueOptions("All issues"), ctx.specOptions("All specs")]);
+    const [list, issueOptions, specOptions] = await Promise.all([api("GET", "/api/artifacts"), ctx.issueOptions(tr("option.allIssues")), ctx.specOptions(tr("option.allSpecs"))]);
     artifacts = pick(list, "artifacts");
     setOptions(issueFilter, issueOptions);
     setOptions(specFilter, specOptions);
@@ -93,8 +94,8 @@ export function createArtifactsView(root, ctx) {
         ? h("img", { src: rawUrl(artifact), alt: "", loading: "lazy" })
         : h("span.tile-format", null, fileLabel(artifact))),
       h("span.tile-title", null, artifact.title),
-      h("span.tile-meta", null, h("span.mono", null, artifact.issueId ?? "No issue"), h("span", null, ctx.formatBytes(artifact.sizeBytes)))))));
-    if (!shown.length) gallery.append(h("li.list-empty", null, artifacts.length ? "No artifact matches these filters." : "No artifacts yet. Upload a mockup, an image or a report."));
+      h("span.tile-meta", null, h("span.mono", null, artifact.issueId ?? tr("option.noIssue")), h("span", null, ctx.formatBytes(artifact.sizeBytes)))))));
+    if (!shown.length) gallery.append(h("li.list-empty", null, artifacts.length ? tr("artifacts.noMatch") : tr("artifacts.none")));
   }
 
   async function show(id) {
@@ -108,8 +109,8 @@ export function createArtifactsView(root, ctx) {
     shownId = undefined;
     fitFrame = () => {};
     preview.replaceChildren(openId
-      ? ctx.empty("This artifact does not exist", `Nothing is stored under ${openId}.`)
-      : ctx.empty("Nothing to preview", "Uploaded pages open here in an isolated frame."));
+      ? ctx.empty(tr("artifacts.missing"), tr("artifacts.missingHint", { id: openId }))
+      : ctx.empty(tr("artifacts.empty"), tr("artifacts.emptyHint")));
   }
 
   /* ---------- Preview ---------- */
@@ -123,24 +124,24 @@ export function createArtifactsView(root, ctx) {
     preview.replaceChildren(
       h("header.preview-head", null,
         h("h2", null, artifact.title),
-        kind === "page" && h("div.segmented", { role: "group", "aria-label": "Viewport" }, viewportButtons()),
-        h("a.btn", { href: rawUrl(artifact), download: artifact.title }, "Download")),
+        kind === "page" && h("div.segmented", { role: "group", "aria-label": tr("artifacts.viewport") }, viewportButtons()),
+        h("a.btn", { href: rawUrl(artifact), download: artifact.title }, tr("artifacts.download"))),
       body,
       h("dl.preview-meta", null, [
-        ["SHA-256", h("span.hash", null, h("code", null, artifact.sha256), h("button.btn.btn-quiet", { type: "button", onclick: () => ctx.copyText(artifact.sha256) }, "Copy"))],
-        ["Size", ctx.formatBytes(artifact.sizeBytes)],
-        ["Type", artifact.mimeType],
-        ["Added", h("span", null, artifact.createdBy ? `${artifact.createdBy}, ` : "", ctx.timeEl(artifact.createdAt))],
-        ["Linked to", h("span.chips", null,
+        ["SHA-256", h("span.hash", null, h("code", null, artifact.sha256), h("button.btn.btn-quiet", { type: "button", onclick: () => ctx.copyText(artifact.sha256) }, tr("action.copy")))],
+        [tr("artifacts.size"), ctx.formatBytes(artifact.sizeBytes)],
+        [tr("artifacts.mime"), artifact.mimeType],
+        [tr("artifacts.added"), h("span", null, artifact.createdBy ? `${artifact.createdBy}, ` : "", ctx.timeEl(artifact.createdAt))],
+        [tr("artifacts.linkedTo"), h("span.chips", null,
           artifact.issueId && h("a", { href: `#/board/${seg(artifact.issueId)}` }, artifact.issueId),
-          artifact.specId && h("a", { href: `#/specs/${seg(artifact.specId)}` }, "Spec"),
-          !artifact.issueId && !artifact.specId && "Nothing")],
-      ].map(([label, value]) => h("div", null, h("dt", null, label), h("dd", null, value)))));
+          artifact.specId && h("a", { href: `#/specs/${seg(artifact.specId)}` }, tr("field.spec")),
+          !artifact.issueId && !artifact.specId && tr("artifacts.linkedNone"))],
+      ].map(([name, value]) => h("div", null, h("dt", null, name), h("dd", null, value)))));
     switch (kind) {
       case "page": return renderFrame(artifact, body);
       case "image": return body.append(h("img", { src: rawUrl(artifact), alt: artifact.title }));
       case "text": return renderText(artifact, body);
-      default: return body.append(ctx.empty("No preview for this type", "Download the file to open it."));
+      default: return body.append(ctx.empty(tr("artifacts.noPreview"), tr("artifacts.noPreviewHint")));
     }
   }
 
@@ -149,13 +150,13 @@ export function createArtifactsView(root, ctx) {
       viewport = item;
       for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.width === String(item.width)));
       fitFrame();
-    }, "data-width": item.width }, `${item.name} ${item.width}px`));
+    }, "data-width": item.width }, label("viewport", item.name), ` ${item.width}px`));
     return buttons;
   };
 
   function renderFrame(artifact, body) {
     // No allow-same-origin: the page gets an opaque origin and cannot read the token or call the API.
-    const frame = h("iframe", { sandbox: "allow-scripts", referrerpolicy: "no-referrer", title: `Preview of ${artifact.title}`, src: rawUrl(artifact) });
+    const frame = h("iframe", { sandbox: "allow-scripts", referrerpolicy: "no-referrer", title: tr("artifacts.frame", { title: artifact.title }), src: rawUrl(artifact) });
     const box = h("div.frame-box", null, frame);
     body.append(box);
     fitFrame = () => {
@@ -170,10 +171,10 @@ export function createArtifactsView(root, ctx) {
   }
 
   async function renderText(artifact, body) {
-    if (artifact.sizeBytes > TEXT_PREVIEW_LIMIT) return body.append(ctx.empty("This report is too long to preview", "Download it to read the whole file."));
+    if (artifact.sizeBytes > TEXT_PREVIEW_LIMIT) return body.append(ctx.empty(tr("artifacts.tooLong"), tr("artifacts.tooLongHint")));
     const response = await fetch(rawUrl(artifact));
     if (shownId !== artifact.id) return;
-    if (!response.ok) return body.append(ctx.empty("This report could not be loaded", `The hub answered HTTP ${response.status}.`));
+    if (!response.ok) return body.append(ctx.empty(tr("artifacts.loadFailed"), tr("artifacts.loadFailedHint", { status: response.status })));
     let text = await response.text();
     if (artifact.mimeType.startsWith("application/json")) {
       try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* show it as it was stored */ }
@@ -184,21 +185,22 @@ export function createArtifactsView(root, ctx) {
   /* ---------- Upload ---------- */
 
   async function upload() {
-    const [issueOptions, specOptions] = await Promise.all([ctx.issueOptions("No issue"), ctx.specOptions("No spec")]);
+    const [issueOptions, specOptions] = await Promise.all([ctx.issueOptions(tr("option.noIssue")), ctx.specOptions(tr("option.noSpec"))]);
     ctx.formDialog({
-      title: "Upload artifact",
-      submitLabel: "Upload",
+      title: tr("artifacts.uploadTitle"),
+      submitLabel: tr("artifacts.upload"),
       fields: [
-        { name: "file", label: "File", type: "file", required: true, accept: Object.keys(MIME_BY_EXTENSION).map((extension) => `.${extension}`).join(",") },
-        { name: "title", label: "Title", hint: "Uses the file name when left empty." },
-        { name: "issueId", label: "Issue", type: "select", options: issueOptions, value: issueFilter.value, half: true },
-        { name: "specId", label: "Spec", type: "select", options: specOptions, value: specFilter.value, half: true },
+        { name: "file", label: tr("artifacts.file"), type: "file", required: true, accept: Object.keys(MIME_BY_EXTENSION).map((extension) => `.${extension}`).join(",") },
+        { name: "title", label: tr("field.title"), hint: tr("artifacts.titleHint") },
+        { name: "issueId", label: tr("field.issue"), type: "select", options: issueOptions, value: issueFilter.value, half: true },
+        { name: "specId", label: tr("field.spec"), type: "select", options: specOptions, value: specFilter.value, half: true },
       ],
       onSubmit: async ({ file, title = file.name, ...owner }) => {
         const mimeType = MIME_BY_EXTENSION[file.name.split(".").pop().toLowerCase()];
-        if (!mimeType) throw new Error("Choose an HTML, SVG, PNG, JPEG, WebP, JSON, Markdown or text file.");
-        const artifact = pick(await api("POST", "/api/artifacts", { ...owner, title, mimeType, contentBase64: await readBase64(file), createdBy: ctx.HUMAN }), "artifact");
-        ctx.toast("Artifact uploaded");
+        if (!mimeType) throw ctx.problem(tr("artifacts.badType"));
+        const contentBase64 = await readBase64(file).catch(() => { throw ctx.problem(tr("artifacts.unreadable")); });
+        const artifact = pick(await api("POST", "/api/artifacts", { ...owner, title, mimeType, contentBase64, createdBy: ctx.HUMAN }), "artifact");
+        ctx.toast(tr("artifacts.uploaded"));
         ctx.go("artifacts", artifact.id);
       },
     });

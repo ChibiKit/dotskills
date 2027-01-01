@@ -1,5 +1,6 @@
 // Hub shell: DOM helper, API client, router, SSE connection, dialogs and drawer.
 // Views never import this file. They receive everything through `ctx`, so there is no import cycle.
+import { LOCALES, applyStaticI18n, label, locale, number, relabel, resolveInitialLocale, setLocale, setMessage, textNode, tr } from "./i18n.js";
 import { createSpecsView } from "./specs.js";
 import { createBoardView } from "./board.js";
 import { createArtifactsView } from "./artifacts.js";
@@ -24,8 +25,9 @@ const byId = (id) => document.getElementById(id);
 
 const FORBIDDEN_PROPS = new Set(["innerHTML", "outerHTML", "srcdoc", "style"]);
 
-/** Optional children are written as `condition && node`, so the empty results are dropped here. */
-const present = (children) => children.flat(3).filter((child) => child !== undefined && child !== null && child !== false);
+/** Optional children are written as `condition && node`, so the empty results are dropped here. A function is a message that follows the language. */
+const present = (children) => children.flat(3).filter((child) => child !== undefined && child !== null && child !== false)
+  .map((child) => (typeof child === "function" ? textNode(child) : child));
 const setChildren = (el, ...children) => el.replaceChildren(...present(children));
 
 /** h("div.card.is-open", { onclick, title }, "text", child, null) */
@@ -40,6 +42,7 @@ function h(selector, props, ...children) {
       if (typeof value !== "function") throw new Error(`h(): ${key} must be a function`);
       el.addEventListener(key.slice(2), value);
     } else if (key === "value") el.value = value;
+    else if (typeof value === "function") setMessage(el, key, value);
     else el.setAttribute(key, value === true ? "" : String(value));
   }
   el.append(...present(children));
@@ -50,12 +53,15 @@ const empty = (title, hint, action) => h("div.empty", null, h("p.empty-title", n
 
 /* ---------- API ---------- */
 
-class ApiError extends Error {
-  constructor(code, message) {
-    super(message);
+/** A failure worth showing. `detail` is a message or the server's own words; `code` is missing when the page itself found the problem. */
+class HubProblem extends Error {
+  constructor(detail, code) {
+    super(typeof detail === "function" ? detail() : detail);
+    this.detail = detail;
     this.code = code;
   }
 }
+const problem = (detail) => new HubProblem(detail);
 
 const csrfToken = document.querySelector('meta[name="dotskills-token"]').content;
 
@@ -67,11 +73,11 @@ async function api(method, url, body) {
   try {
     response = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   } catch {
-    throw new ApiError("network", "The hub server is not reachable. Check that it is still running.");
+    throw new HubProblem(tr("error.networkDetail"), "network");
   }
   const reply = await response.json().catch(() => null);
-  if (typeof reply?.ok !== "boolean") throw new ApiError("bad_response", `The hub sent an unreadable reply (HTTP ${response.status}).`);
-  if (!reply.ok) throw new ApiError(reply.error?.code ?? "unknown", reply.error?.message ?? "The request failed.");
+  if (typeof reply?.ok !== "boolean") throw new HubProblem(tr("error.replyDetail", { status: response.status }), "bad_response");
+  if (!reply.ok) throw new HubProblem(reply.error?.message ?? "", reply.error?.code ?? "unknown");
   return reply.data;
 }
 
@@ -81,25 +87,26 @@ const seg = encodeURIComponent;
 
 /* ---------- Formatting ---------- */
 
-const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "narrow" });
-
 function timeEl(value) {
   const date = new Date(typeof value === "number" && value < 1e12 ? value * 1000 : value);
   if (!value || Number.isNaN(date.getTime())) return h("span.time", null, value ? String(value) : "");
-  const seconds = (date.getTime() - Date.now()) / 1000;
-  const [unit, size] = [["day", 86400], ["hour", 3600], ["minute", 60]].find(([, n]) => Math.abs(seconds) >= n) ?? ["second", 1];
-  const text = unit === "second" ? "just now" : relative.format(Math.round(seconds / size), unit);
-  return h("time.time", { datetime: date.toISOString(), title: date.toLocaleString("en") }, text);
+  const text = () => {
+    const seconds = (date.getTime() - Date.now()) / 1000;
+    const [unit, size] = [["day", 86400], ["hour", 3600], ["minute", 60]].find(([, n]) => Math.abs(seconds) >= n) ?? [];
+    return unit ? new Intl.RelativeTimeFormat(locale(), { numeric: "auto", style: "narrow" }).format(Math.round(seconds / size), unit) : tr("time.now")();
+  };
+  return h("time.time", { datetime: date.toISOString(), title: () => date.toLocaleString(locale()) }, text);
 }
 
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes)) return "";
   if (bytes < 1024) return `${bytes} B`;
-  return bytes < 1024 ** 2 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  const [unit, size] = bytes < 1024 ** 2 ? ["KB", 1024] : ["MB", 1024 ** 2];
+  const amount = number(bytes / size, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return () => `${amount()} ${unit}`;
 }
 
-const STATUS_LABEL = { InProgress: "In progress", R1Review: "R1 review", R1Fix: "R1 fix", R2Pass: "R2 pass" };
-const statusLabel = (status) => STATUS_LABEL[status] ?? status;
+const statusLabel = (status) => label("status", status);
 const statusBadge = (status) => h("span.badge.status", { "data-status": status }, statusLabel(status));
 
 /* ---------- Toasts: one confirmation at a time, while errors stay until they expire ---------- */
@@ -111,7 +118,9 @@ function toast(message, tone = "ok") {
   setTimeout(() => item.remove(), tone === "error" ? 8000 : 3500);
 }
 
-const errorText = (error) => (error instanceof ApiError ? `${error.message} (${error.code})` : error.message);
+const errorText = (error) => (error.code && error instanceof HubProblem
+  ? tr("error.format", { title: label("error", error.code), detail: error.detail, code: error.code })
+  : error.detail ?? error.message);
 
 /** Runs an action, reports its failure, and tells the caller whether it worked. */
 async function attempt(action) {
@@ -127,9 +136,9 @@ async function attempt(action) {
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
-    toast("Copied");
+    toast(tr("app.copied"));
   } catch {
-    toast("The browser blocked clipboard access. Select the text and copy it manually.", "error");
+    toast(tr("app.copyBlocked"), "error");
   }
 }
 
@@ -178,7 +187,7 @@ function buildForm({ fields, submitLabel, onSubmit }) {
       try {
         await onSubmit(read(), form);
       } catch (failure) {
-        error.textContent = errorText(failure);
+        setChildren(error, errorText(failure));
         error.hidden = false;
       } finally {
         submit.disabled = false;
@@ -186,7 +195,7 @@ function buildForm({ fields, submitLabel, onSubmit }) {
     },
   },
   h("div.form-grid", null, fields.map((field) => h(field.half ? "label.field.half" : "label.field", null,
-    h("span.field-label", null, field.label, !field.required && h("span.optional", null, " optional")),
+    h("span.field-label", null, field.label, !field.required && h("span.optional", null, " ", tr("form.optional"))),
     controls.get(field),
     field.hint && h("span.hint", null, field.hint)))),
   error,
@@ -197,7 +206,7 @@ function buildForm({ fields, submitLabel, onSubmit }) {
 function openDialog({ title, content, wide = false }) {
   const dialog = h(wide ? "dialog.dialog.wide" : "dialog.dialog", { "aria-label": title, onclose: () => dialog.remove() },
     h("header.dialog-head", null, h("h2", null, title),
-      h("button.btn.btn-icon.btn-quiet", { type: "button", "aria-label": "Close", onclick: () => dialog.close() }, "✕")),
+      h("button.btn.btn-icon.btn-quiet", { type: "button", "aria-label": tr("action.close"), onclick: () => dialog.close() }, "✕")),
     h("div.dialog-body", null, content));
   document.body.append(dialog);
   dialog.showModal();
@@ -222,7 +231,7 @@ function openDrawer({ title, content, onClose }) {
   drawerState = { returnTo, onClose, hash: location.hash };
   drawer.replaceChildren(
     h("header.drawer-head", null, h("div.drawer-title", { id: "drawer-title" }, title),
-      h("button.btn.btn-icon.btn-quiet", { type: "button", "aria-label": "Close panel", onclick: () => closeDrawer() }, "✕")),
+      h("button.btn.btn-icon.btn-quiet", { type: "button", "aria-label": tr("action.closePanel"), onclick: () => closeDrawer() }, "✕")),
     h("div.drawer-body", null, content));
   drawer.hidden = false;
   drawer.focus({ preventScroll: true });
@@ -253,25 +262,25 @@ async function issueOptions(emptyLabel) {
 
 /** Fields shared by "New issue" and "Edit boundaries". */
 const boundaryFields = (issue = {}, keepEmpty = false) => [
-  { name: "owns", label: "Owns", type: "lines", value: issue.owns, keepEmpty, half: true, hint: "Files this issue may change, one per line." },
-  { name: "reads", label: "Reads", type: "lines", value: issue.reads, keepEmpty, half: true, hint: "Files it may only read." },
-  { name: "needs", label: "Needs", type: "lines", value: issue.needs, keepEmpty, half: true, hint: "Issue IDs that must finish first." },
-  { name: "fails", label: "Fails", type: "lines", value: issue.fails, keepEmpty, half: true, hint: "Known ways this can go wrong." },
-  { name: "verifyCmd", label: "Verify command", value: issue.verifyCmd, keepEmpty },
+  { name: "owns", label: tr("issue.owns"), type: "lines", value: issue.owns, keepEmpty, half: true, hint: tr("issue.ownsHint") },
+  { name: "reads", label: tr("issue.reads"), type: "lines", value: issue.reads, keepEmpty, half: true, hint: tr("issue.readsHint") },
+  { name: "needs", label: tr("issue.needs"), type: "lines", value: issue.needs, keepEmpty, half: true, hint: tr("issue.needsHint") },
+  { name: "fails", label: tr("issue.fails"), type: "lines", value: issue.fails, keepEmpty, half: true, hint: tr("issue.failsHint") },
+  { name: "verifyCmd", label: tr("issue.verify"), value: issue.verifyCmd, keepEmpty },
 ];
 
 const newIssue = () => attempt(async () => {
-  const [specs, parents] = await Promise.all([specOptions("No spec"), issueOptions("No parent")]);
+  const [specs, parents] = await Promise.all([specOptions(tr("option.noSpec")), issueOptions(tr("option.noParent"))]);
   formDialog({
-    title: "New issue",
-    submitLabel: "Create issue",
+    title: tr("action.newIssue"),
+    submitLabel: tr("issue.create"),
     fields: [
-      { name: "title", label: "Title", required: true },
-      { name: "goal", label: "Goal", type: "textarea", rows: 2, required: true },
-      { name: "specId", label: "Spec", type: "select", options: specs, half: true },
-      { name: "parentId", label: "Parent", type: "select", options: parents, half: true },
-      { name: "priority", label: "Priority", type: "select", options: PRIORITIES, value: "p2", half: true },
-      { name: "assignee", label: "Assignee", half: true },
+      { name: "title", label: tr("field.title"), required: true },
+      { name: "goal", label: tr("field.goal"), type: "textarea", rows: 2, required: true },
+      { name: "specId", label: tr("field.spec"), type: "select", options: specs, half: true },
+      { name: "parentId", label: tr("field.parent"), type: "select", options: parents, half: true },
+      { name: "priority", label: tr("field.priority"), type: "select", options: PRIORITIES, value: "p2", half: true },
+      { name: "assignee", label: tr("field.assignee"), half: true },
       ...boundaryFields(),
     ],
     onSubmit: async (values) => {
@@ -312,7 +321,7 @@ const live = { lastSeq: 0, source: null, retryMs: RETRY_MIN_MS, recent: [], catc
 function setLive(state) {
   const badge = byId("live");
   badge.dataset.state = state;
-  badge.textContent = state === "live" ? "Live" : "Reconnecting";
+  setChildren(badge, label("live", state));
 }
 
 function accept(event) {
@@ -367,7 +376,7 @@ function retry() {
 
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  byId("theme").setAttribute("aria-label", `Switch to ${theme === "dark" ? "light" : "dark"} theme`);
+  setMessage(byId("theme"), "aria-label", theme === "dark" ? tr("app.themeLight") : tr("app.themeDark"));
   try { localStorage.setItem("hub-theme", theme); } catch { /* storage can be disabled; the toggle still works */ }
 }
 
@@ -378,21 +387,21 @@ function savedTheme() {
 const toggleTheme = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 
 const SHORTCUTS = [
-  ["1", "Specs", () => go("specs")],
-  ["2", "Board & Live", () => go("board")],
-  ["3", "Artifacts", () => go("artifacts")],
-  ["s", "New spec", () => views.specs.newSpec()],
-  ["n", "New issue", newIssue],
-  ["/", "Search the current view", () => document.querySelector(".view:not([hidden]) input[type=search]")?.focus()],
-  ["t", "Toggle theme", toggleTheme],
-  ["?", "Show shortcuts", showHelp],
+  ["1", tr("tab.specs"), () => go("specs")],
+  ["2", tr("tab.board"), () => go("board")],
+  ["3", tr("tab.artifacts"), () => go("artifacts")],
+  ["s", tr("action.newSpec"), () => views.specs.newSpec()],
+  ["n", tr("action.newIssue"), newIssue],
+  ["/", tr("shortcuts.search"), () => document.querySelector(".view:not([hidden]) input[type=search]")?.focus()],
+  ["t", tr("shortcuts.theme"), toggleTheme],
+  ["?", tr("shortcuts.help"), showHelp],
 ];
 
 function showHelp() {
   openDialog({
-    title: "Keyboard shortcuts",
-    content: h("dl.shortcuts", null, [...SHORTCUTS, ["Esc", "Close panel or dialog"]].map(([key, label]) =>
-      h("div", null, h("dt", null, h("kbd", null, key)), h("dd", null, label)))),
+    title: tr("shortcuts.title"),
+    content: h("dl.shortcuts", null, [...SHORTCUTS, ["Esc", tr("shortcuts.close")]].map(([key, text]) =>
+      h("div", null, h("dt", null, h("kbd", null, key)), h("dd", null, text)))),
   });
 }
 
@@ -407,15 +416,31 @@ function onKeydown(event) {
   }
 }
 
+/* ---------- Language ---------- */
+
+const languageSelect = byId("hub-lang-select");
+
+async function changeLanguage() {
+  await attempt(() => setLocale(languageSelect.value).catch(() => { throw problem(tr("error.language")); }));
+  languageSelect.value = locale();
+}
+
 /* ---------- Boot ---------- */
 
 const ctx = {
-  HUMAN, h, setChildren, empty, api, pick, seg, go, attempt, toast, errorText, copyText,
+  HUMAN, h, setChildren, empty, api, pick, seg, go, attempt, toast, problem, errorText, copyText,
   buildForm, formDialog, openDialog, openDrawer, closeDrawer, boundaryFields, specOptions, issueOptions, newIssue,
   timeEl, formatBytes, statusLabel, statusBadge,
   recentEvents: () => live.recent,
 };
 
+// English is built in, so a language file that fails to load still leaves a working page.
+await setLocale(resolveInitialLocale()).catch(() => {});
+applyStaticI18n(document);
+languageSelect.append(...LOCALES.map(([value, name]) => h("option", { value, lang: value }, name)));
+languageSelect.value = locale();
+languageSelect.addEventListener("change", changeLanguage);
+window.addEventListener("hub:locale-changed", () => relabel(document));
 setTheme(savedTheme());
 views.specs = createSpecsView(byId("view-specs"), ctx);
 views.board = createBoardView(byId("view-board"), ctx);

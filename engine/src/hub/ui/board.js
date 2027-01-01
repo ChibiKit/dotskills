@@ -1,29 +1,10 @@
 // Board & Live: Kanban or hierarchy on the left, the live agent feed on the right, issue details in a drawer.
+import { label, number, tr, trn } from "./i18n.js";
 
 const COLUMNS = ["Todo", "InProgress", "R1Review", "R1Fix", "R2Pass", "Done"];
 const STAGES = ["R1Pass", "R1Fail", "R2Pass", "R2Fail", "DoneProof"];
 const CLOSED = new Set(["Done", "Canceled"]);
 const FEED_SHOWN = 80;
-const EVENT_LABEL = {
-  "claim.acquired": "claimed files",
-  "claim.released": "released files",
-  "claim.conflict": "hit a file conflict",
-  "stamp.recorded": "recorded a stamp",
-  "artifact.added": "added an artifact",
-  "constraint.added": "added a constraint",
-  "agent.log": "logged",
-  checkpoint: "saved a checkpoint",
-  "issue.created": "created an issue",
-  "issue.updated": "updated an issue",
-  "issue.status": "moved an issue",
-  "spec.created": "created a spec",
-  "spec.proposed": "proposed a spec",
-  "spec.updated": "updated a spec",
-  "spec.approved": "approved a spec",
-  "spec.revised": "revised a spec",
-  "conflict.detected": "found a rule conflict",
-  "conflict.resolved": "resolved a rule conflict",
-};
 
 const byNewest = (a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0);
 
@@ -39,23 +20,23 @@ export function createBoardView(root, ctx) {
   const conflicts = new Map(); // issue id -> the claim.conflict event that is still unresolved
 
   const stage = h("div.stage");
-  const feed = h("ol.feed", { "aria-label": "Live activity", tabindex: "0" });
+  const feed = h("ol.feed", { "aria-label": tr("board.activity"), tabindex: "0" });
   const counts = h("span.muted", { role: "status" });
-  const modeButtons = [["kanban", "Kanban"], ["tree", "Hierarchy"]].map(([value, label]) =>
+  const modeButtons = ["kanban", "tree"].map((value) =>
     h("button", { type: "button", "aria-pressed": String(value === mode), onclick: (event) => {
       mode = value;
       for (const button of modeButtons) button.setAttribute("aria-pressed", String(button === event.currentTarget));
       render();
-    } }, label));
+    } }, label("board", value)));
 
   root.append(
     h("div.board-main", null,
       h("div.board-bar", null,
-        h("div.segmented", { role: "group", "aria-label": "Board layout" }, modeButtons),
-        h("input.search", { type: "search", placeholder: "Filter by title, ID, agent or file", "aria-label": "Filter issues", oninput: (event) => { filter = event.target.value.toLowerCase(); render(); } }),
+        h("div.segmented", { role: "group", "aria-label": tr("board.layout") }, modeButtons),
+        h("input.search", { type: "search", placeholder: tr("board.filter"), "aria-label": tr("board.filterLabel"), oninput: (event) => { filter = event.target.value.toLowerCase(); render(); } }),
         counts),
       stage),
-    h("aside.feed-panel", null, h("h2", null, "Live activity"), feed));
+    h("aside.feed-panel", null, h("h2", null, tr("board.activity")), feed));
 
   /* ---------- Data ---------- */
 
@@ -83,9 +64,10 @@ export function createBoardView(root, ctx) {
     const focused = document.activeElement?.closest?.("[data-issue]")?.dataset.issue;
     const shown = visibleIssues();
     const canceled = issues.filter((issue) => issue.status === "Canceled").length;
-    counts.textContent = `${shown.length} of ${issues.length} issues${canceled && mode === "kanban" ? `, ${canceled} canceled (see Hierarchy)` : ""}`;
+    ctx.setChildren(counts, tr("board.count", { shown: number(shown.length), total: number(issues.length) }),
+      canceled > 0 && mode === "kanban" && [" · ", tr("board.canceled", { count: number(canceled) })]);
     if (!issues.length) {
-      stage.replaceChildren(ctx.empty("No issues yet", "Generate them from a spec, or create one here.", h("button.btn.btn-primary", { type: "button", onclick: ctx.newIssue }, "New issue")));
+      stage.replaceChildren(ctx.empty(tr("board.empty"), tr("board.emptyHint"), h("button.btn.btn-primary", { type: "button", onclick: ctx.newIssue }, tr("action.newIssue"))));
       return;
     }
     const scroll = stage.scrollLeft;
@@ -99,9 +81,9 @@ export function createBoardView(root, ctx) {
   /** Latest verdict per review round, e.g. R1 pass. */
   function stampBadges(stamps = []) {
     const sorted = [...stamps].sort(byNewest);
-    return [["R1", "R1"], ["R2", "R2"], ["DoneProof", "Proof"]].map(([prefix, label]) => {
-      const stamp = sorted.find((item) => item.stage.startsWith(prefix));
-      return stamp && h("span.badge.stamp", { "data-verdict": stamp.verdict }, `${label} ${stamp.verdict}`);
+    return ["R1", "R2", "DoneProof"].map((round) => {
+      const stamp = sorted.find((item) => item.stage.startsWith(round));
+      return stamp && h("span.badge.stamp", { "data-verdict": stamp.verdict }, label("stampRound", round), " ", label("verdict", stamp.verdict));
     });
   }
 
@@ -112,7 +94,7 @@ export function createBoardView(root, ctx) {
     const clash = conflictOf(issue)?.payload?.conflicting_pattern;
     const chips = patterns.slice(0, limit).map((pattern) => h("span.chip", {
       "data-claimed": claimed.has(pattern) ? "true" : undefined, "data-conflict": pattern === clash ? "true" : undefined,
-      title: claimed.has(pattern) ? `${pattern}, claimed by ${claimed.get(pattern)}` : `${pattern}, not claimed`,
+      title: claimed.has(pattern) ? tr("board.claimedBy", { pattern, agent: claimed.get(pattern) }) : tr("board.notClaimed", { pattern }),
     }, h("bdi", null, pattern)));
     if (patterns.length > limit) chips.push(h("span.chip.more", null, `+${patterns.length - limit}`));
     return chips;
@@ -149,12 +131,12 @@ export function createBoardView(root, ctx) {
     },
     h("span.card-top", null, h("span.mono.muted", null, issue.id), priorityBadge(issue)),
     h("span.card-title", null, issue.title),
-    conflict && h("span.badge.conflict", { title: conflict.summary }, "File conflict"),
+    conflict && h("span.badge.conflict", { title: conflict.summary }, tr("issue.fileConflict")),
     h("span.chips", null, ownChips(issue, 2)),
     h("span.card-stamps", null, stampBadges(issue.stamps)),
-    h("span.card-foot", null, h("span.agent", null, issue.assignee || "Unassigned"),
-      issue.constraintCount > 0 && h("span", { title: "Constraints" }, `${issue.constraintCount} ${issue.constraintCount === 1 ? "rule" : "rules"}`),
-      issue.artifactCount > 0 && h("span", { title: "Artifacts" }, `${issue.artifactCount} attached`)));
+    h("span.card-foot", null, h("span.agent", null, issue.assignee || tr("issue.unassigned")),
+      issue.constraintCount > 0 && h("span", { title: tr("issue.constraints") }, trn("board.rules", issue.constraintCount)),
+      issue.artifactCount > 0 && h("span", { title: tr("tab.artifacts") }, tr("board.attached", { count: number(issue.artifactCount) }))));
   }
 
   /** A refused drop opens the issue, where the reason and the missing evidence form are in view. */
@@ -186,7 +168,7 @@ export function createBoardView(root, ctx) {
     for (const issue of children.get(null) ?? []) place(issue, 0);
     for (const issue of shown) place(issue, 0); // parents that point at each other have no root
     return h("div.tree-wrap", null, h("table.tree", null,
-      h("thead", null, h("tr", null, ["Issue", "Status", "Needs", "Owns", "Agent"].map((label) => h("th", { scope: "col" }, label)))),
+      h("thead", null, h("tr", null, [tr("board.column.issue"), tr("board.column.status"), tr("issue.needs"), tr("issue.owns"), tr("board.column.agent")].map((text) => h("th", { scope: "col" }, text)))),
       h("tbody", null, rows)));
   }
 
@@ -198,15 +180,15 @@ export function createBoardView(root, ctx) {
       h("td", null, ctx.statusBadge(issue.status)),
       h("td", null, h("span.chips", null, needChips(issue, known))),
       h("td", null, h("span.chips", null, ownChips(issue, 2))),
-      h("td", null, issue.assignee || h("span.muted", null, "Unassigned")));
+      h("td", null, issue.assignee || h("span.muted", null, tr("issue.unassigned"))));
   }
 
   function needChips(issue, known) {
     return (issue.needs ?? []).map((id) => {
       const need = known.get(id);
-      if (!need) return h("span.chip", { title: "Not an issue on this board" }, id);
+      if (!need) return h("span.chip", { title: tr("board.needUnknown") }, id);
       const done = need.status === "Done";
-      return h("a.chip.need", { href: `#/board/${seg(id)}`, "data-done": String(done), title: `${need.title}: ${ctx.statusLabel(need.status)}` }, `${id} ${done ? "done" : "waiting"}`);
+      return h("a.chip.need", { href: `#/board/${seg(id)}`, "data-done": String(done), title: () => `${need.title}: ${ctx.statusLabel(need.status)()}` }, done ? tr("board.needDone", { id }) : tr("board.needWaiting", { id }));
     });
   }
 
@@ -217,7 +199,7 @@ export function createBoardView(root, ctx) {
     try {
       detail = await api("GET", `/api/issues/${seg(id)}`);
     } catch (error) {
-      if (openId === id) ctx.openDrawer({ title: id, content: ctx.empty("This issue could not be loaded", ctx.errorText(error)), onClose: () => ctx.go("board") });
+      if (openId === id) ctx.openDrawer({ title: id, content: ctx.empty(tr("issue.loadFailed"), ctx.errorText(error)), onClose: () => ctx.go("board") });
       return;
     }
     if (openId !== id) return;
@@ -243,19 +225,13 @@ export function createBoardView(root, ctx) {
 
   const reloadAll = () => Promise.all([refresh(), reloadIssue()]);
 
-  const BANNER_TITLE = {
-    proof_required: "Proof required",
-    invalid_transition: "This move is not allowed",
-    STALE_BRIEF: "The brief is out of date",
-  };
-
   function showBanner(error, status) {
     if (!drawer) return;
     const { banner } = drawer;
     ctx.setChildren(banner,
-      h("strong", null, BANNER_TITLE[error.code] ?? "The change was refused"),
-      h("p", null, error.message),
-      error.code === "proof_required" && h("button.btn", { type: "button", onclick: () => openForm("stamp") }, `Record the stamp for ${ctx.statusLabel(status)}`));
+      h("strong", null, label("error", error.code ?? "unknown")),
+      h("p", null, error.detail ?? error.message),
+      error.code === "proof_required" && h("button.btn", { type: "button", onclick: () => openForm("stamp") }, tr("stamp.recordFor", { status: ctx.statusLabel(status) })));
     banner.dataset.code = error.code;
     banner.hidden = false;
     banner.scrollIntoView({ block: "nearest" });
@@ -291,38 +267,38 @@ export function createBoardView(root, ctx) {
     ctx.setChildren(drawer.body,
       h("h2.issue-title", null, issue.title),
       issue.goal && h("p.issue-goal", null, issue.goal),
-      h("div.issue-meta", null, priorityBadge(issue), h("span", null, issue.assignee || "Unassigned"), issue.externalRef && h("span.mono.muted", null, issue.externalRef),
-        issue.specId && h("a", { href: `#/specs/${seg(issue.specId)}` }, "Open spec"), issue.parentId && h("a", { href: `#/board/${seg(issue.parentId)}` }, `Parent ${issue.parentId}`)),
-      conflict && h("div.banner", { "data-code": "claim_conflict" }, h("strong", null, "File conflict"), h("p", null, conflict.summary)),
-      h("div.segmented.transitions", { role: "group", "aria-label": "Move to status" }, [...COLUMNS, "Canceled"].map((status) =>
+      h("div.issue-meta", null, priorityBadge(issue), h("span", null, issue.assignee || tr("issue.unassigned")), issue.externalRef && h("span.mono.muted", null, issue.externalRef),
+        issue.specId && h("a", { href: `#/specs/${seg(issue.specId)}` }, tr("issue.openSpec")), issue.parentId && h("a", { href: `#/board/${seg(issue.parentId)}` }, tr("issue.parentLink", { id: issue.parentId }))),
+      conflict && h("div.banner", { "data-code": "claim_conflict" }, h("strong", null, tr("issue.fileConflict")), h("p", null, conflict.summary)),
+      h("div.segmented.transitions", { role: "group", "aria-label": tr("issue.moveTo") }, [...COLUMNS, "Canceled"].map((status) =>
         h("button", { type: "button", "aria-pressed": String(status === issue.status), onclick: () => status !== issue.status && transition(issue, status) }, ctx.statusLabel(status)))),
       h("div.issue-actions", null,
-        h("button.btn.btn-primary", { type: "button", onclick: () => compileBrief(issue.id) }, "Compile Brief"),
-        h("button.btn", { type: "button", onclick: () => editBoundaries(issue) }, "Edit boundaries")),
-      h("section.block", null, h("h3", null, "Boundaries"), h("dl.bounds", null,
-        h("dt", null, "owns"), h("dd", null, chipsOr(ownChips({ ...issue, claims }), "Nothing declared")),
-        h("dt", null, "reads"), h("dd", null, chipsOr(plain(issue.reads), "Nothing declared")),
-        h("dt", null, "needs"), h("dd", null, chipsOr(needChips(issue, known), "No dependencies")),
-        h("dt", null, "fails"), h("dd", null, issue.fails?.length ? h("ul.plain", null, issue.fails.map((text) => h("li", null, text))) : h("span.muted", null, "None recorded")),
-        h("dt", null, "verifyCmd"), h("dd", null, issue.verifyCmd
-          ? h("span.command", null, h("code", null, issue.verifyCmd), h("button.btn.btn-quiet", { type: "button", onclick: () => ctx.copyText(issue.verifyCmd) }, "Copy"))
-          : h("span.muted", null, "Not set")))),
-      section("Active claims", held.length, held.length ? h("ul.rows", null, held.map((claim) => h("li", null,
-        h("span.mono.grow", null, claim.pattern), h("span.badge", null, claim.mode), h("span", null, claim.agent), ctx.timeEl(claim.claimedAt),
-        h("button.btn.btn-quiet", { type: "button", "aria-label": `Release all claims of ${claim.agent}`, onclick: () => attempt(async () => {
+        h("button.btn.btn-primary", { type: "button", onclick: () => compileBrief(issue.id) }, tr("brief.compile")),
+        h("button.btn", { type: "button", onclick: () => editBoundaries(issue) }, tr("issue.editBoundaries"))),
+      h("section.block", null, h("h3", null, tr("issue.boundaries")), h("dl.bounds", null,
+        h("dt", null, tr("issue.owns")), h("dd", null, chipsOr(ownChips({ ...issue, claims }), tr("issue.notDeclared"))),
+        h("dt", null, tr("issue.reads")), h("dd", null, chipsOr(plain(issue.reads), tr("issue.notDeclared"))),
+        h("dt", null, tr("issue.needs")), h("dd", null, chipsOr(needChips(issue, known), tr("issue.noNeeds"))),
+        h("dt", null, tr("issue.fails")), h("dd", null, issue.fails?.length ? h("ul.plain", null, issue.fails.map((text) => h("li", null, text))) : h("span.muted", null, tr("issue.noFails"))),
+        h("dt", null, tr("issue.verify")), h("dd", null, issue.verifyCmd
+          ? h("span.command", null, h("code", null, issue.verifyCmd), h("button.btn.btn-quiet", { type: "button", onclick: () => ctx.copyText(issue.verifyCmd) }, tr("action.copy")))
+          : h("span.muted", null, tr("issue.noVerify"))))),
+      section(tr("issue.claims"), held.length, held.length ? h("ul.rows", null, held.map((claim) => h("li", null,
+        h("span.mono.grow", null, claim.pattern), h("span.badge", null, label("claimMode", claim.mode)), h("span", null, claim.agent), ctx.timeEl(claim.claimedAt),
+        h("button.btn.btn-quiet", { type: "button", "aria-label": tr("issue.releaseAll", { agent: claim.agent }), onclick: () => attempt(async () => {
           await api("DELETE", `/api/issues/${seg(issue.id)}/claims`, { agent: claim.agent });
           await reloadAll();
-        }) }, "Release")))) : none("No agent holds files for this issue.")),
-      section("Stamps", stamps.length, stamps.length ? h("ul.rows", null, [...stamps].sort(byNewest).map((stamp) => h("li.stack", null,
+        }) }, tr("issue.release"))))) : none(tr("issue.noClaims"))),
+      section(tr("issue.stamps"), stamps.length, stamps.length ? h("ul.rows", null, [...stamps].sort(byNewest).map((stamp) => h("li.stack", null,
         h("span.row", null, h("span.badge.stamp", { "data-verdict": stamp.verdict }, stamp.stage), h("span.grow", null, stamp.reviewerModel), h("span.mono.muted", null, (stamp.commitSha ?? "").slice(0, 10)), ctx.timeEl(stamp.createdAt)),
         h("span.row.muted", null, h("code.grow", null, stamp.testCmd), h("span", null, stamp.testSummary)),
-        stamp.notes && h("span", null, stamp.notes)))) : none("No review evidence yet.")),
-      section("Constraints", constraints.length, constraints.length ? h("ul.rows", null, constraints.map((node) => h("li.stack", null,
-        h("span.row", null, h("strong.grow", null, node.title), node.immutable && h("span.badge.lock", null, "Locked")), node.body && h("span", null, node.body)))) : none("No failure has been turned into a rule yet.")),
-      section("Artifacts", artifacts.length, artifacts.length ? h("ul.rows", null, artifacts.map((artifact) => h("li", null,
+        stamp.notes && h("span", null, stamp.notes)))) : none(tr("issue.noStamps"))),
+      section(tr("issue.constraints"), constraints.length, constraints.length ? h("ul.rows", null, constraints.map((node) => h("li.stack", null,
+        h("span.row", null, h("strong.grow", null, node.title), node.immutable && h("span.badge.lock", null, tr("node.locked"))), node.body && h("span", null, node.body)))) : none(tr("issue.noConstraints"))),
+      section(tr("tab.artifacts"), artifacts.length, artifacts.length ? h("ul.rows", null, artifacts.map((artifact) => h("li", null,
         artifact.mimeType.startsWith("image/") && h("img.thumb", { src: `/artifacts/${seg(artifact.id)}/raw`, alt: "", loading: "lazy" }),
-        h("a.grow", { href: `#/artifacts/${seg(artifact.id)}` }, artifact.title), h("span.muted", null, artifact.mimeType), h("span.muted", null, ctx.formatBytes(artifact.sizeBytes))))) : none("Nothing attached.")),
-      section("History", undefined, events.length ? h("ol.feed.compact", null, [...events].sort((a, b) => b.seq - a.seq).slice(0, 20).map(renderEvent)) : none("No activity yet.")));
+        h("a.grow", { href: `#/artifacts/${seg(artifact.id)}` }, artifact.title), h("span.muted", null, artifact.mimeType), h("span.muted", null, ctx.formatBytes(artifact.sizeBytes))))) : none(tr("issue.noArtifacts"))),
+      section(tr("issue.history"), undefined, events.length ? h("ol.feed.compact", null, [...events].sort((a, b) => b.seq - a.seq).slice(0, 20).map(renderEvent)) : none(tr("issue.noHistory"))));
   }
 
   function renderForms(id) {
@@ -333,45 +309,46 @@ export function createBoardView(root, ctx) {
       ctx.toast(done);
       await reloadAll();
     };
+    const named = (group, values) => values.map((value) => ({ value, label: label(group, value) }));
     const fold = (name, title, form) => h("details.fold", { "data-form": name }, h("summary", null, title), ctx.buildForm(form));
     return h("div.issue-forms", null,
-      fold("claim", "Add Claim", {
-        submitLabel: "Claim files",
+      fold("claim", tr("claim.add"), {
+        submitLabel: tr("claim.submit"),
         fields: [
-          { name: "agent", label: "Agent", required: true, half: true },
-          { name: "mode", label: "Mode", type: "select", options: ["own", "read"], value: "own", half: true },
-          { name: "patterns", label: "Files", type: "lines", required: true, hint: "Paths or globs, one per line." },
+          { name: "agent", label: tr("claim.agent"), required: true, half: true },
+          { name: "mode", label: tr("claim.mode"), type: "select", options: named("claimMode", ["own", "read"]), value: "own", half: true },
+          { name: "patterns", label: tr("claim.files"), type: "lines", required: true, hint: tr("claim.filesHint") },
         ],
-        onSubmit: post("claims", "Files claimed"),
+        onSubmit: post("claims", tr("claim.done")),
       }),
-      fold("stamp", "Record Stamp", {
-        submitLabel: "Record stamp",
+      fold("stamp", tr("stamp.add"), {
+        submitLabel: tr("stamp.submit"),
         fields: [
-          { name: "stage", label: "Stage", type: "select", options: STAGES, half: true, value: "R1Pass" },
-          { name: "verdict", label: "Verdict", type: "select", options: ["pass", "fail"], half: true, value: "pass" },
-          { name: "commitSha", label: "Commit SHA", required: true, half: true },
-          { name: "reviewerModel", label: "Reviewer model", required: true, half: true },
-          { name: "authorModel", label: "Author model", half: true },
-          { name: "artifactSha256", label: "Artifact SHA-256", half: true },
-          { name: "testCmd", label: "Test command", required: true },
-          { name: "testSummary", label: "Test result", required: true },
-          { name: "notes", label: "Notes", type: "textarea", rows: 2 },
+          { name: "stage", label: tr("stamp.stage"), type: "select", options: STAGES, half: true, value: "R1Pass" },
+          { name: "verdict", label: tr("stamp.verdict"), type: "select", options: named("verdict", ["pass", "fail"]), half: true, value: "pass" },
+          { name: "commitSha", label: tr("stamp.commit"), required: true, half: true },
+          { name: "reviewerModel", label: tr("stamp.reviewer"), required: true, half: true },
+          { name: "authorModel", label: tr("stamp.author"), half: true },
+          { name: "artifactSha256", label: tr("stamp.artifactHash"), half: true },
+          { name: "testCmd", label: tr("stamp.testCmd"), required: true },
+          { name: "testSummary", label: tr("stamp.testSummary"), required: true },
+          { name: "notes", label: tr("stamp.notes"), type: "textarea", rows: 2 },
         ],
-        onSubmit: post("stamps", "Stamp recorded"),
+        onSubmit: post("stamps", tr("stamp.done")),
       }),
-      fold("constraint", "Add Failure Constraint", {
-        submitLabel: "Add constraint",
+      fold("constraint", tr("constraint.add"), {
+        submitLabel: tr("constraint.submit"),
         fields: [
-          { name: "title", label: "Rule", required: true, placeholder: "What must never happen again" },
-          { name: "body", label: "What failed", type: "textarea", required: true },
+          { name: "title", label: tr("constraint.rule"), required: true, placeholder: tr("constraint.rulePlaceholder") },
+          { name: "body", label: tr("constraint.body"), type: "textarea", required: true },
         ],
-        onSubmit: (values, form) => post("constraints", "Constraint added")({ ...values, createdBy: ctx.HUMAN }, form),
+        onSubmit: (values, form) => post("constraints", tr("constraint.done"))({ ...values, createdBy: ctx.HUMAN }, form),
       }));
   }
 
   const editBoundaries = (issue) => ctx.formDialog({
-    title: `Boundaries of ${issue.id}`,
-    submitLabel: "Save boundaries",
+    title: tr("issue.boundariesOf", { id: issue.id }),
+    submitLabel: tr("issue.saveBoundaries"),
     fields: ctx.boundaryFields(issue, true),
     onSubmit: async (values) => {
       await api("PATCH", `/api/issues/${seg(issue.id)}`, values);
@@ -383,36 +360,34 @@ export function createBoardView(root, ctx) {
 
   /** Where the budget comes from and what it left out. */
   function budgetNote({ budgetMode, budgetTokens, budgetRatio, contextWindow, tokenCount, droppedSections = [] }) {
-    const source = budgetMode === "dynamic" ? `Budget: ${Number((budgetRatio * 100).toFixed(2))}% of a ${contextWindow.toLocaleString("en")}-token context window.`
-      : budgetMode === "fixed" ? "Budget: set by the caller."
-        : "No budget, because the context window is unknown.";
-    const over = budgetTokens && tokenCount > budgetTokens ? " Over budget, because the goal and rules are never cut." : "";
-    const left = droppedSections.length ? ` Left out: ${droppedSections.join(", ").replaceAll("_", " ")}.` : "";
-    return source + over + left;
+    const source = budgetMode === "dynamic" ? tr("brief.dynamic", { percent: number(budgetRatio * 100, { maximumFractionDigits: 2 }), window: number(contextWindow) })
+      : budgetMode === "fixed" ? tr("brief.fixed") : tr("brief.unknown");
+    const sections = () => droppedSections.map((name) => label("briefSection", name)()).join(", ");
+    return [source, budgetTokens > 0 && tokenCount > budgetTokens && [" ", tr("brief.over")], droppedSections.length > 0 && [" ", tr("brief.left", { sections })]];
   }
 
   const compileBrief = (id) => attempt(async () => {
     const brief = await api("GET", `/api/issues/${seg(id)}/brief`);
     const asText = (value) => (typeof value === "string" ? value : JSON.stringify(value, null, 2));
-    const texts = { Compact: asText(brief.compact), Structured: asText(brief.structured) };
-    let current = "Compact";
+    const texts = { compact: asText(brief.compact), structured: asText(brief.structured) };
+    let current = "compact";
     const text = h("pre.code.brief-text", { tabindex: "0" }, texts[current]);
-    const buttons = Object.keys(texts).map((name) => h("button", { type: "button", "aria-pressed": String(name === current), onclick: () => {
+    const buttons = Object.keys(texts).map((name) => h("button", { type: "button", "aria-pressed": String(name === current), onclick: (event) => {
       current = name;
       text.textContent = texts[name];
-      for (const button of buttons) button.setAttribute("aria-pressed", String(button.textContent === name));
-    } }, name));
+      for (const button of buttons) button.setAttribute("aria-pressed", String(button === event.currentTarget));
+    } }, label("brief", name)));
     ctx.openDialog({
-      title: `Brief for ${brief.issueId}`,
+      title: tr("brief.title", { id: brief.issueId }),
       wide: true,
       content: h("div.brief", null,
         h("div.brief-meta", null,
-          h("label", null, h("strong", null, brief.budgetTokens ? `${brief.tokenCount} of ${brief.budgetTokens} tokens` : `${brief.tokenCount} tokens`),
+          h("label", null, h("strong", null, brief.budgetTokens ? tr("brief.tokensOf", { count: brief.tokenCount, budget: brief.budgetTokens }) : tr("brief.tokens", { count: brief.tokenCount })),
             brief.budgetTokens > 0 && h("meter", { min: 0, max: brief.budgetTokens, value: brief.tokenCount })),
           h("span.badge", null, brief.authority), h("span.mono.muted", { title: brief.briefHash }, brief.briefHash.slice(0, 12))),
         h("p.hint.brief-budget", null, budgetNote(brief)),
-        h("div.brief-bar", null, h("div.segmented", { role: "group", "aria-label": "Brief format" }, buttons),
-          h("button.btn.btn-primary", { type: "button", onclick: () => ctx.copyText(texts[current]) }, "Copy brief")),
+        h("div.brief-bar", null, h("div.segmented", { role: "group", "aria-label": tr("brief.format") }, buttons),
+          h("button.btn.btn-primary", { type: "button", onclick: () => ctx.copyText(texts[current]) }, tr("brief.copy"))),
         text),
     });
   });
@@ -421,14 +396,14 @@ export function createBoardView(root, ctx) {
 
   function renderEvent(event) {
     return h("li.event", { "data-kind": event.kind },
-      h("div.event-head", null, h("span.dot"), h("span.grow", null, h("strong", null, event.agent || "hub"), ` ${EVENT_LABEL[event.kind] ?? event.kind}`), ctx.timeEl(event.createdAt)),
+      h("div.event-head", null, h("span.dot"), h("span.grow", null, h("strong", null, event.agent || "hub"), " ", label("event", event.kind)), ctx.timeEl(event.createdAt)),
       event.summary && h("p", null, event.summary),
       event.issueId ? h("a.mono", { href: `#/board/${seg(event.issueId)}` }, event.issueId) : event.specId && h("a.mono", { href: `#/specs/${seg(event.specId)}` }, event.specId));
   }
 
   function renderFeed() {
     const recent = ctx.recentEvents().slice(0, FEED_SHOWN);
-    feed.replaceChildren(...(recent.length ? recent.map(renderEvent) : [h("li.muted", null, "Agent activity appears here as it happens.")]));
+    feed.replaceChildren(...(recent.length ? recent.map(renderEvent) : [h("li.muted", null, tr("board.noActivity"))]));
   }
 
   function trackConflict(event) {

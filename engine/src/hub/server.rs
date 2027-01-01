@@ -275,12 +275,29 @@ fn asset(name: &str) -> ApiResult<Response> {
     let (mime, text) = match name {
         "styles.css" => ("text/css", include_str!("ui/styles.css")),
         "app.js" => ("text/javascript", include_str!("ui/app.js")),
+        "i18n.js" => ("text/javascript", include_str!("ui/i18n.js")),
         "specs.js" => ("text/javascript", include_str!("ui/specs.js")),
         "board.js" => ("text/javascript", include_str!("ui/board.js")),
         "artifacts.js" => ("text/javascript", include_str!("ui/artifacts.js")),
         _ => return Err(not_found("asset", name)),
     };
     Ok(Response::bytes(format!("{mime}; charset=utf-8"), text.into()))
+}
+
+/// 화면의 언어 사전. 적힌 이름만 내주므로 경로로 해석되는 값이 없다.
+fn locale(name: &str) -> ApiResult<Response> {
+    let text = match name {
+        "en.js" => include_str!("ui/locales/en.js"),
+        "ko.js" => include_str!("ui/locales/ko.js"),
+        "ja.js" => include_str!("ui/locales/ja.js"),
+        "zh-CN.js" => include_str!("ui/locales/zh-CN.js"),
+        "zh-TW.js" => include_str!("ui/locales/zh-TW.js"),
+        "es.js" => include_str!("ui/locales/es.js"),
+        "fr.js" => include_str!("ui/locales/fr.js"),
+        "de.js" => include_str!("ui/locales/de.js"),
+        _ => return Err(not_found("locale", name)),
+    };
+    Ok(Response::bytes("text/javascript; charset=utf-8", text.into()))
 }
 
 /// 실행마다 새로 만드는 32바이트 토큰(hex 64자). 값은 `Debug` 로 드러나지 않는다.
@@ -529,6 +546,7 @@ fn handle(shared: &Shared, stream: &TcpStream) {
         },
         (Method::Get, []) => Ok(index(&shared.token)),
         (Method::Get, ["assets", name]) => asset(name),
+        (Method::Get, ["assets", "locales", name]) => locale(name),
         (Method::Get, ["artifacts", id, "raw"]) => artifacts::raw(&shared.hub, id),
         (_, parts) => api::route(&shared.hub, &request, parts),
     };
