@@ -3,7 +3,8 @@
  *
  * 원칙:
  * - 외부 툴도 가급적 Rust로 이식하며, Rust화가 불필요한 경우가 아닌 한 모든 신규 구현은 Rust로 진행한다.
- * - .py/.pyi/.pyw 생성·편집 및 셸을 통한 .py 파일 작성·인라인 Python 구현은 항상 차단한다.
+ * - 적용 여부는 작업 폴더가 아니라 고치는 파일이 속한 프로젝트로 정한다. 기본(auto)은 Rust 프로젝트 안에서만
+ *   .py/.pyi/.pyw 생성·편집과 셸을 통한 .py 작성·인라인 Python 구현을 차단한다.
  * - blockPythonExec: true(기본값 false, ~/.dotskills/py-allow.json 에서 설정)일 때는
  *   python/python3/py/python.exe 실행(확장자 무관, -m, cmd/powershell 래핑, .cmd/.bat/.ps1 호출 포함)도 차단하고
  *   allowPaths 아래에 있는 실행 파일 또는 대상 스크립트만 허용한다.
@@ -13,7 +14,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { changesPolicyEnv, isPolicyTarget, patchTargets, resolveTarget, shellTargets } from "./policy-targets.mjs";
+import { writesGuardrails } from "./guardrails-command.mjs";
+import { changesPolicyEnv, isPolicyTarget, nativePath, patchTargets, resolveTarget, shellTargets } from "./policy-targets.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(HERE, "..");
@@ -34,10 +36,15 @@ export function isPyAllowFile(p, { cwd = process.cwd(), dotHome } = {}) {
     : target === allowPath;
 }
 
-// 적용 범위. "auto"=일반 Python 프로젝트면 해제·그 밖에선 적용(기본),
-// "always"=항상 적용(Rust 우선 강제), "off"=끈다.
-const VALID_SCOPES = new Set(["auto", "always", "off"]);
-function normScope(v) { return VALID_SCOPES.has(v) ? v : "auto"; }
+/**
+ * 적용 범위. py-allow.json 의 `mode`(없으면 옛 이름 `scope`)에 적는다.
+ *  - off: 끈다.
+ *  - rust-only: Rust 프로젝트 안에서만 막는다.
+ *  - auto(기본): rust-only 와 같고, blockPythonExec 를 켰다면 성격을 모르는 폴더의 Python 실행도 막는다.
+ *  - always: 어디서나 막는다.
+ */
+const MODES = new Set(["off", "rust-only", "auto", "always"]);
+const modeOf = (cfg, fallback = "auto") => [cfg?.mode, cfg?.scope].find(v => MODES.has(v)) ?? fallback;
 
 export function loadPyGuardConfig({ dotHome } = {}) {
   const baseHome = dotHome || process.env.DOTSKILLS_HOME || path.join(os.homedir(), ".dotskills");
@@ -45,17 +52,17 @@ export function loadPyGuardConfig({ dotHome } = {}) {
   const defaultFile = path.join(PLUGIN_ROOT, "py-guard.json");
 
   let blockPythonExec = false;
-  let scope = "auto";
+  let mode = "auto";
   if (fs.existsSync(defaultFile)) {
     try {
       const def = JSON.parse(fs.readFileSync(defaultFile, "utf8"));
       if (typeof def?.blockPythonExec === "boolean") blockPythonExec = def.blockPythonExec;
-      if (typeof def?.scope === "string") scope = normScope(def.scope);
+      mode = modeOf(def);
     } catch { /* 기본 설정 무시 */ }
   }
 
   if (!fs.existsSync(userFile)) {
-    return { blockPythonExec, scope, allowPaths: [], allowModules: [], corrupt: false, configPath: userFile };
+    return { blockPythonExec, mode, allowPaths: [], allowModules: [], corrupt: false, configPath: userFile };
   }
   try {
     const parsed = JSON.parse(fs.readFileSync(userFile, "utf8"));
@@ -64,60 +71,76 @@ export function loadPyGuardConfig({ dotHome } = {}) {
     const modList = Array.isArray(parsed?.allowModules) ? parsed.allowModules : [];
     const allowModules = modList.map(x => String(x || "").trim()).filter(Boolean);
     if (typeof parsed?.blockPythonExec === "boolean") blockPythonExec = parsed.blockPythonExec;
-    if (typeof parsed?.scope === "string") scope = normScope(parsed.scope);
-    return { blockPythonExec, scope, allowPaths, allowModules, corrupt: false, configPath: userFile };
+    mode = modeOf(parsed, mode);
+    return { blockPythonExec, mode, allowPaths, allowModules, corrupt: false, configPath: userFile };
   } catch {
     // 손상 시 fail-closed 로 실행까지 차단
-    return { blockPythonExec: true, scope: "always", allowPaths: [], allowModules: [], corrupt: true, configPath: userFile };
+    return { blockPythonExec: true, mode: "always", allowPaths: [], allowModules: [], corrupt: true, configPath: userFile };
   }
 }
 
-const PYTHON_MARKERS = ["pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "Pipfile", "poetry.lock"];
+const PYTHON_MARKERS = ["pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "Pipfile", "poetry.lock", "uv.lock",
+  "environment.yml", "environment.yaml", ".venv", "conda-meta"];
 
 /**
- * cwd 부터 조상으로 올라가며 프로젝트 성격을 판정한다(가까운 마커 우선).
- *  - Cargo.toml 을 먼저 만나면 "rust"(rust-anything/Rust 이주 맥락 — Python 차단 유지).
- *  - Python 마커를 먼저 만나면 "python"(일반 Python 프로젝트).
- *  - 아무것도 없으면 "unknown".
+ * 폴더부터 조상으로 올라가며 프로젝트 성격을 판정한다(가까운 마커 우선). 아직 없는 폴더는 건너뛴다.
+ *  - Cargo.toml 을 먼저 만나면 "rust", Python 마커를 먼저 만나면 "python", 아무것도 없으면 "unknown".
  * 같은 디렉토리에 Cargo.toml 과 Python 마커가 함께 있으면 Rust 로 본다(차단 유지, 안전측).
  */
-export function detectProjectKind(cwd) {
-  let dir = path.resolve(cwd || process.cwd());
-  for (let i = 0; i < 64; i++) {
+export function detectProjectKind(from) {
+  let dir = path.resolve(from || process.cwd());
+  for (;;) {
     let names;
     try { names = new Set(fs.readdirSync(dir)); } catch { names = new Set(); }
     if (names.has("Cargo.toml")) return "rust";
     if (PYTHON_MARKERS.some(m => names.has(m))) return "python";
     const parent = path.dirname(dir);
-    if (parent === dir) break;
+    if (parent === dir) return "unknown";
     dir = parent;
   }
-  return "unknown";
 }
 
-/** py-ban/exec 를 이 디렉토리에서 적용할지 결정한다. */
-export function shouldEnforcePyGuard(cwd, cfg) {
-  const scope = normScope(cfg?.scope);
-  if (scope === "off") return false;
-  if (scope === "always") return true;
-  // auto: 일반 Python 프로젝트에서는 적용하지 않는다.
-  return detectProjectKind(cwd) !== "python";
+/** 이 디렉토리의 Python 작성을 막을지 결정한다. */
+export function shouldEnforcePyGuard(dir, cfg) {
+  const mode = modeOf(cfg);
+  if (mode === "off") return false;
+  return mode === "always" || detectProjectKind(dir) === "rust";
+}
+
+/** 이 디렉토리의 Python 실행을 막을지 결정한다. auto 는 성격을 모르는 폴더도 막는다(blockPythonExec 를 직접 켠 사람의 기존 동작). */
+function shouldBlockExec(dir, cfg) {
+  if (!cfg.blockPythonExec) return false;
+  return modeOf(cfg) === "auto" ? detectProjectKind(dir) !== "python" : shouldEnforcePyGuard(dir, cfg);
 }
 
 export function loadPyAllowList(opts = {}) {
   return loadPyGuardConfig(opts).allowPaths;
 }
 
+/** 구분자는 `/` 로, Windows 에서는 소문자로 맞춘다. */
+function normalizePath(p) {
+  return (process.platform === "win32" ? p.toLowerCase() : p).replaceAll("\\", "/").replace(/\/+$/, "");
+}
+
+/**
+ * allowPaths 아래에 있는지. 상대 경로 예외는 작업 폴더와 대상의 모든 상위 폴더를 기준으로 푼다.
+ * 그래서 저장소 밖에서 부르거나 `apps/epub-trans` 안에서 불러도 같은 예외가 맞는다.
+ * `.` 과 `..` 로 시작하는 예외는 모든 파일에 맞게 되므로 작업 폴더 기준으로만 푼다.
+ */
 function isPathAllowed(candidate, allowPaths, cwd = process.cwd()) {
   if (!candidate || !allowPaths.length) return false;
   const cleaned = String(candidate).trim().replace(/^["']|["']$/g, "");
   if (!cleaned) return false;
-  const target = path.resolve(cwd || process.cwd(), cleaned);
-  const normTarget = (process.platform === "win32" ? target.toLowerCase() : target).replace(/\\/g, "/");
+  const base = cwd || process.cwd();
+  const target = normalizePath(path.resolve(base, nativePath(cleaned)));
   return allowPaths.some(entry => {
-    const resolved = path.resolve(cwd || process.cwd(), entry);
-    const normEntry = (process.platform === "win32" ? resolved.toLowerCase() : resolved).replace(/\\/g, "/").replace(/\/+$/, "");
-    return normTarget === normEntry || normTarget.startsWith(normEntry + "/");
+    const expanded = nativePath(entry.replaceAll("\\", "/")).replace(/^~(?=\/|$)/, () => os.homedir());
+    const root = normalizePath(path.resolve(base, expanded));
+    if (target === root || target.startsWith(root + "/")) return true;
+    if (path.isAbsolute(expanded)) return false;
+    const relative = normalizePath(path.normalize(expanded));
+    if (!relative || /^\.{1,2}(?:\/|$)/.test(relative)) return false;
+    return (target + "/").includes("/" + relative + "/");
   });
 }
 
@@ -220,7 +243,7 @@ function isModuleAllowed(moduleName, interpToken, { cwd, allowPaths, allowModule
  * - 실행 대상(스크립트, -m 모듈, -c 인라인)이 있으면 인터프리터 경로가 allowPaths 에 있더라도 대상이 허용돼야 통과한다.
  * - 대상이 없는 경우(--version, 대화형 등)에만 인터프리터 경로로 허용한다.
  */
-export function detectPythonExecution(command, { cwd = process.cwd(), allowPaths = [], allowModules = [], seenFiles = new Set() } = {}) {
+export function detectPythonExecution(command, { cwd = process.cwd(), allowPaths = [], allowModules = [], seenFiles = new Set(), blocks = () => true } = {}) {
   const cmd = String(command || "");
   if (!cmd.trim()) return null;
 
@@ -234,6 +257,8 @@ export function detectPythonExecution(command, { cwd = process.cwd(), allowPaths
     const rest = cmd.slice(m.index + m[0].length);
     const parsed = extractTargetInfo(rest);
     if (parsed.versionOnly) continue;
+    // 스크립트를 실행하면 그 파일이 속한 프로젝트로, 나머지는 작업 폴더로 판정한다.
+    if (!blocks(parsed.arg ? path.dirname(path.resolve(cwd || process.cwd(), nativePath(parsed.arg))) : cwd)) continue;
 
     if (parsed.inline) {
       return { kind: "python-exec", target: `${interpToken} (인라인 코드)` };
@@ -263,7 +288,7 @@ export function detectPythonExecution(command, { cwd = process.cwd(), allowPaths
   for (const bm of cmd.matchAll(batchRe)) {
     const scriptRel = bm[1];
     if (isPathAllowed(scriptRel, allowPaths, cwd)) continue;
-    const resolved = path.resolve(cwd || process.cwd(), scriptRel);
+    const resolved = path.resolve(cwd || process.cwd(), nativePath(scriptRel));
     if (seenFiles.has(resolved)) continue;
     seenFiles.add(resolved);
     try {
@@ -275,6 +300,7 @@ export function detectPythonExecution(command, { cwd = process.cwd(), allowPaths
           allowPaths,
           allowModules,
           seenFiles,
+          blocks,
         });
         if (innerHit) {
           return { kind: "batch-python-exec", target: `${scriptRel} -> ${innerHit.target}` };
@@ -284,6 +310,18 @@ export function detectPythonExecution(command, { cwd = process.cwd(), allowPaths
   }
 
   return null;
+}
+
+/** 맨 앞의 `cd <폴더> &&` 를 따라간 작업 폴더. 없는 폴더면 셸도 옮기지 못하므로 그대로 둔다. */
+function shellCwd(command, cwd, dotHome) {
+  let rest = command;
+  for (;;) {
+    const m = /^\s*(?:cd|pushd|set-location)\s+(?:\/d\s+|-(?:literal)?path\s+)?("[^"\r\n]+"|'[^'\r\n]+'|[^\s"';&|]+)\s*(?:&&|;|\r?\n)/i.exec(rest);
+    if (!m) return cwd;
+    const next = resolveTarget(m[1].replace(/^(['"])(.*)\1$/, "$2"), cwd, dotHome);
+    try { if (fs.statSync(next).isDirectory()) cwd = next; } catch { /* 없는 폴더 */ }
+    rest = rest.slice(m[0].length);
+  }
 }
 
 /**
@@ -303,37 +341,31 @@ export function checkPythonPolicy(payload, opts = {}) {
       : (payload.input && typeof payload.input === "object" ? payload.input : null));
   if (!input) return { deny: false };
 
-  const cwd = typeof payload.cwd === "string" && payload.cwd.trim()
+  const sessionCwd = nativePath(typeof payload.cwd === "string" && payload.cwd.trim()
     ? payload.cwd
-    : (payload.location?.directory || process.cwd());
+    : (payload.location?.directory || process.cwd()));
 
   const cfg = loadPyGuardConfig({ dotHome: opts.dotHome });
-  // 일반 Python 프로젝트(pyproject.toml/requirements.txt 등, Cargo.toml 없음)에서는
-  // py-ban/exec 를 적용하지 않는다. py-allow.json 보호는 범위와 무관하게 유지한다.
-  const enforce = shouldEnforcePyGuard(cwd, cfg);
+  // py-allow.json 과 설치된 훅의 보호는 mode 와 무관하게 유지한다.
   const dotHome = path.dirname(cfg.configPath);
   function protectedReason(label) {
     return { deny: true, reason: "error[py-allow-protected]: " + label +
       " — 마커 생성이나 설정·예외 파일 변경을 통한 우회는 금지합니다. 사용자에게 py-allow.json 예외 승인을 요청하십시오." };
   }
-  function checkTargets(targets) {
+  function checkTargets(targets, cwd = sessionCwd) {
     for (const { file, remove } of targets) {
       if (!file) continue;
       const target = resolveTarget(file, cwd, dotHome);
       if (isPolicyTarget(target, dotHome)) return protectedReason("설치된 훅·설정 보호");
-      if (!enforce) continue;
       const name = path.basename(target).toLowerCase();
-      if (remove) {
-        if (name === "cargo.toml") return protectedReason("Cargo.toml 삭제·이동 금지");
-        continue;
-      }
-      if (PYTHON_MARKERS.some(m => m.toLowerCase() === name)) {
-        if (!fs.existsSync(target)) return protectedReason("Python 마커 파일 신규 생성 금지");
-        continue;
-      }
-      if (isPythonSourcePath(target) && !isPathAllowed(target, cfg.allowPaths, cwd)) {
-        return { deny: true, reason: buildPyBanReason(file) };
-      }
+      const isMarker = PYTHON_MARKERS.some(m => m.toLowerCase() === name);
+      // 관계없는 파일은 디스크를 읽지 않고 넘긴다.
+      if (remove ? name !== "cargo.toml" : !isMarker && !isPythonSourcePath(target)) continue;
+      if (!shouldEnforcePyGuard(path.dirname(target), cfg)) continue;
+      if (remove) return protectedReason("Cargo.toml 삭제·이동 금지");
+      if (isPathAllowed(target, cfg.allowPaths, cwd)) continue;
+      if (!isMarker) return { deny: true, reason: buildPyBanReason(file) };
+      if (!fs.existsSync(target)) return protectedReason("Python 마커 파일 신규 생성 금지");
     }
   }
 
@@ -341,15 +373,16 @@ export function checkPythonPolicy(payload, opts = {}) {
   if (["bash", "powershell", "shell", "shell_command", "exec_command", "run_command"].includes(toolLower)) {
     const cmd = String(input.command ?? input.cmd ?? input.CommandLine ?? "");
     if (changesPolicyEnv(cmd)) return protectedReason("훅 환경변수 변경 금지");
-    const blocked = checkTargets(shellTargets(cmd, cwd));
+    if (writesGuardrails(input.command ?? input.cmd ?? input.CommandLine, toolLower)) return protectedReason("허브를 통한 py-allow.json 변경 금지");
+    const cwd = shellCwd(cmd, sessionCwd, dotHome);
+    const blocked = checkTargets(shellTargets(cmd, cwd), cwd);
     if (blocked) return blocked;
-    if (!enforce) return { deny: false };
     const hit = inlinePython(cmd);
-    if (hit) {
+    if (hit && shouldEnforcePyGuard(cwd, cfg) && !isPathAllowed(cwd, cfg.allowPaths, sessionCwd)) {
       return { deny: true, reason: buildPyBanReason(hit.target, hit.kind) };
     }
     if (cfg.blockPythonExec) {
-      const execHit = detectPythonExecution(cmd, { cwd, allowPaths: cfg.allowPaths, allowModules: cfg.allowModules });
+      const execHit = detectPythonExecution(cmd, { cwd, allowPaths: cfg.allowPaths, allowModules: cfg.allowModules, blocks: dir => shouldBlockExec(dir, cfg) });
       if (execHit) {
         return { deny: true, reason: buildPyBanReason(execHit.target, execHit.kind) };
       }

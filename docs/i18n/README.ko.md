@@ -145,7 +145,7 @@ dotskills install
 훅은 세션의 정해진 시점에 실행됩니다. 그래서 에이전트가 규칙을 기억하지 못해도 똑같이 동작합니다.
 프롬프트에 결정을 붙이거나, 도구 출력을 줄이거나, 호출을 거부합니다.
 
-- `verify-harness`는 API 키, 토큰, 개인 홈 경로를 소스 파일에 적는 편집을 막습니다. **Python 프로젝트가 아닌 곳에서는
+- `verify-harness`는 API 키, 토큰, 개인 홈 경로를 소스 파일에 적는 편집을 막습니다. **Rust 프로젝트 안에서는
   Python 파일 작성도 막습니다.** 이 동작은
   [바꿀 수 있습니다](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard).
 - `maintenance`는 깨끗하고, 병합됐고, 아무도 쓰지 않는 워크트리만 지웁니다. 프로젝트 루트에 빈

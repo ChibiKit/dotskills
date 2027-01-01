@@ -5,6 +5,7 @@ import { errorDetail } from "./messages.js";
 import { createSpecsView } from "./specs.js";
 import { createBoardView } from "./board.js";
 import { createArtifactsView } from "./artifacts.js";
+import { createGuardrails } from "./guardrails.js";
 
 const HUMAN = "human";
 const EVENT_PAGE = 100;
@@ -690,6 +691,7 @@ views.board = createBoardView(byId("view-board"), ctx);
 views.artifacts = createArtifactsView(byId("view-artifacts"), ctx);
 byId("new-spec").addEventListener("click", views.specs.newSpec);
 byId("new-issue").addEventListener("click", newIssue);
+byId("guardrails").addEventListener("click", createGuardrails(ctx).open);
 byId("theme").addEventListener("click", toggleTheme);
 byId("help").addEventListener("click", showHelp);
 document.addEventListener("keydown", onKeydown);

@@ -20,6 +20,7 @@ function fixture(t) {
   fs.mkdirSync(path.join(work, ".git"), { recursive: true });
   write(path.join(work, "JOURNAL.md"), "# JOURNAL\n\n## 지금\n- [x] 끝난 일\n- [ ] 일하는 중\n\n## 확정\n\n## 폐기\n");
   write(path.join(work, "package.json"), "{}");
+  write(path.join(work, "Cargo.toml"), "[package]\n"); // py-guard 는 Rust 프로젝트에서만 막는다
   write(path.join(work, "src", "big.mjs"), "const x = 1;\n".repeat(900));
   write(path.join(home, ".gortex", "config.yaml"), `repos:\n  - path: ${work}\n`);
   write(path.join(base, "gortex.exe"), "");

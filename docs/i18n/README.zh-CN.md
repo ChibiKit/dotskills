@@ -140,7 +140,7 @@ dotskills install
 
 钩子在会话的固定时刻运行，所以不依赖智能体记住规则。它们会把决策加入提示、缩短工具输出，或拒绝某次调用。
 
-- `verify-harness` 会阻止把 API 密钥、令牌或个人主目录路径写进源文件的编辑。**在非 Python 项目中，它还会阻止编写 Python 文件。**
+- `verify-harness` 会阻止把 API 密钥、令牌或个人主目录路径写进源文件的编辑。**在 Rust 项目中，它还会阻止编写 Python 文件。**
   这一行为[可以更改](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard)。
 - `maintenance` 只删除干净、已合并且没有被使用的工作树。在项目根目录放一个空的 `.dotskills-protect` 文件，就会对该项目关闭清理。
 - `dotskills hook-mode rust` 把决策钩子交给 Rust 引擎处理，`dotskills hook-mode js` 可以立即切回。默认是 `js`。

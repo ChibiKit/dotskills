@@ -57,6 +57,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("/assets/locales/en.js", "GET, HEAD"),
     ("/artifacts/ART-1/raw", "GET, HEAD"),
     ("/api/health", "GET, HEAD"),
+    ("/api/guardrails", "GET, HEAD, PUT"),
     ("/api/specs", "GET, HEAD, POST"),
     ("/api/specs/propose", "POST"),
     ("/api/specs/SPEC-1", "GET, HEAD, PATCH"),

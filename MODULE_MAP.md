@@ -40,13 +40,14 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 환경변수 값 출력 차단: `env_dump.rs` 와 `plugins/decision-memory/lib/env-dump.mjs` 가 같은 규칙이다. 기록과 상관없이 언제나 막고 작업자도 막는다. 명령 목록은 `tests/env-dump-guard.test.mjs` 하나이며 두 쪽의 시험이 함께 읽는다.
 
 ### `engine/src/hub`
-- 파일: `api.rs`, `artifacts.rs`, `brief.rs`, `budget.rs`, `checkpoint.rs`, `clash.rs`, `cli.rs`, `dag.rs`, `error.rs`, `import_linear.rs`, `intel.rs`, `lexicon.rs`, `mod.rs`, `replay.rs`, `reply.rs`, `request.rs`, `routes.rs`, `schema.rs`, `server.rs`, `settings.rs`, `sql.rs`, `sse.rs`, `store.rs`, `types.rs`
+- 파일: `api.rs`, `artifacts.rs`, `brief.rs`, `budget.rs`, `checkpoint.rs`, `clash.rs`, `cli.rs`, `dag.rs`, `error.rs`, `guardrails.rs`, `import_linear.rs`, `intel.rs`, `lexicon.rs`, `mod.rs`, `replay.rs`, `reply.rs`, `request.rs`, `routes.rs`, `schema.rs`, `server.rs`, `settings.rs`, `sql.rs`, `sse.rs`, `store.rs`, `types.rs`
 - 역할: `dotskills hub`. 명세·이슈·소유권·검수 증거를 `.dotskills/hub.sqlite` 한 파일에 둔다.
 - 공개: `HubStore`(`store.rs`, 명세 판정은 `intel.rs`, 충돌을 설명하는 글은 `clash.rs`, 여덟 언어의 금지·허용 어휘는 `lexicon.rs`, 지시 요약은 `brief.rs`, 압축 직전 상태는 `checkpoint.rs`, 첨부 파일은 `artifacts.rs`, 옮겨 오기는 `import_linear.rs`), `cli::run_cli_with_serve`(서버는 콜백으로 받는다), `server::start`·`serve`(127.0.0.1 에서만 연다).
 - 의존: `cli` 와 `server` → `api`·`sse` 가 같은 `store`·`intel`·`brief`·`checkpoint`·`artifacts` 를 부른다 → `sql` → `dag`·`types`·`error`. 표는 `schema.rs` 에만 있다.
 - 낱말 견주기: 비슷한 명세 찾기는 조사를 넉넉히 떼고, 승인을 막는 규칙 충돌은 뜻이 분명한 조사만 떼어 통째로 견준다(`lexicon.rs` 의 `related` 와 `same_rule_word`). 둘을 합치지 않는다.
 - 검색: 낱말 색인 `hub_fts` 와 세 글자 색인 `hub_fts_trigram` 을 트리거가 함께 채운다. 표를 바꾸면 `SCHEMA_VERSION` 을 올리고 `schema.rs` 의 `upgrade` 한 트랜잭션에서 옮긴다. 모르는 버전은 열지 않는다.
 - 설정: 한도·비율·기본 포트는 `settings.rs` 에만 적는다(환경변수 → `hub.config.json` → 기본값). 브리프 예산은 `budget.rs` 가 정한다. 주소·CSP·요청 크기는 보안 값이라 설정으로 열지 않는다.
+- 훅 예외: `guardrails.rs` 가 `<DOTSKILLS_HOME>/py-allow.json` 을 읽고 쓴다. 그 파일이 단일 원천이라 표에 두지 않고, 모르는 칸은 남긴다. 읽는 규칙과 `mode` 의 이름은 `plugins/verify-harness/scripts/py-guard.mjs` 와 같아야 한다.
 - 요청 검사: Host·토큰·Origin·크기는 `server.rs` 가 본문을 읽기 전에 본다. 머리를 값으로 읽는 일은 `request.rs`, 응답과 멈춘 상대 끊기는 `reply.rs`, 같은 `Idempotency-Key` 의 재전송은 `replay.rs` 가 맡는다. `api.rs` 는 길 안내만 한다.
 - 경로: 받는 경로와 메서드는 `routes.rs` 의 표 하나에만 적는다. 404·405·`Allow` 가 모두 여기서 나온다. 경로를 더하면 표와 `api.rs` 의 `route` 를 함께 고친다.
 - 산출물: `hub.sqlite` 는 `hub-artifacts/`, 이름이 다른 데이터베이스는 그 아래 `db-<해시>/` 에 둔다. 기록에 없는 파일은 덮지 않는다(`artifacts.rs`).
@@ -57,7 +58,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 분할 계획: `store.rs` 가 800줄에 닿으면 산출물과 이벤트를, `types.rs` 는 소유권 경로를, `cli.rs` 는 인자 읽기를, `import_linear.rs` 는 내보내기 읽기(`Given`·`Entry`·`ProjectKey`)를 떼어 낸다.
 
 ### `engine/src/hub/ui`
-- 파일: `app.js`, `artifacts.js`, `board.js`, `i18n.js`, `messages.js`, `specs.js`
+- 파일: `app.js`, `artifacts.js`, `board.js`, `guardrails.js`, `i18n.js`, `messages.js`, `specs.js`
 - 역할: 엔진에 `include_str!` 로 들어가는 웹 화면. `index.html`·`styles.css` 와 함께 `server.rs` 가 내준다. 빌드 도구와 외부 자원을 쓰지 않는다.
 - 금지: HTML 문자열을 만들지 않는다. 사용자 글은 언제나 텍스트 노드로 넣는다. 새 이벤트 종류는 `app.js` 의 `EVENT_KINDS` 에도 적는다(`tests/hub-ui-i18n.test.mjs` 가 확인한다).
 - 실시간: 스트림은 탭 가운데 하나만 열고(Web Locks) 나머지는 그 탭에게서 받는다(BroadcastChannel). 이벤트를 받은 화면은 `ctx.refresher` 로 다시 읽는다. 겹쳐 읽지 않고, 실패하면 표시한 뒤 다시 읽는다.
@@ -155,7 +156,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `mod.rs`
 
 ### `engine/tests/workflow`
-- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `hub_artifacts.rs`, `hub_brief.rs`, `hub_cli.rs`, `hub_contract.rs`, `hub_feed.rs`, `hub_http.rs`, `hub_import.rs`, `hub_server.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
+- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `hub_artifacts.rs`, `hub_brief.rs`, `hub_cli.rs`, `hub_contract.rs`, `hub_feed.rs`, `hub_guardrails.rs`, `hub_http.rs`, `hub_import.rs`, `hub_server.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
 - 크레이트 하나. 훅·점검표·프로젝트 시작.
 
 ### `engine/tests/workflow/gitrepo`
@@ -256,8 +257,8 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `on-pre-shell-py.mjs`, `on-pre-write.mjs`, `on-session-start.mjs`
 
 ### `plugins/verify-harness/scripts`
-- 파일: `compat-scan.mjs`, `hardcode-check.mjs`, `policy-targets.mjs`, `py-guard.mjs`
-- `py-guard.mjs`는 `policy-targets.mjs`에서 패치·셸 변경 경로와 설치 위치를 받아 공통 정책을 적용한다.
+- 파일: `compat-scan.mjs`, `guardrails-command.mjs`, `hardcode-check.mjs`, `policy-targets.mjs`, `py-guard.mjs`
+- `py-guard.mjs`는 대상 파일의 폴더에서 위로 올라가며 프로젝트를 판정하고, `policy-targets.mjs`에서 패치·셸 변경 경로와 설치 위치를 받아 공통 정책을 적용한다. `guardrails-command.mjs`는 셸 명령이 허브의 예외 API를 실제로 부르는지 판정한다.
 
 ### `plugins/verify-harness/tests`
 - 파일: `verify-harness.test.mjs`
@@ -291,7 +292,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `impeccable.cmd`
 
 ### `tests`
-- 파일: `atomic-engine-replace.test.mjs`, `cli-guidance.test.mjs`, `cli-lazy.test.mjs`, `cli.test.mjs`, `codex-sync.test.mjs`, `daily-simplify.test.mjs`, `decision-two-tier-hosts.test.mjs`, `dotskills-config.test.mjs`, `dsinst1-tier-engine.test.mjs`, `dsinstfix1-tier-engine.test.mjs`, `dsmp1-master-prompt-install.test.mjs`, `dsto1-task-observer-install.test.mjs`, `engine-install-restore.test.mjs`, `engine-install.test.mjs`, `engine-prebuilt.test.mjs`, `engine-prev.test.mjs`, `engine-test-layout.test.mjs`, `engine-toolchain.test.mjs`, `env-dump-guard.test.mjs`, `eval-gate-rust.test.mjs`, `eval-gate.test.mjs`, `fake-cargo.cjs`, `gortex-install.test.mjs`, `grok-host.test.mjs`, `guide.test.mjs`, `hook-golden-contract.test.mjs`, `hook-golden-mode.test.mjs`, `hook-inprocess.test.mjs`, `hook-order.test.mjs`, `hook-skip.test.mjs`, `host-config-patch.test.mjs`, `host-instructions.test.mjs`, `hub-hook-reinject.test.mjs`, `hub-live.test.mjs`, `hub-ui-contract.test.mjs`, `hub-ui-i18n.test.mjs`, `hub-ui-track2b.test.mjs`, `hub-ui.test.mjs`, `impeccable-skill.test.mjs`, `install-preserved-same-version.test.mjs`, `install-sync.test.mjs`, `local-plugin-hooks.test.mjs`, `migrate.test.mjs`, `model-check-discipline.test.mjs`, `module-map-recursive.test.mjs`, `orchestration-compile-defense.test.mjs`, `plugin-disable.test.mjs`, `plugin-hooks-install.test.mjs`, `privacy-gate.test.mjs`, `protect-discover.test.mjs`, `protect-marker.test.mjs`, `push-worktree-cleanup.test.mjs`, `registry.test.mjs`, `shared-skill.test.mjs`, `skill-size.test.mjs`, `tconc1-test-all.test.mjs`, `test-affected-imports.test.mjs`, `test-affected-node.test.mjs`, `test-affected.test.mjs`, `tmpc1-test-all.test.mjs`, `tmpclean-worktree-parity.test.mjs`
+- 파일: `atomic-engine-replace.test.mjs`, `cli-guidance.test.mjs`, `cli-lazy.test.mjs`, `cli.test.mjs`, `codex-sync.test.mjs`, `daily-simplify.test.mjs`, `decision-two-tier-hosts.test.mjs`, `dotskills-config.test.mjs`, `dsinst1-tier-engine.test.mjs`, `dsinstfix1-tier-engine.test.mjs`, `dsmp1-master-prompt-install.test.mjs`, `dsto1-task-observer-install.test.mjs`, `engine-install-restore.test.mjs`, `engine-install.test.mjs`, `engine-prebuilt.test.mjs`, `engine-prev.test.mjs`, `engine-test-layout.test.mjs`, `engine-toolchain.test.mjs`, `env-dump-guard.test.mjs`, `eval-gate-rust.test.mjs`, `eval-gate.test.mjs`, `fake-cargo.cjs`, `gortex-install.test.mjs`, `grok-host.test.mjs`, `guide.test.mjs`, `hook-golden-contract.test.mjs`, `hook-golden-mode.test.mjs`, `hook-inprocess.test.mjs`, `hook-order.test.mjs`, `hook-skip.test.mjs`, `host-config-patch.test.mjs`, `host-instructions.test.mjs`, `hub-guardrails.test.mjs`, `hub-hook-reinject.test.mjs`, `hub-live.test.mjs`, `hub-ui-contract.test.mjs`, `hub-ui-i18n.test.mjs`, `hub-ui-track2b.test.mjs`, `hub-ui.test.mjs`, `impeccable-skill.test.mjs`, `install-preserved-same-version.test.mjs`, `install-sync.test.mjs`, `local-plugin-hooks.test.mjs`, `migrate.test.mjs`, `model-check-discipline.test.mjs`, `module-map-recursive.test.mjs`, `orchestration-compile-defense.test.mjs`, `plugin-disable.test.mjs`, `plugin-hooks-install.test.mjs`, `privacy-gate.test.mjs`, `protect-discover.test.mjs`, `protect-marker.test.mjs`, `push-worktree-cleanup.test.mjs`, `py-guard.test.mjs`, `registry.test.mjs`, `shared-skill.test.mjs`, `skill-size.test.mjs`, `tconc1-test-all.test.mjs`, `test-affected-imports.test.mjs`, `test-affected-node.test.mjs`, `test-affected.test.mjs`, `tmpc1-test-all.test.mjs`, `tmpclean-worktree-parity.test.mjs`
 
 ### `tests/support`
 - 파일: `affected-repo.mjs`, `chrome.mjs`, `count-spawns.cjs`, `fake-codex.mjs`, `fake-engine.mjs`, `hook-sandbox.mjs`, `hub-mock.mjs`

@@ -247,6 +247,8 @@ test("OpenCode 설치본에서 파일 편집 정책이 동작하고 끄면 등�
     const marker = () => host.hooks["execute.before"]({
       sessionID: "s1", tool: "write", input: { filePath: "requirements.txt", content: "" },
     });
+    await marker(); // Rust 프로젝트가 아니면 막지 않는다
+    write(path.join(work, "Cargo.toml"), "");
     await assert.rejects(marker, /마커.*사용자.*py-allow\.json/);
     write(path.join(work, "requirements.txt"), "");
     await marker();

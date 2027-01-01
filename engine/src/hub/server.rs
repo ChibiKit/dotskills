@@ -1,7 +1,7 @@
 //! 루프백 전용 HTTP/1.1 서버. 요청을 읽기 전에 Host·토큰·Origin·크기를 확인하고, 통과한 요청만 `api` 로 넘긴다.
 //! 연결 하나에 요청 하나만 처리한다(`Connection: close`). SSE 연결만 오래 유지한다.
 use super::{
-    api, artifacts,
+    api, artifacts, guardrails,
     reply::{Outbox, Response, JSON},
     request::{is_head, parse_head, Method, Request},
     routes, sse,
@@ -97,6 +97,12 @@ impl ApiError {
         Self { status: 409, error: json!({ "code": code, "message": message, "currentVersion": current }), allow: None }
     }
 
+    /// 화면이 글을 만들 때 쓰는 값(`reason` 등)을 더한다.
+    pub(super) fn with(mut self, key: &str, value: impl Into<Value>) -> Self {
+        self.error[key] = value.into();
+        self
+    }
+
     pub fn message(&self) -> &str {
         self.error["message"].as_str().unwrap_or_default()
     }
@@ -179,6 +185,7 @@ fn asset(name: &str) -> ApiResult<Response> {
         "specs.js" => ("text/javascript", include_str!("ui/specs.js")),
         "board.js" => ("text/javascript", include_str!("ui/board.js")),
         "artifacts.js" => ("text/javascript", include_str!("ui/artifacts.js")),
+        "guardrails.js" => ("text/javascript", include_str!("ui/guardrails.js")),
         _ => return Err(not_found("asset", name)),
     };
     Ok(Response::bytes(format!("{mime}; charset=utf-8"), text.into()))
@@ -273,6 +280,7 @@ pub struct ServerConfig {
     pub port: Port,
     /// 산출물은 이 파일 옆 `hub-artifacts` 아래에 둔다. 자리는 `artifacts` 가 정한다.
     pub db_path: PathBuf,
+    pub guardrails: guardrails::GuardrailsFile,
     pub heartbeat: Duration,
     /// 다른 프로세스(CLI)가 쓴 이벤트를 SSE 가 확인하는 간격.
     pub poll: Duration,
@@ -285,6 +293,7 @@ impl ServerConfig {
         Self {
             port: Port::Exact(0),
             db_path: db_path.into(),
+            guardrails: guardrails::GuardrailsFile::from_env(),
             heartbeat: Duration::from_secs(15),
             poll: Duration::from_secs(1),
             head_timeout: Duration::from_secs(10),
@@ -295,6 +304,7 @@ impl ServerConfig {
 
 struct Shared {
     hub: api::Hub,
+    guardrails: guardrails::GuardrailsFile,
     token: CsrfToken,
     port: u16,
     head_timeout: Duration,
@@ -358,6 +368,7 @@ pub fn start(config: ServerConfig) -> ApiResult<ServerHandle> {
     let addr = listener.local_addr()?;
     let shared = Arc::new(Shared {
         hub,
+        guardrails: config.guardrails,
         token,
         port: addr.port(),
         head_timeout: config.head_timeout,
@@ -447,6 +458,7 @@ fn handle(shared: &Shared, stream: &TcpStream) {
         (Method::Get, ["assets", name]) => asset(name).map(Served::Whole),
         (Method::Get, ["assets", "locales", name]) => locale(name).map(Served::Whole),
         (Method::Get, ["artifacts", id, "raw"]) => artifacts::raw(&shared.hub, id).map(Served::Whole),
+        (_, ["api", "guardrails"]) => guardrails::route(&shared.guardrails, &request).map(Served::Whole),
         (_, parts) => api::route(&shared.hub, &request, parts).map(Served::Whole),
     });
     // 쓰기 오류는 상대가 떠났거나 더 받지 않는다는 뜻이다.

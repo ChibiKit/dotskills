@@ -146,7 +146,7 @@ Hooks run at fixed points of a session, so the behavior does not depend on the a
 remembering a rule. They add decisions to a prompt, shorten tool output or refuse a call.
 
 - `verify-harness` blocks edits that write API keys, tokens or personal home paths into
-  source files. **Outside Python projects it also blocks writing Python files.** You can
+  source files. **Inside Rust projects it also blocks writing Python files.** You can
   [change that](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard).
 - `maintenance` removes a worktree only when it is clean, merged and not in use. An empty
   `.dotskills-protect` file in a project root turns cleanup off for that project.

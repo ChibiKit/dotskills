@@ -61,9 +61,9 @@ impl Server {
 
     pub(super) fn with(change: impl FnOnce(&mut ServerConfig)) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let mut config = ServerConfig::new(dir.path().join(".dotskills/hub.sqlite"));
-        config.heartbeat = Duration::from_millis(300);
-        config.poll = Duration::from_millis(50);
+        let (heartbeat, poll) = (Duration::from_millis(300), Duration::from_millis(50));
+        let mut config = ServerConfig { heartbeat, poll, ..ServerConfig::new(dir.path().join(".dotskills/hub.sqlite")) };
+        config.guardrails = dotskills::hub::guardrails::GuardrailsFile::in_home(&dir.path().join("home"));
         change(&mut config);
         let handle = start(config).unwrap_or_else(|error| panic!("{}", error.message()));
         Self { port: handle.addr().port(), token: handle.token().to_owned(), handle: Some(handle), dir }

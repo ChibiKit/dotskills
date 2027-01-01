@@ -1,6 +1,6 @@
 //! 경로마다 받는 메서드의 단일 원천. `server` 와 `api` 는 이 표를 통과한 요청만 처리한다.
 use super::{
-    request::Method::{self, Delete, Get, Patch, Post},
+    request::Method::{self, Delete, Get, Patch, Post, Put},
     server::{not_found, ApiError, ApiResult},
 };
 
@@ -14,6 +14,7 @@ const ROUTES: &[(&[&str], &[Method])] = &[
     (&["assets", "locales", ANY], &[Get]),
     (&["artifacts", ANY, "raw"], &[Get]),
     (&["api", "health"], &[Get]),
+    (&["api", "guardrails"], &[Get, Put]),
     (&["api", "specs"], &[Get, Post]),
     (&["api", "specs", "propose"], &[Post]),
     (&["api", "specs", ANY], &[Get, Patch]),

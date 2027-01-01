@@ -158,7 +158,10 @@ test("on-pre-write 훅은 하드코딩 비밀키·개인 홈 경로를 차단하
   assert.equal(ok.stdout.trim(), "");
 });
 
-test("py-guard: Claude·Codex·Antigravity에서 .py 생성/편집, 셸 .py 쓰기, 인라인 Python, py-allow.json 수정을 차단하고 Rust 및 .py 삭제는 허용한다", async () => {
+test("py-guard: Claude·Codex·Antigravity에서 .py 생성/편집, 셸 .py 쓰기, 인라인 Python, py-allow.json 수정을 차단하고 Rust 및 .py 삭제는 허용한다", async (ctx) => {
+  const rust = fs.mkdtempSync(path.join(os.tmpdir(), "py-rust-"));
+  ctx.after(() => fs.rmSync(rust, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(rust, "Cargo.toml"), "[package]\n");
   const preWrite = path.join(PLUGIN_ROOT, "hooks-handlers", "on-pre-write.mjs");
   const preShell = path.join(PLUGIN_ROOT, "hooks-handlers", "on-pre-shell-py.mjs");
   const { checkPythonPolicy } = await import(new URL("../scripts/py-guard.mjs", import.meta.url).href);
@@ -166,6 +169,7 @@ test("py-guard: Claude·Codex·Antigravity에서 .py 생성/편집, 셸 .py 쓰�
   // 1) Claude/Codex Write(.py) 차단 + 사용자 요청 안내
   const pyWrite = spawnSync(process.execPath, [preWrite], {
     input: JSON.stringify({
+      cwd: rust,
       hook_event_name: "PreToolUse",
       tool_name: "Write",
       tool_input: { file_path: "tools/new_tool.py", content: "print(1)\n" },
@@ -180,6 +184,7 @@ test("py-guard: Claude·Codex·Antigravity에서 .py 생성/편집, 셸 .py 쓰�
   // 2) Antigravity write_to_file(.py) 차단 ({"decision":"deny"})
   const agyWrite = spawnSync(process.execPath, [preWrite], {
     input: JSON.stringify({
+      cwd: rust,
       hookEventName: "PreToolUse",
       toolCall: { id: "a1", name: "write_to_file", args: { TargetFile: "src/helper.py", CodeContent: "x = 1" } },
     }),
@@ -192,6 +197,7 @@ test("py-guard: Claude·Codex·Antigravity에서 .py 생성/편집, 셸 .py 쓰�
   // 3) 셸(.py 리다이렉션 및 python -c) 차단
   const shRedir = spawnSync(process.execPath, [preShell], {
     input: JSON.stringify({
+      cwd: rust,
       hook_event_name: "PreToolUse",
       tool_name: "Bash",
       tool_input: { command: 'echo "print(1)" > tools/x.py' },
@@ -202,6 +208,7 @@ test("py-guard: Claude·Codex·Antigravity에서 .py 생성/편집, 셸 .py 쓰�
 
   const agyInline = spawnSync(process.execPath, [preShell], {
     input: JSON.stringify({
+      cwd: rust,
       hookEventName: "PreToolUse",
       toolCall: { id: "a2", name: "run_command", args: { CommandLine: 'python -c "print(1)"' } },
     }),
@@ -215,6 +222,7 @@ test("py-guard: Claude·Codex·Antigravity에서 .py 생성/편집, 셸 .py 쓰�
 
   // 5) py-allow.json 직접 편집 차단 + 사용자 승인 파일 있을 때만 해당 경로 허용
   const tmpDot = fs.mkdtempSync(path.join(os.tmpdir(), "py-allow-"));
+  fs.writeFileSync(path.join(tmpDot, "Cargo.toml"), "[package]\n");
   try {
     const allowFile = path.join(tmpDot, "py-allow.json");
     assert.equal(checkPythonPolicy({ tool_name: "Write", cwd: tmpDot, tool_input: { file_path: allowFile, content: "{}" } }, { dotHome: tmpDot }).deny, true);
@@ -311,7 +319,7 @@ test("py-guard blockPythonExec: 기본 false 는 기존 스크립트 실행을 �
 });
 
 // ---- 슬라이스 3: py-guard 스코프 한정(거짓말 탐지기) --------------------------
-test("py-guard 스코프: 일반 Python 프로젝트는 .py 작성 허용, Rust/미상은 차단, scope 오버라이드", async () => {
+test("py-guard 스코프: 일반 Python 프로젝트와 미상 폴더는 .py 작성 허용, Rust 는 차단, scope 오버라이드", async () => {
   const { checkPythonPolicy, detectProjectKind, shouldEnforcePyGuard } = await import(new URL("../scripts/py-guard.mjs", import.meta.url).href);
   const pySrc = "a" + ".py";
   const mk = (marker) => {
@@ -339,8 +347,8 @@ test("py-guard 스코프: 일반 Python 프로젝트는 .py 작성 허용, Rust/
 
     // 100% 차단: Rust 프로젝트에서 .py 작성 차단(rust-anything 맥락)
     assert.equal(writePy(rust).deny, true, "Rust 프로젝트에서 .py 작성이 통과됨");
-    // 100% 차단: 마커 없는 디렉토리(기존 전역 동작 보존)에서 .py 작성 차단
-    assert.equal(writePy(bare).deny, true, "미상 디렉토리에서 .py 작성이 통과됨");
+    // 0% 오탐: 마커 없는 작은 Python 폴더에서도 통과
+    assert.equal(writePy(bare).deny, false, "미상 디렉토리 .py 작성이 오탐 차단됨");
 
     // scope=always: Python 프로젝트여도 차단
     assert.equal(writePy(py, { dotHome: dotAlways }).deny, true, "scope always 인데 허용됨");
@@ -358,6 +366,7 @@ test("다섯 호스트에 Python 마커와 설치 설정 보호를 일관되게 
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "vh-policy-"));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const dotHome = path.join(cwd, "dot");
+  fs.writeFileSync(path.join(cwd, "Cargo.toml"), "");
   const markers = ["pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "Pipfile", "poetry.lock"];
   const tools = {
     Claude: file_path => ({ tool_name: "Edit", tool_input: { file_path } }),
@@ -454,6 +463,7 @@ test("호스트별 쓰기와 셸 입력에 같은 정책을 적용한다", t => 
   }
 
   fs.unlinkSync(path.join(dot, "py-allow.json"));
+  fs.writeFileSync(path.join(home, "Cargo.toml"), "");
   const cases = [
     tool("Write", { file_path: "pyproject.toml" }),
     tool("Edit", { file_path: "requirements.txt" }),
@@ -470,7 +480,7 @@ test("호스트별 쓰기와 셸 입력에 같은 정책을 적용한다", t => 
   }
   const shell = cmd => reason(tool("exec_command", { cmd }));
   for (const payload of cases) assert.match(reason(payload), /마커.*사용자.*py-allow\.json/);
-  for (const cmd of ["touch ../requirements.txt", "cp temp setup.cfg", "mv temp 'dir with spaces/Pipfile'",
+  for (const cmd of ["touch sub/requirements.txt", "cp temp setup.cfg", "mv temp 'dir with spaces/Pipfile'",
     "Rename-Item -Path temp -NewName setup.py", "New-Item -ItemType File -Path poetry.lock",
     "mv temp result.py", "Copy-Item temp result.pyw", "echo ok | tee pyproject.toml",
     "DOTSKILLS_HOME=other node app", "$env:DOTSKILLS_HOME = 'other'"]) assert.match(shell(cmd), /사용자/, cmd);
