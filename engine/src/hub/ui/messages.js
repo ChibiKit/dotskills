@@ -27,9 +27,12 @@ export function comparison({ specId, shared, onlyProposed, onlyExisting, diffSum
 
 /* ---------- Activity ---------- */
 
+/** A stamp of a failed stage never counts as a pass, even when its verdict says so. */
+export const stampVerdict = ({ stage, verdict }) => (stage.endsWith("Fail") ? "fail" : verdict);
+
 const EVENT_TEXT = {
   "issue.status": ({ from, to }) => isText(from) && isText(to) && (() => `${label("status", from)()} → ${label("status", to)()}`),
-  "stamp.recorded": ({ stage, verdict }) => isText(stage) && isText(verdict) && (() => `${label("stampRound", stage.replace(/(?:Pass|Fail)$/, ""))()} ${label("verdict", verdict)()}`),
+  "stamp.recorded": ({ stage, verdict }) => isText(stage) && isText(verdict) && (() => `${label("stampRound", stage.replace(/(?:Pass|Fail)$/, ""))()} ${label("verdict", stampVerdict({ stage, verdict }))()}`),
   "claim.conflict": (held) => isText(held.conflicting_pattern) && fileClash(held),
   "claim.released": ({ count }) => Number.isInteger(count) && trn("eventText.released", count),
   "conflict.detected": ({ clash }) => clash && clashText(clash),

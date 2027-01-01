@@ -1,9 +1,11 @@
 // Board & Live: Kanban or hierarchy on the left, the live agent feed on the right, issue details in a drawer.
 import { label, number, tr, trn } from "./i18n.js";
-import { eventText } from "./messages.js";
+import { eventText, stampVerdict } from "./messages.js";
 
 const COLUMNS = ["Todo", "InProgress", "R1Review", "R1Fix", "R2Pass", "Done"];
 const STAGES = ["R1Pass", "R1Fail", "R2Pass", "R2Fail", "DoneProof"];
+/** The evidence each status asks for. */
+const PROOF = { R2Pass: "R2Pass", Done: "DoneProof" };
 const CLOSED = new Set(["Done", "Canceled"]);
 const FEED_SHOWN = 80;
 
@@ -15,10 +17,13 @@ export function createBoardView(root, ctx) {
   let mode = "kanban";
   let filter = "";
   let openId;
-  let refreshTimer;
-  let drawer = null; // { id, live, banner } while an issue is open
+  let drawer = null; // { id, body, banner } while an issue is open
+  let opening; // the issue whose first answer is on its way
+  let failed; // the issue whose drawer shows a load error
   let refused = null; // a move refused on the board, shown once its issue opens
-  const conflicts = new Map(); // issue id -> the claim.conflict event that is still unresolved
+  let listsAsked = 0; // lists are numbered as they are asked for, so an older answer never replaces a newer one
+  let listTaken = 0;
+  const conflicts = new Map(); // issue id -> Map(what was asked for and who held it -> the claim.conflict event)
 
   const stage = h("div.stage");
   const feed = h("ol.feed", { "aria-label": tr("board.activity"), tabindex: "0" });
@@ -42,28 +47,65 @@ export function createBoardView(root, ctx) {
   /* ---------- Data ---------- */
 
   async function refresh() {
-    issues = pick(await api("GET", "/api/issues"), "issues");
+    const asked = ++listsAsked;
+    const next = pick(await api("GET", "/api/issues"), "issues");
+    if (asked < listTaken) return;
+    listTaken = asked;
+    issues = next;
     render();
   }
 
-  async function show(id) {
-    openId = id;
+  const live = ctx.refresher("board", async () => {
+    if (root.hidden) return; // show() reads everything again
     renderFeed();
     await refresh();
-    if (openId !== id) return;
-    if (id) await openIssue(id);
+    if (drawer) await reloadIssue();
+    else if (openId && issues.some((issue) => issue.id === openId)) await openIssue(openId); // it was missing, or failed to load
+  }, 150);
+
+  async function show(id) {
+    openId = id;
+    failed = undefined;
+    if (drawer?.id !== id) drawer = null;
+    renderFeed();
+    try {
+      await refresh();
+    } catch (error) {
+      ctx.toast(ctx.errorText(error), "error");
+      live.soon();
+    }
+    if (openId !== id || !id) return;
+    if (drawer?.id === id && drawer.body.isConnected) await reloadIssue();
+    else await openIssue(id);
+  }
+
+  /** Answers still on their way belong to this view, so they must not open anything over the next one. */
+  function hide() {
+    openId = drawer = failed = undefined;
   }
 
   const activeClaims = (claims = []) => claims.filter((claim) => claim.active);
-  const conflictOf = (issue) => (CLOSED.has(issue.status) ? undefined : conflicts.get(issue.id));
+
+  /** A conflict stands for as long as the claim that caused it does, whatever else is claimed or released meanwhile. */
+  function conflictsOf(issue) {
+    if (CLOSED.has(issue.status)) return [];
+    const own = activeClaims(issues.find((item) => item.id === issue.id)?.claims).map((claim) => claim.pattern);
+    return [...(conflicts.get(issue.id)?.values() ?? [])].filter(({ payload, createdAt }) => !own.includes(payload.requested_pattern)
+      && activeClaims(issues.find((item) => item.id === payload.conflicting_issue_id)?.claims).some((claim) => claim.mode === "own"
+        && claim.pattern === payload.conflicting_pattern && claim.agent === payload.conflicting_agent && Date.parse(claim.claimedAt) <= Date.parse(createdAt)));
+  }
 
   function visibleIssues() {
-    return issues.filter((issue) => [issue.id, issue.title, issue.assignee, ...(issue.owns ?? [])].join(" ").toLowerCase().includes(filter));
+    return issues.filter((issue) => [issue.id, issue.title, issue.assignee, ...(issue.owns ?? []), ...activeClaims(issue.claims).flatMap((claim) => [claim.agent, claim.pattern])]
+      .join(" ").toLowerCase().includes(filter));
   }
 
   function render() {
-    const focused = document.activeElement?.closest?.("[data-issue]")?.dataset.issue;
     const shown = visibleIssues();
+    ctx.redraw(stage, [mode, shown.map((issue) => issue.id), issues, issues.map((issue) => conflictsOf(issue).map((event) => event.seq))], () => draw(shown));
+  }
+
+  function draw(shown) {
     const canceled = issues.filter((issue) => issue.status === "Canceled").length;
     ctx.setChildren(counts, tr("board.count", { shown: number(shown.length), total: number(issues.length) }),
       canceled > 0 && mode === "kanban" && [" · ", tr("board.canceled", { count: number(canceled) })]);
@@ -72,9 +114,10 @@ export function createBoardView(root, ctx) {
       return;
     }
     const scroll = stage.scrollLeft;
+    const columns = new Map([...stage.querySelectorAll(".column")].map((column) => [column.dataset.status, column.querySelector(".cards").scrollTop]));
     stage.replaceChildren(mode === "kanban" ? renderKanban(shown) : renderTree(shown));
     stage.scrollLeft = scroll;
-    if (focused) stage.querySelector(`[data-issue="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    for (const column of stage.querySelectorAll(".column")) column.querySelector(".cards").scrollTop = columns.get(column.dataset.status) ?? 0;
   }
 
   /* ---------- Shared badges ---------- */
@@ -84,17 +127,17 @@ export function createBoardView(root, ctx) {
     const sorted = [...stamps].sort(byNewest);
     return ["R1", "R2", "DoneProof"].map((round) => {
       const stamp = sorted.find((item) => item.stage.startsWith(round));
-      return stamp && h("span.badge.stamp", { "data-verdict": stamp.verdict }, label("stampRound", round), " ", label("verdict", stamp.verdict));
+      return stamp && h("span.badge.stamp", { "data-verdict": stampVerdict(stamp) }, label("stampRound", round), " ", label("verdict", stampVerdict(stamp)));
     });
   }
 
   /** One chip per pattern. A solid chip is claimed right now; an outlined one is only declared in `owns`. */
   function ownChips(issue, limit = Infinity) {
     const claimed = new Map(activeClaims(issue.claims).filter((claim) => claim.mode === "own").map((claim) => [claim.pattern, claim.agent]));
-    const patterns = [...new Set([...claimed.keys(), ...(issue.owns ?? [])])];
-    const clash = conflictOf(issue)?.payload?.conflicting_pattern;
+    const refusedPatterns = conflictsOf(issue).map((event) => event.payload.requested_pattern);
+    const patterns = [...new Set([...refusedPatterns, ...claimed.keys(), ...(issue.owns ?? [])])];
     const chips = patterns.slice(0, limit).map((pattern) => h("span.chip", {
-      "data-claimed": claimed.has(pattern) ? "true" : undefined, "data-conflict": pattern === clash ? "true" : undefined,
+      "data-claimed": claimed.has(pattern) ? "true" : undefined, "data-conflict": refusedPatterns.includes(pattern) ? "true" : undefined,
       title: claimed.has(pattern) ? tr("board.claimedBy", { pattern, agent: claimed.get(pattern) }) : tr("board.notClaimed", { pattern }),
     }, h("bdi", null, pattern)));
     if (patterns.length > limit) chips.push(h("span.chip.more", null, `+${patterns.length - limit}`));
@@ -125,9 +168,9 @@ export function createBoardView(root, ctx) {
   }
 
   function renderCard(issue) {
-    const conflict = conflictOf(issue);
+    const [conflict] = conflictsOf(issue);
     return h("a.card", {
-      href: `#/board/${seg(issue.id)}`, draggable: "true", "data-issue": issue.id, "data-conflict": conflict ? "true" : undefined,
+      href: `#/board/${seg(issue.id)}`, draggable: "true", "data-issue": issue.id, "data-key": `card:${issue.id}`, "data-conflict": conflict ? "true" : undefined,
       ondragstart: (event) => event.dataTransfer.setData("text/plain", issue.id),
     },
     h("span.card-top", null, h("span.mono.muted", null, issue.id), priorityBadge(issue)),
@@ -144,12 +187,13 @@ export function createBoardView(root, ctx) {
   async function moveFromBoard(issue, status) {
     try {
       await api("PATCH", `/api/issues/${seg(issue.id)}`, { status });
-      await refresh();
     } catch (error) {
-      if (drawer?.id === issue.id) return showBanner(error, status);
+      if (root.hidden || drawer?.id === issue.id) return showRefusal(drawer?.id === issue.id ? drawer : null, issue.id, error, status);
       refused = { id: issue.id, error, status };
       ctx.go("board", issue.id); // the router opens the drawer
+      return;
     }
+    await live.now();
   }
 
   /* ---------- Hierarchy and dependencies ---------- */
@@ -175,8 +219,8 @@ export function createBoardView(root, ctx) {
 
   function renderRow(issue, depth, known) {
     const guides = Array.from({ length: depth }, () => h("span.guide", { "aria-hidden": "true" }));
-    return h("tr", { "data-depth": depth, "data-conflict": conflictOf(issue) ? "true" : undefined },
-      h("td", null, h("div.tree-cell", null, guides, h("a.tree-link", { href: `#/board/${seg(issue.id)}`, "data-issue": issue.id },
+    return h("tr", { "data-depth": depth, "data-conflict": conflictsOf(issue).length ? "true" : undefined },
+      h("td", null, h("div.tree-cell", null, guides, h("a.tree-link", { href: `#/board/${seg(issue.id)}`, "data-issue": issue.id, "data-key": `card:${issue.id}` },
         h("span.mono.muted", null, issue.id), h("span", null, issue.title)), priorityBadge(issue))),
       h("td", null, ctx.statusBadge(issue.status)),
       h("td", null, h("span.chips", null, needChips(issue, known))),
@@ -196,124 +240,141 @@ export function createBoardView(root, ctx) {
   /* ---------- Issue drawer: the top part follows live data, the forms below keep what was typed ---------- */
 
   async function openIssue(id) {
+    if (opening === id) return;
+    opening = id;
+    const onClose = () => { hide(); ctx.go("board"); };
     let detail;
     try {
       detail = await api("GET", `/api/issues/${seg(id)}`);
     } catch (error) {
-      if (openId === id) ctx.openDrawer({ title: id, content: ctx.empty(tr("issue.loadFailed"), ctx.errorText(error)), onClose: () => ctx.go("board") });
+      if (openId !== id || failed === id) return;
+      failed = id;
+      ctx.openDrawer({ title: id, content: ctx.empty(tr("issue.loadFailed"), ctx.errorText(error), ctx.retryButton(() => openIssue(id))), onClose });
       return;
+    } finally {
+      if (opening === id) opening = undefined;
     }
     if (openId !== id) return;
-    const body = h("div.issue-live");
+    failed = undefined;
+    const body = h("div.issue-live", null, h("div.issue-main"), h("section.block", null, h("h3", null, tr("issue.history")), h("ol.feed.compact")));
     const banner = h("div.banner", { role: "alert", hidden: true });
-    drawer = { id, body, banner };
-    ctx.openDrawer({
-      title: h("span.mono", null, id),
-      content: [banner, body, renderForms(id)],
-      onClose: () => { drawer = null; openId = undefined; ctx.go("board"); },
-    });
+    drawer = { id, body, banner, asked: 0, taken: 0 };
+    ctx.openDrawer({ title: h("span.mono", null, id), content: [banner, body, renderForms(drawer)], onClose });
     renderIssue(detail);
-    if (refused?.id === id) showBanner(refused.error, refused.status);
+    if (refused?.id === id) showRefusal(drawer, id, refused.error, refused.status);
     refused = null;
   }
 
   async function reloadIssue() {
     const current = drawer;
     if (!current) return;
+    const asked = ++current.asked;
     const detail = await api("GET", `/api/issues/${seg(current.id)}`);
-    if (drawer === current && current.body.isConnected) renderIssue(detail);
+    if (drawer !== current || !current.body.isConnected || asked < current.taken) return;
+    current.taken = asked;
+    renderIssue(detail);
   }
 
-  const reloadAll = () => Promise.all([refresh(), reloadIssue()]);
-
-  function showBanner(error, status) {
-    if (!drawer) return;
-    const { banner } = drawer;
+  /** A refused move belongs to the drawer it was made in. Once another one is open, the reason names its issue in a toast. */
+  function showRefusal(target, id, error, status) {
+    if (!target || drawer !== target || !target.body.isConnected) return ctx.toast([id, ": ", ctx.errorText(error)], "error");
+    const { banner } = target;
     const detail = "detail" in error ? error.detail : error.message;
     ctx.setChildren(banner,
       h("strong", null, label("error", error.code ?? "unknown")),
       detail && h("p", null, detail),
-      error.code === "proof_required" && h("button.btn", { type: "button", onclick: () => openForm("stamp") }, tr("stamp.recordFor", { status: ctx.statusLabel(status) })));
+      error.code === "proof_required" && h("button.btn", { type: "button", onclick: () => openStampForm(PROOF[status]) }, tr("stamp.recordFor", { status: ctx.statusLabel(status) })));
     banner.dataset.code = error.code;
     banner.hidden = false;
     banner.scrollIntoView({ block: "nearest" });
   }
 
-  function openForm(name) {
-    const section = document.querySelector(`#drawer [data-form="${name}"]`);
+  function openStampForm(proof) {
+    const section = document.querySelector('#drawer [data-form="stamp"]');
+    const { stage: stageField, verdict } = section.querySelector("form").elements;
+    if (proof) [stageField.value, verdict.value] = [proof, "pass"];
     section.open = true;
     section.scrollIntoView({ block: "center" });
-    section.querySelector("input, select, textarea").focus({ preventScroll: true });
+    stageField.focus({ preventScroll: true });
   }
 
   async function transition(issue, status) {
-    drawer.banner.hidden = true;
+    const target = drawer;
+    target.banner.hidden = true;
     try {
       await api("PATCH", `/api/issues/${seg(issue.id)}`, { status });
-      await reloadAll();
     } catch (error) {
-      showBanner(error, status);
+      return showRefusal(target, issue.id, error, status);
     }
+    await live.now();
   }
 
   const section = (title, count, ...content) => h("section.block", null, h("h3", null, title, count !== undefined && h("span.count", null, String(count))), ...content);
   const none = (text) => h("p.muted", null, text);
 
-  function renderIssue({ issue, nodes, claims, stamps, artifacts, events }) {
+  function renderIssue({ events, ...detail }) {
+    const [main, history] = drawer.body.children;
+    const needs = (detail.issue.needs ?? []).map((id) => issues.find((item) => item.id === id)?.status);
+    ctx.redraw(main, [detail, needs, conflictsOf(detail.issue).map((event) => event.seq)], () => drawIssue(main, detail));
+    syncEvents(history.querySelector("ol"), [...events].sort((a, b) => b.seq - a.seq).slice(0, 20), tr("issue.noHistory"));
+  }
+
+  function drawIssue(main, { issue, nodes, claims, stamps, artifacts }) {
     const known = new Map(issues.map((item) => [item.id, item]));
-    const conflict = conflictOf(issue);
     const held = activeClaims(claims);
-    const constraints = nodes.filter((node) => node.kind === "Constraint");
+    const [constraints, replaced] = [false, true].map((superseded) => nodes.filter((node) => node.kind === "Constraint" && node.superseded === superseded));
+    const constraintRow = (node) => h("li.stack", null,
+      h("span.row", null, h("strong.grow", null, node.title), node.superseded && ctx.supersededPill(node), node.immutable && h("span.badge.lock", null, tr("node.locked"))), node.body && h("span", null, node.body));
     const chipsOr = (chips, text) => (chips.length ? h("span.chips", null, chips) : h("span.muted", null, text));
     const plain = (values = []) => values.map((value) => h("span.chip", { title: value }, h("bdi", null, value)));
-    ctx.setChildren(drawer.body,
+    ctx.setChildren(main,
       h("h2.issue-title", null, issue.title),
       issue.goal && h("p.issue-goal", null, issue.goal),
       h("div.issue-meta", null, priorityBadge(issue), h("span", null, issue.assignee || tr("issue.unassigned")), issue.externalRef && h("span.mono.muted", null, issue.externalRef),
         issue.specId && h("a", { href: `#/specs/${seg(issue.specId)}` }, tr("issue.openSpec")), issue.parentId && h("a", { href: `#/board/${seg(issue.parentId)}` }, tr("issue.parentLink", { id: issue.parentId }))),
-      conflict && h("div.banner", { "data-code": "claim_conflict" }, h("strong", null, tr("issue.fileConflict")), h("p", null, eventText(conflict))),
+      conflictsOf(issue).map((conflict) => h("div.banner", { "data-code": "claim_conflict" }, h("strong", null, tr("issue.fileConflict")), h("p", null, eventText(conflict)))),
       h("div.segmented.transitions", { role: "group", "aria-label": tr("issue.moveTo") }, [...COLUMNS, "Canceled"].map((status) =>
-        h("button", { type: "button", "aria-pressed": String(status === issue.status), onclick: () => status !== issue.status && transition(issue, status) }, ctx.statusLabel(status)))),
+        h("button", { type: "button", "data-key": `move:${status}`, "aria-pressed": String(status === issue.status), onclick: () => status !== issue.status && transition(issue, status) }, ctx.statusLabel(status)))),
       h("div.issue-actions", null,
-        h("button.btn.btn-primary", { type: "button", onclick: () => compileBrief(issue.id) }, tr("brief.compile")),
-        h("button.btn", { type: "button", onclick: () => editBoundaries(issue) }, tr("issue.editBoundaries"))),
+        h("button.btn.btn-primary", { type: "button", "data-key": "brief", onclick: () => compileBrief(issue.id) }, tr("brief.compile")),
+        h("button.btn", { type: "button", "data-key": "boundaries", onclick: () => editBoundaries(issue) }, tr("issue.editBoundaries"))),
       h("section.block", null, h("h3", null, tr("issue.boundaries")), h("dl.bounds", null,
         h("dt", null, tr("issue.owns")), h("dd", null, chipsOr(ownChips({ ...issue, claims }), tr("issue.notDeclared"))),
         h("dt", null, tr("issue.reads")), h("dd", null, chipsOr(plain(issue.reads), tr("issue.notDeclared"))),
         h("dt", null, tr("issue.needs")), h("dd", null, chipsOr(needChips(issue, known), tr("issue.noNeeds"))),
         h("dt", null, tr("issue.fails")), h("dd", null, issue.fails?.length ? h("ul.plain", null, issue.fails.map((text) => h("li", null, text))) : h("span.muted", null, tr("issue.noFails"))),
         h("dt", null, tr("issue.verify")), h("dd", null, issue.verifyCmd
-          ? h("span.command", null, h("code", null, issue.verifyCmd), h("button.btn.btn-quiet", { type: "button", onclick: () => ctx.copyText(issue.verifyCmd) }, tr("action.copy")))
+          ? h("span.command", null, h("code", null, issue.verifyCmd), h("button.btn.btn-quiet", { type: "button", "data-key": "copy-verify", onclick: () => ctx.copyText(issue.verifyCmd) }, tr("action.copy")))
           : h("span.muted", null, tr("issue.noVerify"))))),
       section(tr("issue.claims"), held.length, held.length ? h("ul.rows", null, held.map((claim) => h("li", null,
         h("span.mono.grow", null, claim.pattern), h("span.badge", null, label("claimMode", claim.mode)), h("span", null, claim.agent), ctx.timeEl(claim.claimedAt),
-        h("button.btn.btn-quiet", { type: "button", "aria-label": tr("issue.releaseAll", { agent: claim.agent }), onclick: () => attempt(async () => {
+        h("button.btn.btn-quiet", { type: "button", "data-key": `release:${claim.id}`, "aria-label": tr("issue.releaseAll", { agent: claim.agent }), onclick: () => attempt(async () => {
           await api("DELETE", `/api/issues/${seg(issue.id)}/claims`, { agent: claim.agent });
-          await reloadAll();
+          await live.now();
         }) }, tr("issue.release"))))) : none(tr("issue.noClaims"))),
       section(tr("issue.stamps"), stamps.length, stamps.length ? h("ul.rows", null, [...stamps].sort(byNewest).map((stamp) => h("li.stack", null,
-        h("span.row", null, h("span.badge.stamp", { "data-verdict": stamp.verdict }, stamp.stage), h("span.grow", null, stamp.reviewerModel), h("span.mono.muted", null, (stamp.commitSha ?? "").slice(0, 10)), ctx.timeEl(stamp.createdAt)),
+        h("span.row", null, h("span.badge.stamp", { "data-verdict": stampVerdict(stamp) }, stamp.stage), h("span.grow", null, stamp.reviewerModel), h("span.mono.muted", null, (stamp.commitSha ?? "").slice(0, 10)), ctx.timeEl(stamp.createdAt)),
         h("span.row.muted", null, h("code.grow", null, stamp.testCmd), h("span", null, stamp.testSummary)),
         stamp.notes && h("span", null, stamp.notes)))) : none(tr("issue.noStamps"))),
-      section(tr("issue.constraints"), constraints.length, constraints.length ? h("ul.rows", null, constraints.map((node) => h("li.stack", null,
-        h("span.row", null, h("strong.grow", null, node.title), node.immutable && h("span.badge.lock", null, tr("node.locked"))), node.body && h("span", null, node.body)))) : none(tr("issue.noConstraints"))),
+      section(tr("issue.constraints"), constraints.length, constraints.length ? h("ul.rows", null, constraints.map(constraintRow)) : none(tr("issue.noConstraints")),
+        replaced.length > 0 && h("details.replaced", null, h("summary", null, tr("history.superseded"), h("span.count", null, String(replaced.length))), h("ul.rows", null, replaced.map(constraintRow)))),
       section(tr("tab.artifacts"), artifacts.length, artifacts.length ? h("ul.rows", null, artifacts.map((artifact) => h("li", null,
         artifact.mimeType.startsWith("image/") && h("img.thumb", { src: `/artifacts/${seg(artifact.id)}/raw`, alt: "", loading: "lazy" }),
-        h("a.grow", { href: `#/artifacts/${seg(artifact.id)}` }, artifact.title), h("span.muted", null, artifact.mimeType), h("span.muted", null, ctx.formatBytes(artifact.sizeBytes))))) : none(tr("issue.noArtifacts"))),
-      section(tr("issue.history"), undefined, events.length ? h("ol.feed.compact", null, [...events].sort((a, b) => b.seq - a.seq).slice(0, 20).map(renderEvent)) : none(tr("issue.noHistory"))));
+        h("a.grow", { href: `#/artifacts/${seg(artifact.id)}` }, artifact.title), h("span.muted", null, artifact.mimeType), h("span.muted", null, ctx.formatBytes(artifact.sizeBytes))))) : none(tr("issue.noArtifacts"))));
   }
 
-  function renderForms(id) {
+  function renderForms({ id, banner }) {
     const post = (path, done) => async (values, form) => {
       await api("POST", `/api/issues/${seg(id)}/${path}`, values);
       form.reset();
-      if (drawer) drawer.banner.hidden = true;
+      banner.hidden = true;
       ctx.toast(done);
-      await reloadAll();
+      await live.now();
     };
+    const recordStamp = post("stamps", tr("stamp.done"));
     const named = (group, values) => values.map((value) => ({ value, label: label(group, value) }));
     const fold = (name, title, form) => h("details.fold", { "data-form": name }, h("summary", null, title), ctx.buildForm(form));
-    return h("div.issue-forms", null,
+    const forms = h("div.issue-forms", null,
       fold("claim", tr("claim.add"), {
         submitLabel: tr("claim.submit"),
         fields: [
@@ -336,7 +397,10 @@ export function createBoardView(root, ctx) {
           { name: "testSummary", label: tr("stamp.testSummary"), required: true },
           { name: "notes", label: tr("stamp.notes"), type: "textarea", rows: 2 },
         ],
-        onSubmit: post("stamps", tr("stamp.done")),
+        onSubmit: async (values, form) => {
+          if (stampVerdict(values) !== values.verdict) throw ctx.problem(tr("stamp.mismatch", { stage: values.stage, verdict: label("verdict", values.verdict) }));
+          await recordStamp(values, form);
+        },
       }),
       fold("constraint", tr("constraint.add"), {
         submitLabel: tr("constraint.submit"),
@@ -346,31 +410,53 @@ export function createBoardView(root, ctx) {
         ],
         onSubmit: (values, form) => post("constraints", tr("constraint.done"))({ ...values, createdBy: ctx.HUMAN }, form),
       }));
+    const { stage: stageField, verdict } = forms.querySelector('[data-form="stamp"] form').elements;
+    stageField.addEventListener("change", () => { verdict.value = stageField.value.endsWith("Fail") ? "fail" : "pass"; });
+    return forms;
   }
 
-  const editBoundaries = (issue) => ctx.formDialog({
-    title: tr("issue.boundariesOf", { id: issue.id }),
-    submitLabel: tr("issue.saveBoundaries"),
-    fields: ctx.boundaryFields(issue, true),
-    onSubmit: async (values) => {
-      ctx.checkNeeds(values);
-      await api("PATCH", `/api/issues/${seg(issue.id)}`, values);
-      await reloadAll();
-    },
-  });
+  /** Sends only the edited fields. One that somebody else changed meanwhile is named first, and saving again replaces it. */
+  function editBoundaries(issue) {
+    const fields = ctx.boundaryFields(issue, true);
+    const text = (value) => (Array.isArray(value) ? value.join("\n") : value ?? "");
+    const base = Object.fromEntries(fields.map(({ name }) => [name, text(issue[name])]));
+    ctx.formDialog({
+      title: tr("issue.boundariesOf", { id: issue.id }),
+      submitLabel: tr("issue.saveBoundaries"),
+      fields,
+      onSubmit: async (values) => {
+        ctx.checkNeeds(values);
+        const edited = fields.filter(({ name }) => text(values[name]) !== base[name]);
+        if (!edited.length) return;
+        // shortcut: read, then write, so a change between the two requests is missed. Upgrade once GET /api/issues/{id} returns the briefHash PATCH accepts.
+        const { issue: latest } = await api("GET", `/api/issues/${seg(issue.id)}`);
+        const changed = edited.filter(({ name }) => text(latest[name]) !== base[name] && text(latest[name]) !== text(values[name]));
+        for (const { name } of changed) base[name] = text(latest[name]);
+        if (changed.length) {
+          const changes = () => changed.map((field) => `${field.label()}: ${text(latest[field.name]).replaceAll("\n", ", ") || "–"}`).join("; ");
+          throw ctx.problem(tr("issue.boundaryMoved", { changes }));
+        }
+        await api("PATCH", `/api/issues/${seg(issue.id)}`, Object.fromEntries(edited.map(({ name }) => [name, values[name]])));
+        live.soon();
+      },
+    });
+  }
 
   /* ---------- Brief ---------- */
 
   /** Where the budget comes from and what it left out. */
   function budgetNote({ budgetMode, budgetTokens, budgetRatio, contextWindow, tokenCount, droppedSections = [] }) {
-    const source = budgetMode === "dynamic" ? tr("brief.dynamic", { percent: number(budgetRatio * 100, { maximumFractionDigits: 2 }), window: number(contextWindow) })
+    const source = budgetMode === "dynamic" ? tr("brief.dynamic", { percent: number(budgetRatio * 100, { maximumSignificantDigits: 3 }), window: number(contextWindow) })
       : budgetMode === "fixed" ? tr("brief.fixed") : tr("brief.unknown");
     const sections = () => droppedSections.map((name) => label("briefSection", name)()).join(", ");
-    return [source, budgetTokens > 0 && tokenCount > budgetTokens && [" ", tr("brief.over")], droppedSections.length > 0 && [" ", tr("brief.left", { sections })]];
+    const known = Number.isFinite(budgetTokens); // null means unknown, while 0 is a budget nothing fits in
+    return [source, budgetTokens === 0 && [" ", tr("brief.zero")], known && tokenCount > budgetTokens && [" ", tr("brief.over")], droppedSections.length > 0 && [" ", tr("brief.left", { sections })]];
   }
 
   const compileBrief = (id) => attempt(async () => {
+    const target = drawer;
     const brief = await api("GET", `/api/issues/${seg(id)}/brief`);
+    if (drawer !== target) return;
     const asText = (value) => (typeof value === "string" ? value : JSON.stringify(value, null, 2));
     const texts = { compact: asText(brief.compact), structured: asText(brief.structured) };
     let current = "compact";
@@ -385,7 +471,7 @@ export function createBoardView(root, ctx) {
       wide: true,
       content: h("div.brief", null,
         h("div.brief-meta", null,
-          h("label", null, h("strong", null, brief.budgetTokens ? tr("brief.tokensOf", { count: brief.tokenCount, budget: brief.budgetTokens }) : tr("brief.tokens", { count: brief.tokenCount })),
+          h("label", null, h("strong", null, Number.isFinite(brief.budgetTokens) ? tr("brief.tokensOf", { count: brief.tokenCount, budget: brief.budgetTokens }) : tr("brief.tokens", { count: brief.tokenCount })),
             brief.budgetTokens > 0 && h("meter", { min: 0, max: brief.budgetTokens, value: brief.tokenCount })),
           h("span.badge", null, brief.authority), h("span.mono.muted", { title: brief.briefHash }, brief.briefHash.slice(0, 12))),
         h("p.hint.brief-budget", null, budgetNote(brief)),
@@ -398,34 +484,31 @@ export function createBoardView(root, ctx) {
   /* ---------- Live feed ---------- */
 
   function renderEvent(event) {
-    return h("li.event", { "data-kind": event.kind },
+    return h("li.event", { "data-kind": event.kind, "data-seq": event.seq },
       h("div.event-head", null, h("span.dot"), h("span.grow", null, h("strong", null, event.agent || "hub"), " ", label("event", event.kind)), ctx.timeEl(event.createdAt)),
       event.summary && h("p", null, eventText(event)),
       event.issueId ? h("a.mono", { href: `#/board/${seg(event.issueId)}` }, event.issueId) : event.specId && h("a.mono", { href: `#/specs/${seg(event.specId)}` }, event.specId));
   }
 
-  function renderFeed() {
-    const recent = ctx.recentEvents().slice(0, FEED_SHOWN);
-    feed.replaceChildren(...(recent.length ? recent.map(renderEvent) : [h("li.muted", null, tr("board.noActivity"))]));
+  /** Adds what is new on top and keeps the other rows, so neither the scroll position nor a focused link is lost. */
+  function syncEvents(list, newest, nothing) {
+    const wanted = new Set(newest.map((event) => String(event.seq)));
+    for (const row of [...list.children]) if (!wanted.has(row.dataset.seq)) row.remove();
+    const top = Number(list.firstElementChild?.dataset.seq ?? -1);
+    list.prepend(...newest.filter((event) => event.seq > top).map(renderEvent));
+    if (!newest.length) ctx.setChildren(list, h("li.muted", null, nothing));
   }
 
-  function trackConflict(event) {
-    if (event.kind === "claim.conflict") conflicts.set(event.issueId, event);
-    if (event.kind === "claim.acquired" || event.kind === "claim.released") conflicts.delete(event.issueId);
-    if (event.kind === "claim.released") {
-      for (const [id, conflict] of conflicts) if (conflict.payload?.conflicting_issue_id === event.issueId) conflicts.delete(id);
-    }
-  }
+  const renderFeed = () => syncEvents(feed, ctx.recentEvents().slice(0, FEED_SHOWN), tr("board.noActivity"));
 
   function onEvent(event) {
-    trackConflict(event);
-    if (root.hidden) return; // show() reads everything again
-    clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => {
-      renderFeed();
-      if (!root.hidden) reloadAll().catch(() => {}); // the next event or reconnect tries again
-    }, 150);
+    if (event.kind === "claim.conflict" && event.payload?.conflicting_issue_id) {
+      const { requested_pattern, conflicting_issue_id, conflicting_agent, conflicting_pattern } = event.payload;
+      if (!conflicts.has(event.issueId)) conflicts.set(event.issueId, new Map());
+      conflicts.get(event.issueId).set(JSON.stringify([requested_pattern, conflicting_issue_id, conflicting_agent, conflicting_pattern]), event);
+    }
+    if (!root.hidden) live.soon();
   }
 
-  return { show, refresh, onEvent };
+  return { show, hide, onEvent };
 }

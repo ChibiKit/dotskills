@@ -169,7 +169,7 @@ main { flex: 1; min-height: 0; }
 .linked-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
 .editor-wrap { overflow-y: auto; background: var(--surface); }
-.stale-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px; background: var(--amber-soft); color: var(--amber); }
+.stale-bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; padding: 8px; background: var(--amber-soft); color: var(--amber); }
 .editor { max-width: 820px; margin: 0 auto; padding: 20px 32px 80px; }
 .editor-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 20px; }
 .editor-bar .segmented { margin-right: auto; }
@@ -282,10 +282,10 @@ p.node-title, p.node-body { overflow-wrap: anywhere; white-space: pre-wrap; }
 .drawer-title { font-weight: 600; }
 .drawer-body { flex: 1; display: grid; align-content: start; gap: 18px; padding: 18px 20px 40px; overflow-y: auto; }
 .drawer-body > * { min-width: 0; }
-.issue-live { display: grid; gap: 16px; }
-.issue-live > * { min-width: 0; }
+.issue-live, .issue-main { display: grid; gap: 16px; }
+.issue-live > *, .issue-main > * { min-width: 0; }
 .issue-title { font-size: 19px; line-height: 1.35; letter-spacing: -0.008em; overflow-wrap: anywhere; }
-.issue-goal { color: var(--ink-2); }
+.issue-goal { color: var(--ink-2); overflow-wrap: anywhere; }
 .issue-meta, .issue-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .issue-actions { gap: 8px; }
 .transitions { display: flex; }
@@ -309,7 +309,8 @@ p.node-title, p.node-body { overflow-wrap: anywhere; white-space: pre-wrap; }
 .fold { border-bottom: 1px solid var(--line); }
 summary { padding: 10px 0; font-weight: 550; cursor: pointer; }
 .fold .form { padding: 4px 0 16px; }
-.revisions summary, .conflicts summary { padding: 2px 0; color: var(--ink-2); font-weight: 400; }
+.revisions summary, .conflicts summary, .replaced summary { padding: 2px 0; color: var(--ink-2); font-weight: 400; }
+.replaced { margin-top: 8px; color: var(--muted); }
 
 /* ---------- Artifacts ---------- */
 
@@ -336,6 +337,7 @@ summary { padding: 10px 0; font-weight: 550; cursor: pointer; }
 .preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .preview-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .preview-head h2 { flex: 1; min-width: 160px; font-size: 15px; overflow-wrap: anywhere; }
+.preview-head .segmented { flex-wrap: wrap; max-width: 100%; }
 .preview-body { flex: 1; min-height: 0; margin: 16px; overflow: auto; }
 .preview-body[data-type="page"] { overflow: hidden; }
 .preview-body[data-type="image"] { display: grid; place-items: center; }
@@ -382,6 +384,8 @@ summary { padding: 10px 0; font-weight: 550; cursor: pointer; }
 .shortcuts { display: grid; gap: 10px; }
 .shortcuts div { display: flex; align-items: center; gap: 14px; }
 .shortcuts dt { width: 44px; }
+.toggle { display: flex; align-items: center; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); cursor: pointer; }
+.toggle input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
 kbd { padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--sunken); font: 12.5px var(--mono); }
 .toasts { position: fixed; z-index: 40; left: 50%; bottom: 20px; display: grid; gap: 8px; width: max-content; max-width: min(520px, calc(100vw - 32px)); transform: translateX(-50%); }
 .toast { padding: 9px 14px; border-radius: 8px; background: var(--ink); color: var(--surface); box-shadow: var(--shadow-lg); overflow-wrap: anywhere; }

@@ -25,14 +25,44 @@ export async function until(check, label, ms = 8000) {
   }
 }
 
+/** 운영체제가 준 빈 포트라도 6000, 6665 같은 번호는 fetch 와 Chrome 이 접속을 거부한다. */
+export const isBlockedPort = (port) => fetch(`http://127.0.0.1:${port}/json`).then(() => false, (error) => error.cause?.message === "bad port");
+
+/** 시작하지 못하면 자식 프로세스와 프로필을 치우고 원래 오류를 던진다. 거부되는 포트를 받았으면 다시 띄운다. */
 export async function openBrowser(url) {
   const profile = createTempDir("dotskills-hub-ui-");
+  const started = {};
+  try {
+    return await start(url, profile, started);
+  } catch (error) {
+    const { child } = started;
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill();
+      await Promise.race([exited, sleep(5000)]);
+    }
+    removeTempDir(profile);
+    if (started.blocked) return openBrowser(url);
+    throw error;
+  }
+}
+
+async function start(url, profile, started) {
   const child = spawn(findChrome(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--window-size=1440,900", "about:blank"], { stdio: "ignore" });
+  started.child = child;
+  let failure;
+  child.once("error", (error) => { failure = error; });
+  child.once("exit", (code) => { failure ??= new Error(`Chrome 이 시작하지 못하고 끝났다 (종료 코드 ${code})`); });
   const portFile = path.join(profile, "DevToolsActivePort");
-  const port = await until(() => fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").split("\n")[0], "Chrome 시작", 20_000);
+  const port = await until(() => {
+    if (failure) throw failure;
+    return fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").split("\n")[0];
+  }, "Chrome 시작", 20_000);
+  started.blocked = await isBlockedPort(port);
+  assert.ok(!started.blocked, `접속할 수 없는 포트 ${port}`);
   // 포트 파일이 생긴 뒤에도 잠깐은 접속을 받지 않을 수 있다.
   const tabs = () => fetch(`http://127.0.0.1:${port}/json`).then((response) => response.json(), () => []);
-  const target = await until(async () => (await tabs()).find((item) => item.type === "page"), "Chrome 탭").catch((error) => { child.kill(); throw error; });
+  const target = await until(async () => (await tabs()).find((item) => item.type === "page"), "Chrome 탭");
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await once(socket, "open");
   const pending = new Map();
@@ -45,7 +75,9 @@ export async function openBrowser(url) {
     if (method === "Runtime.consoleAPICalled" && params.type === "error") errors.push(params.args.map((arg) => arg.value ?? arg.description).join(" "));
     if (method === "Log.entryAdded" && params.entry.level === "error") errors.push(`${params.entry.text} ${params.entry.url ?? ""}`);
   });
-  const send = (method, params = {}) => new Promise((resolve, reject) => { pending.set(++calls, { resolve, reject }); socket.send(JSON.stringify({ id: calls, method, params })); });
+  // Chrome 이 먼저 끝나면 답은 오지 않는다. 기다리던 요청을 모두 실패로 끝내야 정리가 멈추지 않는다.
+  socket.addEventListener("close", () => { for (const { reject } of pending.values()) reject(new Error("Chrome 연결이 끊겼다")); pending.clear(); });
+  const send = (method, params = {}) => new Promise((resolve, reject) => { if (socket.readyState !== WebSocket.OPEN) return reject(new Error("Chrome 연결이 끊겼다")); pending.set(++calls, { resolve, reject }); socket.send(JSON.stringify({ id: calls, method, params })); });
   const evaluate = async (fn, ...args) => {
     const { result, exceptionDetails } = await send("Runtime.evaluate", { expression: `(${fn})(...${JSON.stringify(args)})`, awaitPromise: true, returnByValue: true });
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
@@ -56,11 +88,14 @@ export async function openBrowser(url) {
   await resize(1440, 900);
 
   const see = (selector, text = "") => until(() => evaluate((s, t) => [...document.querySelectorAll(s)].some((el) => el.checkVisibility() && el.textContent.includes(t)), selector, text), `${selector} "${text}"`);
-  /** 실제 마우스로 누른다. 다른 요소에 가려 있으면 실패한다. */
-  async function click(selector, text = "") {
+  /** 실제 마우스로 누른다. 다른 요소에 가려 있으면 실패한다. 자리를 잰 뒤 실시간 갱신이 요소를 옮겨 눌리지 않았으면 다시 누른다. */
+  async function click(selector, text = "", tries = 5) {
     await see(selector, text);
     const point = await evaluate((s, t) => {
       const el = [...document.querySelectorAll(s)].find((item) => item.checkVisibility() && item.textContent.includes(t));
+      window.__clicked = false;
+      // 누르기 직전에 다시 그려진 같은 요소가 눌려도 눌린 것이다.
+      addEventListener("click", ({ target }) => { window.__clicked = Boolean(target.closest(s)?.textContent.includes(t)); }, { once: true, capture: true });
       el.scrollIntoView({ block: "center", behavior: "instant" });
       const box = el.getBoundingClientRect();
       const x = box.x + box.width / 2, y = box.y + box.height / 2;
@@ -69,13 +104,16 @@ export async function openBrowser(url) {
     }, selector, text);
     assert.equal(point.covered, false, `${selector} "${text}" 가 가려져 있다`);
     for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: point.x, y: point.y, button: "left", clickCount: 1 });
+    if (await evaluate(() => window.__clicked)) return;
+    assert.ok(tries > 1, `${selector} "${text}" 가 눌리지 않는다`);
+    await click(selector, text, tries - 1);
   }
   async function fill(selector, value) {
     await see(selector);
     await evaluate((s) => { const el = [...document.querySelectorAll(s)].find((item) => item.checkVisibility()); el.focus(); el.select(); }, selector);
     await send("Input.insertText", { text: value });
   }
-  const key = async (name) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: name, text: type === "keyDown" && name.length === 1 ? name : undefined, windowsVirtualKeyCode: { Escape: 27, Tab: 9 }[name] }); };
+  const key = async (name, { shift = false } = {}, modifiers = shift ? 8 : 0) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: name, text: type !== "keyDown" ? undefined : name === "Enter" ? "\r" : name.length === 1 ? name : undefined, windowsVirtualKeyCode: { Escape: 27, Tab: 9, Enter: 13 }[name], modifiers }); };
   async function shot(name) {
     const dir = process.env.DOTSKILLS_HUB_UI_SHOTS;
     if (!dir) return;
@@ -84,7 +122,7 @@ export async function openBrowser(url) {
     fs.writeFileSync(path.join(dir, name), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
   }
   async function close() {
-    const exited = once(child, "exit");
+    const exited = child.exitCode === null && child.signalCode === null ? once(child, "exit") : undefined;
     await send("Browser.close").catch(() => {});
     await Promise.race([exited, sleep(5000)]);
     if (child.exitCode === null) child.kill();
