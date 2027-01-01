@@ -35,6 +35,8 @@
 | 推送后清理 | 手动删除已合并的工作树 | 只删除已合并且干净的工作树，拿不准的会保留 |
 | 配置多个智能体 | 逐个修改宿主的钩子设置 | 一次 `install` 配置所有找到的宿主，`uninstall` 可以还原 |
 
+实测对比见[基准测试](#使用前后对比)。
+
 核心没有遥测，核心插件也不会把你的数据发到别处。目前大部分技能正文和命令输出是韩文。
 技能可以用任何语言的提示来使用，[回复语言](#回复语言)也可以自己指定。
 
@@ -121,7 +123,7 @@ dotskills install
 | `humanizer-ko` | 修改读起来像机器写的韩文 |
 | `impeccable` | 设计、点评和打磨用户界面。首次运行会下载约 22 MB 的第三方引擎，并核对 SHA-256 |
 | `jev` | 把你提交判断的文本发送到外部 API。需要你自己的密钥 |
-| `master-prompt` | 在每个宿主的全局指令中加入一组通用工作规则 |
+| `master-prompt` | 在每个宿主的全局指令中加入一组通用工作规则。其中一条要求在选择 AI 模型之前，当天核实是否可用、商用许可、成本和语言适配 |
 | `parallel-orchestration` | 指导如何把工作分给多个智能体 |
 | `task-observer` | 把反复出现的麻烦变成技能改进 |
 | `visual-briefing` | 在一页上比较已核实的变更 |
@@ -135,6 +137,7 @@ dotskills install
 - `verify-harness` 会阻止把 API 密钥、令牌或个人主目录路径写进源文件的编辑。**在非 Python 项目中，它还会阻止编写 Python 文件。**
   这一行为[可以更改](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard)。
 - `maintenance` 只删除干净、已合并且没有被使用的工作树。在项目根目录放一个空的 `.dotskills-protect` 文件，就会对该项目关闭清理。
+- `node scripts/cli.mjs hook-mode rust` 把决策钩子交给 Rust 引擎处理，`node scripts/cli.mjs hook-mode js` 可以立即切回。默认是 `js`。
 
 所有钩子及其限制见 [Hooks and Guardrails](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails)。
 
@@ -151,7 +154,12 @@ node "$dm" search "state"
 node "$dm" check
 ```
 
-被替换的决策不再出现在搜索、摘要或提示中。钩子会在会话开始时加入摘要，并在每次提示时加入相关决策。
+被替换的决策不再出现在搜索、摘要或提示中。钩子分两步使用这些记录：
+
+1. 会话开始时，只加入编号和一行摘要组成的列表，不超过 2 KB。
+2. 工具运行前，只使用范围匹配的记录。严重、安全或破坏性操作类的记录会在每个会话中阻止一次调用，其余的作为上下文加入。
+
+等级和范围这样填写：`--grade destructive --scope "git push"`。每次提示时加入相关决策的做法不变。
 中文的词之间没有空格，所以很少能自动找到相关决策，这时请用 `dm.mjs search`。
 
 ### 上下文模式
@@ -165,6 +173,26 @@ dotskills context stats
 
 两种存储的用法见
 [Decision Memory and Context Mode](https://github.com/ChibiKit/dotskills/wiki/Decision-Memory-and-Context-Mode)。
+
+### 项目地图与测试选择
+
+这些命令让智能体少读代码、少跑测试。它们默认可用，不会执行你没有要求的操作。
+
+```sh
+dotskills map index
+dotskills map query hook bridge --with-guide
+
+node scripts/cli.mjs guide check --root <project>
+node scripts/cli.mjs test-affected --root <project> --base main --explain
+node scripts/cli.mjs eval-gate --base main --dry-run
+```
+
+后三条命令和 `hook-mode` 请在克隆的文件夹中运行。引擎程序 `dotskills` 目前还不支持它们。
+
+- `map` 在本地索引中记录每个文件的用途。查询最多返回三个文件，不必读完整张地图。
+- `guide` 检查 `GUIDE.md`，也就是一张不超过 3 KB 的项目说明卡。
+- `test-affected` 列出一次改动可能影响的 Rust、JavaScript、TypeScript 和 Python 测试。无法确定时会选中全部测试。
+- `eval-gate` 用于修改 dotskills 本身。只有提交涉及钩子、技能、说明卡或 CLI 时，才会运行相应的测试。
 
 ## 架构
 
@@ -215,7 +243,37 @@ flowchart LR
 node benchmarks/run-bench.mjs
 ```
 
-搜索耗时和清理结果见[完整输出](https://github.com/ChibiKit/dotskills/wiki/Decision-Memory-and-Context-Mode#benchmarks)。
+### 使用前后对比
+
+| 任务 | 使用前 | dotskills 1.46.0 | 差异 |
+|---|---|---|---:|
+| 阅读有 2 个失败的测试日志 | 24,957 B 进入上下文 | 摘要 1,618 B，全文可用 SQLite FTS5 搜索 | −93.5% |
+| 在本仓库中查找模块 | 读完 `MODULE_MAP.md`：16,668 B，约 4,167 个 token | `map query --with-guide`：358 B，约 90 个 token，26.6 ms | −97.9% |
+| 在有 10 个测试的生成项目中选择测试 | 10 个全部运行 | `test-affected` 在只改文档时选 0 个，改一个模块选 1 个，改共享模块选 3 个 | 取决于改动 |
+| 检查只改了文档的 dotskills 提交 | 运行钩子、技能、说明卡和 CLI 测试：5,196.5 ms | `eval-gate` 跳过：162.8 ms | −96.9% |
+| 配置五个宿主 | 逐个修改宿主的钩子设置 | 一次 `install`，每个设置文件最多写入一次 | 未计时 |
+
+地图一行是五次查询的中位数，返回结果为 115 到 505 B。在生成项目中，只要有一个文件用计算出的名称加载模块，10 个测试就会全部选中。
+**dotskills 本身就是这种项目：截至 1.46.0 的最近 20 个提交，`test-affected` 每次都选中了全部测试。** 能省多少取决于代码加载模块的方式。
+
+### 从 1.44.4 到 1.46.0
+
+| 项目 | 1.44.4 | 1.46.0 | 变化 |
+|---|---:|---:|---:|
+| 会话开始时的钩子命令数，核心插件 | 4 | 1 | −75% |
+| 会话开始到所有钩子结束 | 153.2 ms | 85.0 ms | −44.5% |
+| 重复的决策检查，1,000 条决策和 500 个未完成项 | 19.16 ms | 3.74 ms | −80.5% |
+| `node scripts/cli.mjs --help` | 73.9 ms | 55.7 ms | −24.6% |
+| 六个大型 `SKILL.md` 合计 | 95,617 B | 9,717 B | −89.8% |
+| 会话状态文件数，生成数据，5% 为近期文件 | 37,801 | 1,891 | −95.0% |
+| `context.db`，生成数据，260 条已存输出 | 93.9 MB | 16.5 MB | −82.4% |
+| Rust 钩子状态存储，30 个进程，15,000 次操作 | — | 锁冲突错误 0 次，中位数 0.08 ms | 新增 |
+
+最后三行来自引擎自带的测试，使用生成数据。状态文件减少，是因为 7 天未使用的会话会被删除。`context.db` 变小，是因为索引不再重复保存正文，
+而且 20 MiB 的上限只保留最近使用的 79 条输出。
+
+测量环境：Windows 11 x64，64 GB 内存，Node.js 26.15.1，Rust 1.101.0。时间为中位数，因机器而异。token 数按字节数除以 4 估算。
+全部结果和命令见 [Wiki](https://github.com/ChibiKit/dotskills/wiki/Benchmarks)。
 
 ## 回复语言
 
@@ -248,6 +306,7 @@ dotskills 不设定智能体用什么语言回复。如果回复的语言不对�
 | [Hooks and Guardrails](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails) | 钩子事件、阻止规则和项目保护 |
 | [Decision Memory and Context Mode](https://github.com/ChibiKit/dotskills/wiki/Decision-Memory-and-Context-Mode) | 记录决策和搜索已保存的输出 |
 | [Architecture](https://github.com/ChibiKit/dotskills/wiki/Architecture) | 组件、数据流和安全规则 |
+| [Benchmarks](https://github.com/ChibiKit/dotskills/wiki/Benchmarks) | 实测对比、测量条件和命令 |
 | [Troubleshooting and FAQ](https://github.com/ChibiKit/dotskills/wiki/Troubleshooting-and-FAQ) | 诊断方法和已知限制 |
 | [Contributing](https://github.com/ChibiKit/dotskills/wiki/Contributing) | 测试、约定和翻译规则 |
 

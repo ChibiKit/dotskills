@@ -34,6 +34,8 @@ dotskills handles this once, on your machine, for every agent it finds.
 | Clean up after a push | Remove merged worktrees by hand | Merged, clean worktrees are removed. Uncertain ones are kept |
 | Set up several agents | Edit each host's hook settings | One `install` covers every host it finds, and `uninstall` reverses it |
 
+The full comparison is under [Benchmarks](#without-and-with-dotskills).
+
 The core has no telemetry, and core plugins do not send your data anywhere. Most skill text
 and command output is currently in Korean. Skills work with prompts in any language, and you
 can [choose the language of the replies](#reply-language).
@@ -124,7 +126,7 @@ dotskills install
 | `humanizer-ko` | Edits Korean prose that reads as machine-written |
 | `impeccable` | Designs, critiques and polishes user interfaces. The first run downloads a third-party engine of about 22 MB and checks its SHA-256 |
 | `jev` | Sends the text you submit for judgment to an external API. Requires your own key |
-| `master-prompt` | Adds a shared set of working rules to each host's global instructions |
+| `master-prompt` | Adds a shared set of working rules to each host's global instructions. One of them asks the agent to check availability, commercial license, cost and language fit on the same day before it picks an AI model |
 | `parallel-orchestration` | Guides splitting work across agents |
 | `task-observer` | Turns recurring friction into skill improvements |
 | `visual-briefing` | Compares verified changes on one page |
@@ -142,6 +144,8 @@ remembering a rule. They add decisions to a prompt, shorten tool output or refus
   [change that](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard).
 - `maintenance` removes a worktree only when it is clean, merged and not in use. An empty
   `.dotskills-protect` file in a project root turns cleanup off for that project.
+- `node scripts/cli.mjs hook-mode rust` moves the decision hooks to the Rust engine, and `node scripts/cli.mjs hook-mode js` moves them
+  back at once. The default is `js`.
 
 All hooks and their limits are in
 [Hooks and Guardrails](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails).
@@ -159,8 +163,14 @@ node "$dm" search "state"
 node "$dm" check
 ```
 
-A replaced decision no longer appears in searches, summaries or prompts. Hooks add a summary
-at session start and related decisions to each prompt.
+A replaced decision no longer appears in searches, summaries or prompts. Hooks use the records in two steps:
+
+1. At session start the agent gets a list of IDs with one-line summaries, 2 KB at most.
+2. Before a tool runs, only records whose scope matches are used. Critical, security and destructive ones stop the
+   call once per session. The others are added as context.
+
+Set both with `--grade` and `--scope`, for example `--grade destructive --scope "git push"`. Related decisions are
+still added to each prompt.
 
 ### Context Mode
 
@@ -174,6 +184,30 @@ dotskills context stats
 
 Both stores are explained in
 [Decision Memory and Context Mode](https://github.com/ChibiKit/dotskills/wiki/Decision-Memory-and-Context-Mode).
+
+### Project map and test selection
+
+These commands help an agent read less code and run fewer tests. They are on by default and never run
+anything you did not ask for.
+
+```sh
+dotskills map index
+dotskills map query hook bridge --with-guide
+
+node scripts/cli.mjs guide check --root <project>
+node scripts/cli.mjs test-affected --root <project> --base main --explain
+node scripts/cli.mjs eval-gate --base main --dry-run
+```
+
+Run the last three, and `hook-mode`, from the clone. The engine's `dotskills` program does not pass them on yet.
+
+- `map` keeps a local search index of what each file is for. A query returns up to three files instead of the
+  whole map.
+- `guide` checks `GUIDE.md`, one card of at most 3 KB that describes the project.
+- `test-affected` lists the Rust, JavaScript, TypeScript and Python tests a change can reach. When it is not
+  sure, it selects every test.
+- `eval-gate` is for work on dotskills itself. It runs the hook, skill, guide and CLI suites only if a commit
+  touches them.
 
 ## Architecture
 
@@ -229,8 +263,41 @@ or records:
 node benchmarks/run-bench.mjs
 ```
 
-Search times and cleanup results are in the
-[full output](https://github.com/ChibiKit/dotskills/wiki/Decision-Memory-and-Context-Mode#benchmarks).
+### Without and with dotskills
+
+| Task | Without | With dotskills 1.46.0 | Difference |
+|---|---|---|---:|
+| Read a test log with 2 failures | 24,957 B in the context | 1,618 B summary. The full text stays searchable in SQLite FTS5 | −93.5% |
+| Find a module in this repository | Read `MODULE_MAP.md`: 16,668 B, about 4,167 tokens | `map query --with-guide`: 358 B, about 90 tokens, in 26.6 ms | −97.9% |
+| Choose tests in a generated project with 10 tests | Run all 10 | `test-affected` selects 0 for documentation, 1 for one module, 3 for a shared module | Depends on the change |
+| Check a dotskills commit that only changes documentation | Hook, skill, guide and CLI suites: 5,196.5 ms | `eval-gate` skips them: 162.8 ms | −96.9% |
+| Set up five hosts | Edit the hook settings of each host | One `install`, which writes each settings file at most once | Not timed |
+
+The map figure is the median of five queries, which returned 115 to 505 B. In the generated project, all 10 tests are
+selected as soon as one file loads a module by a computed name. **dotskills itself is such a project: for each of its
+last 20 commits up to 1.46.0, `test-affected` selected every test.** How much you save depends on how your code
+imports modules.
+
+### From 1.44.4 to 1.46.0
+
+| Measure | 1.44.4 | 1.46.0 | Change |
+|---|---:|---:|---:|
+| Session-start hook commands, core plugins | 4 | 1 | −75% |
+| Session start until all hooks finish | 153.2 ms | 85.0 ms | −44.5% |
+| Repeated decision check, 1,000 decisions, 500 open tasks | 19.16 ms | 3.74 ms | −80.5% |
+| `node scripts/cli.mjs --help` | 73.9 ms | 55.7 ms | −24.6% |
+| Six large `SKILL.md` files together | 95,617 B | 9,717 B | −89.8% |
+| Session state files, generated, 5% recent | 37,801 | 1,891 | −95.0% |
+| `context.db`, generated, 260 stored outputs | 93.9 MB | 16.5 MB | −82.4% |
+| Rust hook state, 30 processes, 15,000 operations | — | 0 busy errors, median 0.08 ms | New |
+
+The last three rows come from the engine's own tests with generated data. The state files shrink because sessions
+unused for 7 days are deleted. `context.db` shrinks because its index no longer stores the text twice and because the
+20 MiB limit keeps only the 79 most recently used outputs.
+
+Measured on Windows 11 x64 with 64 GB RAM, Node.js 26.15.1 and Rust 1.101.0. Times are medians and depend on the
+machine. Tokens are estimated as bytes divided by 4. The
+[wiki](https://github.com/ChibiKit/dotskills/wiki/Benchmarks) has every result and the commands.
 
 ## Field measurements (96-day production log)
 
@@ -360,6 +427,7 @@ limit on how often it blocks, so a session cannot loop.
 | [Hooks and Guardrails](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails) | Hook events, blocking rules and project protection |
 | [Decision Memory and Context Mode](https://github.com/ChibiKit/dotskills/wiki/Decision-Memory-and-Context-Mode) | Recording decisions and searching stored output |
 | [Architecture](https://github.com/ChibiKit/dotskills/wiki/Architecture) | Components, data flow and safety rules |
+| [Benchmarks](https://github.com/ChibiKit/dotskills/wiki/Benchmarks) | Measured comparisons, conditions and commands |
 | [Troubleshooting and FAQ](https://github.com/ChibiKit/dotskills/wiki/Troubleshooting-and-FAQ) | Diagnosis and known limitations |
 | [Contributing](https://github.com/ChibiKit/dotskills/wiki/Contributing) | Tests, conventions and translation rules |
 

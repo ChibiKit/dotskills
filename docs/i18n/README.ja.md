@@ -36,6 +36,8 @@
 | プッシュ後に片付ける | マージ済みのワークツリーを手で消します | マージ済みで変更のないワークツリーだけを削除します。判断できないものは残します |
 | 複数のエージェントを設定する | ホストごとにフック設定を編集します | `install` 一回で見つかったホストをすべて設定し、`uninstall` で元に戻せます |
 
+実測の比較は[ベンチマーク](#導入前と導入後)にあります。
+
 コアにテレメトリはなく、コアプラグインがデータを外部に送ることもありません。スキルの本文とコマンドの出力は、現在ほとんどが韓国語です。
 スキルはどの言語の指示でも動き、[返答の言語](#返答の言語)は自分で指定できます。
 
@@ -125,7 +127,7 @@ dotskills install
 | `humanizer-ko` | 機械が書いたような韓国語の文章を直します |
 | `impeccable` | UI の設計、批評、仕上げを行います。初回に約 22 MB のサードパーティ製エンジンをダウンロードし、SHA-256 を確認します |
 | `jev` | 判定を頼んだ文章を外部 API に送ります。自分のキーが必要です |
-| `master-prompt` | 各ホストのグローバル指示ファイルに共通の作業原則を追加します |
+| `master-prompt` | 各ホストのグローバル指示ファイルに共通の作業原則を追加します。AI モデルを選ぶ前に、提供の有無、商用ライセンス、費用、言語への適合をその日に確認するという原則も含みます |
 | `parallel-orchestration` | 複数のエージェントに作業を分ける方法を案内します |
 | `task-observer` | 繰り返し起きる不便をスキルの改善につなげます |
 | `visual-briefing` | 確認済みの変更を 1 ページで比較します |
@@ -142,6 +144,8 @@ dotskills install
   [変更できます](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard)。
 - `maintenance` が削除するのは、変更がなく、マージ済みで、使われていないワークツリーだけです。プロジェクトのルートに空の
   `.dotskills-protect` ファイルを置くと、そのプロジェクトは整理の対象から外れます。
+- `node scripts/cli.mjs hook-mode rust` で決定フックの処理を Rust エンジンに切り替え、`node scripts/cli.mjs hook-mode js` ですぐに戻せます。
+  既定は `js` です。
 
 すべてのフックとその限界は [Hooks and Guardrails](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails) にあります。
 
@@ -158,7 +162,13 @@ node "$dm" search "state"
 node "$dm" check
 ```
 
-置き換えた決定は、検索にも要約にもプロンプトにも出なくなります。フックはセッション開始時に要約を、プロンプトごとに関連する決定を加えます。
+置き換えた決定は、検索にも要約にもプロンプトにも出なくなります。フックは記録を 2 段階で使います。
+
+1. セッション開始時には、番号と 1 行の要約だけの一覧を 2 KB 以内で渡します。
+2. ツールの実行前には、スコープが一致する記録だけを使います。重大なもの、セキュリティに関わるもの、破壊的な操作に関するものは、
+   セッションごとに 1 回だけ呼び出しを止めます。それ以外はコンテキストに追加します。
+
+等級とスコープは `--grade destructive --scope "git push"` のように指定します。プロンプトごとに関連する決定を加える動作は変わりません。
 日本語の文は単語の間に空白がないため、関連する決定が自動で見つかることはまれです。その場合は `dm.mjs search` を使ってください。
 
 ### コンテキストモード
@@ -173,6 +183,26 @@ dotskills context stats
 
 どちらも使い方は
 [Decision Memory and Context Mode](https://github.com/ChibiKit/dotskills/wiki/Decision-Memory-and-Context-Mode) にあります。
+
+### プロジェクトの地図とテストの選択
+
+エージェントが読むコードと実行するテストを減らすためのコマンドです。有効化は不要で、頼んでいないことは実行しません。
+
+```sh
+dotskills map index
+dotskills map query hook bridge --with-guide
+
+node scripts/cli.mjs guide check --root <project>
+node scripts/cli.mjs test-affected --root <project> --base main --explain
+node scripts/cli.mjs eval-gate --base main --dry-run
+```
+
+後ろの 3 つと `hook-mode` は、クローンしたフォルダーで実行してください。エンジンの `dotskills` はまだこれらのコマンドに対応していません。
+
+- `map` は各ファイルの役割をローカルの索引に保存します。検索すると、地図全体ではなく最大 3 ファイルだけを返します。
+- `guide` は、プロジェクトを説明する 3 KB 以内のカード `GUIDE.md` を検査します。
+- `test-affected` は、変更が影響しうる Rust、JavaScript、TypeScript、Python のテストを表示します。確信が持てないときは全テストを選びます。
+- `eval-gate` は dotskills 自体を変更するときに使います。コミットがフック、スキル、カード、CLI に触れた場合だけ、そのテストを実行します。
 
 ## アーキテクチャ
 
@@ -224,7 +254,38 @@ flowchart LR
 node benchmarks/run-bench.mjs
 ```
 
-検索時間と整理の結果は[出力の全文](https://github.com/ChibiKit/dotskills/wiki/Decision-Memory-and-Context-Mode#benchmarks)にあります。
+### 導入前と導入後
+
+| 作業 | 導入前 | dotskills 1.46.0 | 差 |
+|---|---|---|---:|
+| 失敗 2 件のテストログを読む | コンテキストに 24,957 B | 要約 1,618 B。全文は SQLite FTS5 で検索できます | −93.5% |
+| このリポジトリでモジュールを探す | `MODULE_MAP.md` を全部読む：16,668 B、約 4,167 トークン | `map query --with-guide`：358 B、約 90 トークン、26.6 ms | −97.9% |
+| テスト 10 件の生成プロジェクトでテストを選ぶ | 10 件すべてを実行 | `test-affected` は文書だけなら 0 件、モジュール 1 つなら 1 件、共有モジュールなら 3 件を選びます | 変更内容による |
+| 文書だけを変えた dotskills のコミットを確認する | フック、スキル、カード、CLI のテストを実行：5,196.5 ms | `eval-gate` が省略：162.8 ms | −96.9% |
+| 5 つのホストを設定する | ホストごとにフック設定を編集 | `install` 1 回。各設定ファイルへの書き込みは最大 1 回です | 時間は未計測 |
+
+地図の値は 5 つの検索の中央値で、結果は 115～505 B でした。生成プロジェクトでも、名前を計算してモジュールを読み込むファイルが 1 つあれば 10 件すべてが選ばれます。
+**dotskills 自体がこれに当たります。1.46.0 までの直近 20 コミットでは、`test-affected` は毎回すべてのテストを選びました。**
+どれだけ減るかは、コードがモジュールを読み込む方法によって変わります。
+
+### 1.44.4 から 1.46.0 へ
+
+| 項目 | 1.44.4 | 1.46.0 | 変化 |
+|---|---:|---:|---:|
+| セッション開始フックのコマンド数、コアプラグイン | 4 | 1 | −75% |
+| セッション開始フックがすべて終わるまで | 153.2 ms | 85.0 ms | −44.5% |
+| 決定の再チェック、決定 1,000 件と未完了項目 500 件 | 19.16 ms | 3.74 ms | −80.5% |
+| `node scripts/cli.mjs --help` | 73.9 ms | 55.7 ms | −24.6% |
+| 大きな `SKILL.md` 6 つの合計 | 95,617 B | 9,717 B | −89.8% |
+| セッション状態のファイル数、生成データ、新しいものは 5% | 37,801 | 1,891 | −95.0% |
+| `context.db`、生成データ、保存した出力 260 件 | 93.9 MB | 16.5 MB | −82.4% |
+| Rust のフック状態、30 プロセス、15,000 操作 | — | ロックエラー 0 件、中央値 0.08 ms | 新規 |
+
+最後の 3 行は、エンジンに含まれるテストを生成データで実行した結果です。状態ファイルが減るのは、7 日間使われなかったセッションを削除するためです。
+`context.db` が小さくなるのは、索引が本文を二重に保存しなくなったことと、20 MiB の上限により最近使った 79 件だけが残ることによります。
+
+測定環境は Windows 11 x64、RAM 64 GB、Node.js 26.15.1、Rust 1.101.0 です。時間は中央値で、マシンによって変わります。トークン数はバイト数を 4 で割った推定値です。
+すべての結果とコマンドは [Wiki](https://github.com/ChibiKit/dotskills/wiki/Benchmarks) にあります。
 
 ## 返答の言語
 
@@ -257,6 +318,7 @@ dotskills はエージェントが返答する言語を決めません。別の�
 | [Hooks and Guardrails](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails) | フックのイベント、ブロックのルール、プロジェクトの保護 |
 | [Decision Memory and Context Mode](https://github.com/ChibiKit/dotskills/wiki/Decision-Memory-and-Context-Mode) | 決定の記録と、保存した出力の検索 |
 | [Architecture](https://github.com/ChibiKit/dotskills/wiki/Architecture) | 構成要素、データの流れ、安全のルール |
+| [Benchmarks](https://github.com/ChibiKit/dotskills/wiki/Benchmarks) | 実測の比較、測定条件、コマンド |
 | [Troubleshooting and FAQ](https://github.com/ChibiKit/dotskills/wiki/Troubleshooting-and-FAQ) | 問題の調べ方と既知の制限 |
 | [Contributing](https://github.com/ChibiKit/dotskills/wiki/Contributing) | テスト、慣例、翻訳のルール |
 

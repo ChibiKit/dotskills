@@ -36,6 +36,8 @@
 | 푸시 뒤 정리 | 병합된 워크트리를 직접 지웁니다 | 병합됐고 깨끗한 워크트리만 지웁니다. 확실하지 않으면 남깁니다 |
 | 여러 에이전트 설정 | 호스트마다 훅 설정을 고칩니다 | `install` 한 번으로 찾은 호스트를 모두 설정하고, `uninstall`로 되돌립니다 |
 
+실측 비교는 [벤치마크](#도입-전과-후)에 있습니다.
+
 코어에는 텔레메트리가 없고, 코어 플러그인은 데이터를 밖으로 보내지 않습니다. 스킬 본문과 명령 출력은
 대부분 한국어입니다. 스킬은 어느 언어로 요청해도 동작하며, [답변 언어](#답변-언어)는 따로 정할 수 있습니다.
 
@@ -125,7 +127,7 @@ dotskills install
 | `humanizer-ko` | 기계가 쓴 듯한 한국어 글을 다듬습니다 |
 | `impeccable` | 화면을 설계하고 평가하고 다듬습니다. 처음 실행할 때 약 22MB인 제3자 엔진을 내려받아 SHA-256을 확인합니다 |
 | `jev` | 판단을 맡긴 글을 외부 API로 보냅니다. 본인 키가 필요합니다 |
-| `master-prompt` | 호스트마다 전역 지시 파일에 공통 작업 원칙을 넣습니다 |
+| `master-prompt` | 호스트마다 전역 지시 파일에 공통 작업 원칙을 넣습니다. AI 모델을 고르기 전에 실제 제공 여부, 상업 라이선스, 비용, 언어 적합성을 그날 확인하라는 원칙도 들어 있습니다 |
 | `parallel-orchestration` | 여러 에이전트에 일을 나누는 방법을 안내합니다 |
 | `task-observer` | 되풀이되는 불편을 스킬 개선으로 연결합니다 |
 | `visual-briefing` | 확인된 변경을 한 장으로 비교합니다 |
@@ -142,6 +144,8 @@ dotskills install
   [바꿀 수 있습니다](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard).
 - `maintenance`는 깨끗하고, 병합됐고, 아무도 쓰지 않는 워크트리만 지웁니다. 프로젝트 루트에 빈
   `.dotskills-protect` 파일을 두면 그 프로젝트는 정리하지 않습니다.
+- `node scripts/cli.mjs hook-mode rust`를 실행하면 결정 훅을 Rust 엔진이 처리합니다. `node scripts/cli.mjs hook-mode js`로 바로 되돌릴 수 있습니다.
+  기본값은 `js`입니다.
 
 전체 훅과 한계는 [Hooks and Guardrails](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails)에 있습니다.
 
@@ -158,8 +162,13 @@ node "$dm" search "state"
 node "$dm" check
 ```
 
-대체된 결정은 검색, 요약, 프롬프트에 더는 나오지 않습니다. 훅은 세션을 시작할 때 요약을, 프롬프트마다
-관련된 결정을 넣어 줍니다.
+대체된 결정은 검색, 요약, 프롬프트에 더는 나오지 않습니다. 훅은 기록을 두 단계로 씁니다.
+
+1. 세션을 시작할 때는 번호와 한 줄 요약만 적은 목록을 2KB 이내로 넣습니다.
+2. 도구를 실행하기 전에는 스코프가 맞는 기록만 씁니다. 치명적이거나, 보안에 관련되거나, 파괴적인 작업에 관한 기록은 세션마다 한 번
+   호출을 막고, 나머지는 문맥에 덧붙입니다.
+
+등급과 스코프는 `--grade destructive --scope "git push"`처럼 적습니다. 프롬프트마다 관련된 결정을 넣는 동작은 그대로입니다.
 
 ### 컨텍스트 모드
 
@@ -173,6 +182,26 @@ dotskills context stats
 
 두 저장소의 사용법은
 [Decision Memory and Context Mode](https://github.com/ChibiKit/dotskills/wiki/Decision-Memory-and-Context-Mode)에 있습니다.
+
+### 프로젝트 지도와 시험 고르기
+
+에이전트가 코드를 덜 읽고 시험을 덜 돌리게 돕는 명령입니다. 따로 켤 필요가 없고, 시키지 않은 일은 하지 않습니다.
+
+```sh
+dotskills map index
+dotskills map query hook bridge --with-guide
+
+node scripts/cli.mjs guide check --root <project>
+node scripts/cli.mjs test-affected --root <project> --base main --explain
+node scripts/cli.mjs eval-gate --base main --dry-run
+```
+
+뒤의 세 명령과 `hook-mode`는 클론한 폴더에서 실행하십시오. 엔진인 `dotskills` 프로그램은 이 명령을 아직 넘겨받지 않습니다.
+
+- `map`은 파일마다 무슨 일을 하는지 로컬 색인에 담습니다. 검색하면 지도 전체 대신 파일을 세 개까지만 보여 줍니다.
+- `guide`는 프로젝트를 설명하는 3KB 이하의 카드 한 장, `GUIDE.md`를 점검합니다.
+- `test-affected`는 변경이 닿을 수 있는 Rust, JavaScript, TypeScript, Python 시험을 보여 줍니다. 확신할 수 없으면 전체를 고릅니다.
+- `eval-gate`는 dotskills 자체를 고칠 때 씁니다. 커밋이 훅, 스킬, 카드, CLI를 건드렸을 때만 해당 시험을 돌립니다.
 
 ## 아키텍처
 
@@ -224,7 +253,38 @@ flowchart LR
 node benchmarks/run-bench.mjs
 ```
 
-검색 시간과 정리 결과는 [전체 출력](https://github.com/ChibiKit/dotskills/wiki/Decision-Memory-and-Context-Mode#benchmarks)에 있습니다.
+### 도입 전과 후
+
+| 하는 일 | 도입 전 | dotskills 1.46.0 | 차이 |
+|---|---|---|---:|
+| 실패 2건이 든 테스트 로그 읽기 | 컨텍스트에 24,957 B | 요약 1,618 B. 원문은 SQLite FTS5로 검색할 수 있습니다 | −93.5% |
+| 이 저장소에서 모듈 찾기 | `MODULE_MAP.md` 전체 읽기: 16,668 B, 약 4,167토큰 | `map query --with-guide`: 358 B, 약 90토큰, 26.6 ms | −97.9% |
+| 시험 10개짜리 생성 프로젝트에서 시험 고르기 | 10개 모두 실행 | `test-affected`가 문서만 바뀌면 0개, 모듈 하나면 1개, 함께 쓰는 모듈이면 3개를 고름 | 변경에 따라 다름 |
+| 문서만 바뀐 dotskills 커밋 점검 | 훅, 스킬, 카드, CLI 시험 실행: 5,196.5 ms | `eval-gate`가 건너뜀: 162.8 ms | −96.9% |
+| 호스트 다섯 개 설정 | 호스트마다 훅 설정을 고침 | `install` 한 번. 설정 파일마다 최대 한 번만 씁니다 | 재지 않음 |
+
+지도 검색 값은 질의 다섯 개의 중앙값이며, 답의 크기는 115~505 B였습니다. 생성 프로젝트에서도 이름을 계산해서 모듈을 불러오는 파일이 하나라도
+있으면 10개를 모두 고릅니다. **dotskills 저장소가 바로 그런 경우입니다. 1.46.0까지의 최근 커밋 20개에서 `test-affected`는 모두 전체 시험을
+골랐습니다.** 얼마나 줄어드는지는 코드가 모듈을 불러오는 방식에 달려 있습니다.
+
+### 1.44.4에서 1.46.0까지
+
+| 항목 | 1.44.4 | 1.46.0 | 변화 |
+|---|---:|---:|---:|
+| 세션 시작 훅 명령 수, 코어 플러그인 | 4 | 1 | −75% |
+| 세션 시작 훅이 모두 끝날 때까지 | 153.2 ms | 85.0 ms | −44.5% |
+| 반복되는 결정 검사, 결정 1,000건과 미완료 항목 500개 | 19.16 ms | 3.74 ms | −80.5% |
+| `node scripts/cli.mjs --help` | 73.9 ms | 55.7 ms | −24.6% |
+| 큰 `SKILL.md` 6개의 합 | 95,617 B | 9,717 B | −89.8% |
+| 세션 상태 파일 수, 생성 데이터, 최근 파일 5% | 37,801 | 1,891 | −95.0% |
+| `context.db`, 생성 데이터, 저장된 출력 260건 | 93.9 MB | 16.5 MB | −82.4% |
+| Rust 훅 상태 저장소, 프로세스 30개, 작업 15,000건 | — | 잠금 오류 0건, 중앙값 0.08 ms | 신규 |
+
+마지막 세 줄은 엔진에 든 시험을 생성 데이터로 돌린 값입니다. 상태 파일은 7일 동안 쓰지 않은 세션을 지워서 줄었습니다. `context.db`는 색인이 본문을
+두 번 저장하지 않게 됐고, 20 MiB 상한 때문에 최근에 쓴 출력 79건만 남아서 줄었습니다.
+
+측정 환경은 Windows 11 x64, RAM 64 GB, Node.js 26.15.1, Rust 1.101.0입니다. 시간은 중앙값이며 PC에 따라 달라집니다. 토큰은 바이트를 4로 나눈
+추정치입니다. 전체 결과와 명령은 [위키](https://github.com/ChibiKit/dotskills/wiki/Benchmarks)에 있습니다.
 
 ## 답변 언어
 
@@ -257,6 +317,7 @@ dotskills는 에이전트의 답변 언어를 정하지 않습니다. 다른 언
 | [Hooks and Guardrails](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails) | 훅 이벤트, 차단 규칙, 프로젝트 보호 |
 | [Decision Memory and Context Mode](https://github.com/ChibiKit/dotskills/wiki/Decision-Memory-and-Context-Mode) | 결정 기록과 저장된 출력 검색 |
 | [Architecture](https://github.com/ChibiKit/dotskills/wiki/Architecture) | 구성 요소, 데이터 흐름, 안전 규칙 |
+| [Benchmarks](https://github.com/ChibiKit/dotskills/wiki/Benchmarks) | 실측 비교, 측정 조건, 명령 |
 | [Troubleshooting and FAQ](https://github.com/ChibiKit/dotskills/wiki/Troubleshooting-and-FAQ) | 문제 진단과 알려진 한계 |
 | [Contributing](https://github.com/ChibiKit/dotskills/wiki/Contributing) | 테스트, 관례, 번역 규칙 |
 
