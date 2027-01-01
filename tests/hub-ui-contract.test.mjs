@@ -24,6 +24,16 @@ const delayNext = (page, method, url) => page.evaluate((m, u) => {
   };
 }, method, url);
 const release = async (page) => { await until(() => page.evaluate(() => Boolean(window.__release)), "붙잡은 쓰기"); await page.evaluate(() => window.__release()); };
+/** 다음 쓰기 하나는 서버가 바로 처리하지만 답은 `release` 할 때까지 오지 않는다. */
+const holdAnswer = (page, method, url) => page.evaluate((m, u) => {
+  const real = window.fetch;
+  window.__release = undefined;
+  window.fetch = async (input, init) => {
+    const response = await real(input, init);
+    if (init?.method === m && input === u) { window.fetch = real; await new Promise((done) => { window.__release = done; }); }
+    return response;
+  };
+}, method, url);
 /** 다음 쓰기 하나는 서버가 처리하지만 답이 오는 길에 끊긴다. */
 const loseAnswer = (page, method, url) => page.evaluate((m, u) => {
   const real = window.fetch;
@@ -119,6 +129,26 @@ scenario("D01: 기획서와 블록은 읽은 판을 밝혀 저장한다", async 
   });
 });
 
+for (const outside of [false, true]) scenario(`D01: 첫 저장의 답이 늦어도 다음 저장은 읽은 판을 밝힌다 (${outside ? "그 사이 바깥 변경이 있다" : "바깥 변경이 없다"})`, async ({ hub, page, expectedRefusals, spec }) => {
+  const address = `/api/specs/${spec.id}`;
+  const first = spec.version;
+  const original = spec.title;
+  expectedRefusals.push(address);
+  await page.see(".spec-item[aria-current]", original);
+  await holdAnswer(page, "PATCH", address);
+  await page.fill(".north-star-text", "First self save");
+  await page.fill(".spec-title", "Second self save");
+  await page.see(".stale-bar span", "changed somewhere else"); // 답이 오기 전에 실시간 조회가 자기 저장을 먼저 가져왔다
+  await page.click(".stale-bar button", "Save my text");
+  if (outside) { spec.title = "External change"; spec.version += 1; }
+  await release(page);
+  await until(() => sentTo(hub, "PATCH", address).length === 2, "두 번째 저장");
+  await settled();
+  assert.deepEqual(sentTo(hub, "PATCH", address).map(({ body }) => body.baseVersion), [first, first + 1]);
+  assert.deepEqual([spec.title, await value(page, ".spec-title")], [outside ? "External change" : "Second self save", "Second self save"]);
+  assert.equal(await page.evaluate(() => document.querySelector(".stale-bar").hidden), !outside);
+});
+
 scenario("D02: 이슈는 읽은 브리프를 밝혀 고친다", async ({ t, hub, page, sent, visit, expectedRefusals }) => {
   const issue = hub.db.issues.find((row) => row.id === "HUB-3");
   const address = "/api/issues/HUB-3";
@@ -202,6 +232,19 @@ scenario("B03: 올리기 창은 서버의 상한을 쓴다", async ({ t, hub, pa
     expectedRefusals.push("/api/health");
     hub.gate.refuse.push({ method: "GET", path: "/api/health" });
     await hint("Up to 15.0 MB");
+  });
+  await t.test("답에 쓸 수 있는 data 가 없어도 창이 열린다", async () => {
+    for (const reply of ['{"ok":true,"data":null}', '{"ok":true}', '{"ok":true,"data":"text"}']) {
+      await page.evaluate((body) => {
+        const real = window.fetch;
+        window.fetch = (input, init) => {
+          if (input !== "/api/health") return real(input, init);
+          window.fetch = real;
+          return Promise.resolve(new Response(body, { headers: { "Content-Type": "application/json" } }));
+        };
+      }, reply);
+      await hint("Up to 15.0 MB");
+    }
   });
 }, { readOnly: true });
 

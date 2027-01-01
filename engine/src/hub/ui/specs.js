@@ -292,8 +292,10 @@ export function createSpecsView(root, ctx) {
    */
   async function patch(specId, address, field, value, more) {
     const send = async () => {
-      const reply = await api("PATCH", address, { [field]: value, ...more, baseVersion: bases.get(specId) });
-      bases.set(specId, bases.get(specId) + 1); // every write that names its version makes exactly one
+      const baseVersion = bases.get(specId);
+      const reply = await api("PATCH", address, { [field]: value, ...more, baseVersion });
+      // A write that names its version makes exactly the next one. A live read may have brought that one before this answer, so it is not counted again.
+      bases.set(specId, Math.max(bases.get(specId), baseVersion + 1));
       return reply;
     };
     const write = (writes.get(specId) ?? Promise.resolve()).then(send, send);

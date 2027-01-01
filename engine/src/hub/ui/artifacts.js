@@ -249,7 +249,7 @@ export function createArtifactsView(root, ctx) {
   /* ---------- Upload ---------- */
 
   /** The size this server takes, or nothing when it does not say. The server checks the size again, so a guess loses nothing. */
-  const serverLimit = () => api("GET", "/api/health").then(({ artifactLimit }) => (Number.isSafeInteger(artifactLimit) && artifactLimit > 0 ? artifactLimit : undefined), () => undefined);
+  const serverLimit = () => api("GET", "/api/health").then((health) => (Number.isSafeInteger(health?.artifactLimit) && health.artifactLimit > 0 ? health.artifactLimit : undefined), () => undefined);
 
   async function upload() {
     const [issueOptions, specOptions, bodyLimit] = await Promise.all([ctx.issueOptions(tr("option.noIssue")), ctx.specOptions(tr("option.noSpec")), serverLimit()]);

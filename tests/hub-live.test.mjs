@@ -479,6 +479,33 @@ live("D01: 기획서와 블록은 읽은 판에서만 저장되고, 어긋나면
   }
 }, { allow: [/409.*\/api\/(?:specs\/SPEC-1|nodes\/NODE-)/] });
 
+for (const outside of [false, true]) live(`D01: 첫 저장의 답이 늦어도 다음 저장은 읽은 판을 밝힌다 (${outside ? "그 사이 바깥 변경이 있다" : "바깥 변경이 없다"})`, async ({ hub, page }) => {
+  hub("spec", "create", "--title", "Offline sync for notes", "--north-star", "Notes stay usable.");
+  await page.see(".spec-item[aria-current]", "Offline sync for notes");
+  // 모든 저장의 판과 결과를 적고, 첫 저장은 서버가 처리한 뒤 답만 붙잡는다.
+  await page.evaluate(() => {
+    const real = window.fetch;
+    window.__writes = [];
+    window.fetch = async (input, init) => {
+      const response = await real(input, init);
+      if (init?.method !== "PATCH") return response;
+      window.__writes.push([JSON.parse(init.body).baseVersion, response.status]);
+      if (window.__writes.length === 1) await new Promise((done) => { window.__release = done; });
+      return response;
+    };
+  });
+  await page.fill(".north-star-text", "First self save");
+  await page.fill(".spec-title", "Second self save");
+  await page.see(".stale-bar span", "changed somewhere else");
+  await page.click(".stale-bar button", "Save my text");
+  if (outside) hub("spec", "revise", "SPEC-1", "--note", "third party", "--title", "External change");
+  await release(page);
+  const writes = await until(() => page.evaluate(() => window.__writes.length === 2 && window.__writes), "두 번째 저장");
+  assert.deepEqual(writes, [[1, 200], [2, outside ? 409 : 200]]);
+  assert.deepEqual([hub("spec", "show", "SPEC-1").spec.title, await value(page, ".spec-title")], [outside ? "External change" : "Second self save", "Second self save"]);
+  if (outside) await page.see(".stale-bar span", "not saved yet");
+}, { allow: outside ? [/409.*\/api\/specs\/SPEC-1/] : [] });
+
 live("D02: 이슈 경계는 읽은 브리프에서만 저장되고, 어긋나면 초안이 남는다", async ({ hub, call, page, visit }) => {
   const id = hub("issue", "create", "--title", "Replay the queue", "--goal", "Queued edits arrive in order.", "--owns", "src/a.rs").id;
   const address = `/api/issues/${id}`;
