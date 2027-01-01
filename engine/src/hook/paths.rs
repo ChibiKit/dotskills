@@ -111,21 +111,19 @@ fn ancestors(dir: &str) -> impl Iterator<Item = PathBuf> + '_ {
     Path::new(dir).ancestors().map(Path::to_path_buf)
 }
 
-/// 저장소의 작업 폴더. 저장소 밖이면 `cwd`. `cwd` 는 절대 경로다.
-pub fn repo_root(cwd: &str) -> String {
-    ancestors(cwd)
-        .find(|dir| dir.join(".git").exists())
-        .map_or_else(|| cwd.to_owned(), |dir| dir.to_string_lossy().into_owned())
-}
-
 fn read_trimmed(file: &Path) -> Option<String> {
     let text = std::fs::read(file).ok()?;
     Some(text::trim(&String::from_utf8_lossy(&text)).to_owned())
 }
 
-/// `git rev-parse --git-common-dir` 와 같은 값. git 을 실행하지 않고 `.git` 파일만 읽는다.
-fn git_common_dir(cwd: &str) -> Option<String> {
-    let dir = ancestors(cwd).take(64).find(|dir| dir.join(".git").exists())?;
+/// 작업 폴더와, `git rev-parse --git-common-dir` 와 같은 값.
+struct Repository {
+    root: PathBuf,
+    common: String,
+}
+
+/// `dir` 바로 아래의 `.git` 이 진짜 저장소를 가리킬 때만 답한다. 빈 `.git` 처럼 `HEAD` 가 없으면 저장소가 아니다.
+fn repository_at(dir: PathBuf) -> Option<Repository> {
     let dot_git = dir.join(".git");
     let git_dir = if dot_git.is_dir() {
         dot_git.to_string_lossy().into_owned()
@@ -134,14 +132,28 @@ fn git_common_dir(cwd: &str) -> Option<String> {
         let target = pointer.lines().find_map(|line| line.strip_prefix("gitdir:")).map(text::trim).filter(|t| !t.is_empty())?;
         resolve(&dir.to_string_lossy(), target)
     };
-    if !Path::new(&git_dir).is_dir() {
+    if !Path::new(&git_dir).join("HEAD").exists() {
         return None;
     }
     let common = match read_trimmed(&Path::new(&git_dir).join("commondir")).filter(|t| !t.is_empty()) {
         Some(common) => resolve(&git_dir, &common),
         None => git_dir,
     };
-    Path::new(&common).is_dir().then_some(common)
+    Path::new(&common).is_dir().then_some(Repository { root: dir, common })
+}
+
+/// `project.mjs` 의 `repository` 와 같다. git 을 실행하지 않고 `.git` 만 읽으며, 저장소가 아닌 `.git` 은 건너뛰고 위로 올라간다.
+fn repository(cwd: &str) -> Option<Repository> {
+    ancestors(cwd).take(64).find_map(repository_at)
+}
+
+/// 저장소의 작업 폴더. 저장소 밖이면 `cwd`. `cwd` 는 절대 경로다.
+pub fn repo_root(cwd: &str) -> String {
+    repository(cwd).map_or_else(|| cwd.to_owned(), |repo| repo.root.to_string_lossy().into_owned())
+}
+
+fn git_common_dir(cwd: &str) -> Option<String> {
+    repository(cwd).map(|repo| repo.common)
 }
 
 /// 링크를 푼 실제 경로. Windows 의 `\\?\` 는 뗀다.
@@ -271,5 +283,78 @@ mod tests {
         assert_eq!(inside(base, base).as_deref(), Some(""));
         assert_eq!(inside(base, r"X:\Work\shopping\a"), None);
         assert_eq!(inside(base, r"c:\Work\shop\a"), None);
+    }
+}
+
+#[cfg(test)]
+mod repository_tests {
+    use super::*;
+    use std::fs;
+
+    /// 임시 폴더 위쪽에 저장소가 있어도 답이 흔들리지 않게 바깥 저장소를 하나 두고 그 안에서 본다.
+    fn outer() -> (tempfile::TempDir, PathBuf) {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("outer");
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(root.join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        (temp, root)
+    }
+
+    fn text(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    fn assert_repository(cwd: &Path, root: &Path, common: &Path) {
+        assert_eq!(git_common_dir(&text(cwd)).as_deref(), Some(text(common).as_str()));
+        assert_eq!(repo_root(&text(cwd)), text(root));
+    }
+
+    #[test]
+    fn lone_empty_git_dir_is_not_a_repository() {
+        let temp = tempfile::tempdir().unwrap();
+        let lone = temp.path().join("lone");
+        fs::create_dir_all(lone.join(".git")).unwrap();
+        let (lone, above) = (text(&lone), text(temp.path()));
+        assert_eq!(git_common_dir(&lone), git_common_dir(&above));
+        assert_eq!(project_id(&lone), project_id(&above));
+        if git_common_dir(&above).is_none() {
+            assert_eq!(project_id(&lone), "default");
+            assert_eq!(repo_root(&lone), lone);
+        }
+    }
+
+    #[test]
+    fn empty_git_dir_inside_a_repository_finds_the_outer_one() {
+        let (_temp, root) = outer();
+        let nested = root.join("nested");
+        fs::create_dir_all(nested.join(".git")).unwrap();
+        assert_repository(&nested, &root, &root.join(".git"));
+        assert_eq!(project_id(&text(&nested)), project_id(&text(&root)));
+    }
+
+    #[test]
+    fn git_dir_with_head_is_a_repository() {
+        let (_temp, root) = outer();
+        let sub = root.join("src");
+        fs::create_dir_all(&sub).unwrap();
+        assert_repository(&root, &root, &root.join(".git"));
+        assert_repository(&sub, &root, &root.join(".git"));
+        assert!(project_id(&text(&sub)).starts_with("outer-"));
+    }
+
+    #[test]
+    fn worktree_git_file_needs_head_where_it_points() {
+        let (_temp, root) = outer();
+        let meta = root.join(".git").join("worktrees").join("wt");
+        fs::create_dir_all(&meta).unwrap();
+        fs::write(meta.join("commondir"), "../..\n").unwrap();
+        let tree = root.join("wt");
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(tree.join(".git"), format!("gitdir: {}\n", text(&meta))).unwrap();
+        // 가리키는 곳에 HEAD 가 없으면 건너뛰고 바깥 저장소를 찾는다.
+        assert_repository(&tree, &root, &root.join(".git"));
+        fs::write(meta.join("HEAD"), "ref: refs/heads/wt\n").unwrap();
+        assert_repository(&tree, &tree, &root.join(".git"));
+        assert_eq!(project_id(&text(&tree)), project_id(&text(&root)));
     }
 }
