@@ -5,7 +5,18 @@
 
 // 주석·여러 줄 글·한 줄 글·구두점·맨 낱말. 줄바꿈도 값의 끝을 정하므로 조각이다.
 const TOKEN = /#[^\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|[[\]{}=,.\n]|[^\s#"'[\]{}=,.]+/g;
-const QUOTED = /^["']/;
+const ESCAPE = /\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|(["\\btnfr]))/g;
+const CONTROL = { b: "\b", t: "\t", n: "\n", f: "\f", r: "\r" };
+/** 이름 하나. 큰따옴표 이름은 이스케이프를 풀고, 작은따옴표 이름은 글자 그대로다. 틀린 이스케이프는 남겨 둔다. */
+const keyName = (token) => {
+  if (token[0] === "'") return token.slice(1, -1);
+  if (token[0] !== '"') return token;
+  return token.slice(1, -1).replace(ESCAPE, (raw, short, long, char) => {
+    if (char) return CONTROL[char] ?? char;
+    const code = parseInt(short ?? long, 16);
+    return code > 0x10ffff ? raw : String.fromCodePoint(code);
+  });
+};
 
 /** @param {string[]} wanted 이름의 경로. @returns {string|undefined} 값의 글. 같은 이름이 둘이면 TOML 이 아니므로 앞의 것 */
 export function tomlValue(text, wanted) {
@@ -13,7 +24,7 @@ export function tomlValue(text, wanted) {
   let at = 0, found;
   const path = () => {
     const names = [];
-    for (; at < tokens.length && !/^[\]=\n,{}[]$/.test(tokens[at]); at++) if (tokens[at] !== ".") names.push(QUOTED.test(tokens[at]) ? tokens[at].slice(1, -1) : tokens[at]);
+    for (; at < tokens.length && !/^[\]=\n,{}[]$/.test(tokens[at]); at++) if (tokens[at] !== ".") names.push(keyName(tokens[at]));
     return names;
   };
   const value = (name) => {

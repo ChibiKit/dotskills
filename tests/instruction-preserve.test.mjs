@@ -9,6 +9,7 @@ import { applyPlan, buildPlan, restorePlan } from "../scripts/lib/instruction-pl
 import { describePlan, describeReport, instructionReport } from "../scripts/lib/instruction-report.mjs";
 import { installMasterPrompt, removeCommonBlocks, removeHeadingSection, upsertCommonBlocks, upsertPrinciplesBlock } from "../scripts/lib/master-prompt-install.mjs";
 import { disablePlugins } from "../scripts/lib/ownership.mjs";
+import { tomlValue } from "../scripts/lib/toml-values.mjs";
 import { ROOT, sandbox, write } from "./support/hook-sandbox.mjs";
 
 const TEAM = "빌드 오류는 ticket 코드와 담당 팀을 함께 적는다.";
@@ -35,6 +36,17 @@ test("A01: 남의 블록 안에 든 예시는 설치도 해제도 지우지 않�
   assert.equal(removed.problems.length, 5);
   for (const problem of removed.problems) assert.match(problem, /unclosed-begin:team@L1/);
   for (const text of [`<!-- BEGIN team -->\n${SAMPLE}\n`, `${SAMPLE}\n<!-- END team -->\n`]) assert.throws(() => removeCommonBlocks(text), { code: "BROKEN_MARKER" }, text);
+}));
+
+test("A01: ASCII 밖의 이름이나 콜론이 든 바깥 블록 속 예시도 지우지 않는다", () => sandbox((box) => {
+  for (const name of ["team:rules", "팀 규칙"]) for (const [bom, eol] of [["", "\n"], ["\uFEFF", "\r\n"]]) {
+    const nested = bom + `<!-- BEGIN ${name} -->\n<!-- BEGIN dotskills-memory -->\nKEEP-TEAM\n<!-- END dotskills-memory -->\n<!-- END ${name} -->\n`.replaceAll("\n", eol);
+    const { installed, after, removed, last } = everyHost(box, nested), label = JSON.stringify([name, eol]);
+    assert.equal(installed.ok, false, label);
+    for (const text of [...after, ...last]) assert.equal(text, nested, label);
+    assert.equal(removed.problems.length, 5, label);
+    for (const problem of removed.problems) assert.ok(problem.includes(`unclosed-begin:${name}@L1`), problem);
+  }
 }));
 
 test("A02: 들여쓴 코드 예시 속의 마커는 글이다", () => sandbox((box) => {
@@ -142,6 +154,14 @@ test("A09: Grok 호환 설정은 TOML 의 어느 표기로 꺼도 꺼진 것이�
   const on = ["", "[compat]\nclaude = { agents = true }\n", "[other]\nclaude = { agents = false }\n", "# compat.claude.agents = false\n", "[[compat.claude]]\nagents = false\n", "\"compat.claude\".agents = false\n", "note = \"\"\"\ncompat.claude.agents = false\n\"\"\"\n", "[compat]\nclaude = { inner = { agents = false } }\n", "compat = {", "=\n]]}}\n[", "a = [[["];
   for (const toml of off) assert.equal(size(toml), 1, toml);
   for (const toml of on) assert.equal(size(toml), 2, toml);
+}));
+
+test("A09: 큰따옴표 키의 TOML 이스케이프는 풀어 읽고, 작은따옴표 키는 글자 그대로다", () => sandbox(({ at, home, env }) => {
+  write(at(".claude", "CLAUDE.md"), put("", "claude")); write(at(".grok", "AGENTS.md"), put("", "grok"));
+  const size = (key) => { write(at(".grok", "config.toml"), `compat = { claude = { ${key} = false } }\n`); return inspectInstructions({ home, env }).reads.find((item) => item.host === "grok").effectiveFiles.length; };
+  for (const key of ['"agents"', String.raw`"\u0061gents"`, String.raw`"\U00000061gents"`]) assert.equal(size(key), 1, key);
+  for (const key of [String.raw`'\u0061gents'`, String.raw`"\\u0061gents"`, String.raw`"\tagents"`, String.raw`"\U99999999gents"`]) assert.equal(size(key), 2, key);
+  assert.equal(tomlValue(String.raw`"\"\\\b\t\n\f\r" = 1`, ['"\\\b\t\n\f\r']), "1");
 }));
 
 test("A10: 두 호스트가 같은 파일을 쓰면 계획도 적용도 한 번이다", () => sandbox((box) => {

@@ -37,8 +37,29 @@ const commands = (root) => (...args) => {
   return JSON.parse(run.stdout);
 };
 
+/** fetch 와 Chrome 이 열지 않는 포트(WHATWG Fetch 의 bad port). 운영체제가 빈 포트로 줄 수 있다. */
+const BAD_PORTS = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465,
+  512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+]);
+
+/** 열 수 있는 포트를 받을 때까지 서버를 다시 띄운다. */
+async function onUsablePort(start, attempts = 5) {
+  const refused = [];
+  while (refused.length < attempts) {
+    const server = await start(), port = Number(new URL(server.url).port);
+    if (!BAD_PORTS.has(port)) return server;
+    refused.push(port);
+    await server.stop();
+  }
+  assert.fail(`열 수 있는 포트를 받지 못했다: ${refused.join(", ")}`);
+}
+
+/** fetch 가 실패하면 주소(포트 포함)와 까닭을 남긴다. */
+const reach = (url, init) => fetch(url, init).catch((error) => { throw new Error(`fetch ${url} 실패 (포트 ${new URL(url).port}): ${error.cause?.message ?? error.message}`, { cause: error }); });
+
 /** 서버를 띄우고 주소와 끄는 함수를 돌려준다. */
-async function serve(root) {
+async function spawnServer(root) {
   const server = spawn(ENGINE, ["hub", "serve", "--port", "0", "--no-open", "--root", root], { stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
   const stop = async () => { const exited = once(server, "exit"); server.kill(); await exited; };
   const [line] = await once(createInterface({ input: server.stdout }), "line");
@@ -47,6 +68,7 @@ async function serve(root) {
   assert.ok(url, line);
   return { url, stop };
 }
+const serve = (root) => onUsablePort(() => spawnServer(root));
 
 /** 화면 언어는 브라우저를 따르므로, 시험하는 PC 의 언어와 상관없이 영어로 연다. */
 async function openInEnglish(url) {
@@ -73,10 +95,10 @@ const live = (name, run, { browser = true, git = false, allow = [] } = {}) => te
   hub("init");
   server = await serve(root);
   const { url } = server;
-  const token = (await (await fetch(url)).text()).match(/name="dotskills-token" content="([0-9a-f]{64})"/)[1];
+  const token = (await (await reach(url)).text()).match(/name="dotskills-token" content="([0-9a-f]{64})"/)[1];
   /** 화면이 쓰는 것과 같은 토큰으로 부른다. */
   const call = async (method, api, body) => {
-    const response = await fetch(new URL(api, url), { method, headers: { "X-Dotskills-Token": token, "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+    const response = await reach(new URL(api, url).href, { method, headers: { "X-Dotskills-Token": token, "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
     return { status: response.status, ...(await response.json()) };
   };
   const block = (spec, kind, title, body, ...more) => hub("spec", "add-node", spec, "--kind", kind, "--title", title, "--body", body, ...more);
@@ -120,9 +142,18 @@ function localizedIn(page) {
   return { choose, say, localized };
 }
 
+test("제한 포트는 알아보고 다시 받으며, 실패에는 포트를 남긴다", async () => {
+  const stopped = [], from = (...ports) => async () => { const port = ports.shift(); return { url: `http://127.0.0.1:${port}/`, stop: async () => stopped.push(port) }; };
+  const server = await onUsablePort(from(6665, 10080, 50123));
+  assert.deepEqual([server.url, stopped], ["http://127.0.0.1:50123/", [6665, 10080]]);
+  await assert.rejects(onUsablePort(from(6666, 6667), 2), /6666, 6667/);
+  // 목록이 실제 fetch 와 같은지 본다. bad port 는 연결하기 전에 거절된다.
+  for (const port of BAD_PORTS) await assert.rejects(reach(`http://127.0.0.1:${port}/`), new RegExp(`포트 ${port}\\): bad port`));
+});
+
 describe("실제 서버", { skip: !(ENGINE && findChrome()) && "DOTSKILLS_HUB_LIVE_ENGINE 과 Chrome 이 필요하다" }, () => {
 live("토큰: 없거나 틀리거나 다른 출처면 403, 맞으면 통과", async ({ hub, url, token }) => {
-  const create = (headers) => fetch(`${url}api/issues`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ title: "forged", goal: "g" }) });
+  const create = (headers) => reach(`${url}api/issues`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ title: "forged", goal: "g" }) });
   for (const [headers, code] of [[{}, "csrf_invalid"], [{ "X-Dotskills-Token": "0".repeat(64) }, "csrf_invalid"], [{ "X-Dotskills-Token": token, Origin: "http://evil.example" }, "origin_forbidden"]]) {
     const refused = await create(headers);
     assert.deepEqual([refused.status, (await refused.json()).error.code], [403, code]);
@@ -281,7 +312,7 @@ live("산출물: 명령줄로 더한 페이지를 격리해 보여 주고 글자
   assert.deepEqual(probe, { origin: "null", parent: "blocked", api: "blocked" });
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("iframe")].map((el) => el.getAttribute("sandbox"))), ["allow-scripts"]);
   await page.see(".preview-meta .hash code", mockup.sha256);
-  const raw = await fetch(`${url}artifacts/${mockup.id}/raw`);
+  const raw = await reach(`${url}artifacts/${mockup.id}/raw`);
   assert.match(raw.headers.get("content-security-policy"), /^sandbox allow-scripts; default-src 'none'/);
   assert.equal(raw.headers.get("x-content-type-options"), "nosniff");
   await clean("산출물");
