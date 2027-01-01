@@ -134,6 +134,46 @@ test("SessionStart: Antigravity 와 Claude 포맷을 구분해 반환한다", ()
   }
 });
 
+test("SessionStart: 디스크 opt-out 이 있으면 환경변수가 없어도 --track 을 부르지 않는다", () => {
+  const ctx = makeTempRepo();
+  try {
+    fs.writeFileSync(path.join(ctx.home, ".gortex", "config.yaml"), "repos: []\n");
+    const dotHome = path.join(ctx.root, "dot");
+    const trackCalls = (files, { dir = dotHome, env = { DOTSKILLS_HOME: dotHome } } = {}) => {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true });
+      for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
+      const calls = [];
+      const spawn = (_bin, args) => { calls.push(args); return { on() {}, unref() {} }; };
+      handleSessionStart({ session_id: "s1", cwd: ctx.repo }, {
+        home: ctx.home, gortexBin: ctx.fakeBin, spawn, env: { GORTEX_HOME: path.join(ctx.home, ".gortex"), ...env },
+      });
+      return calls.filter((args) => args.includes("--track")).length;
+    };
+
+    for (const text of ["0", "off", "false", " OFF\r\n", "\ufeffFalse\n"]) {
+      assert.equal(trackCalls({ "gortex-auto-track": text }), 0, JSON.stringify(text));
+    }
+    for (const text of ['{"autoTrack":false}', '\ufeff{"autoTrack":false}\n']) {
+      assert.equal(trackCalls({ "gortex-config.json": text }), 0, text);
+    }
+    assert.equal(trackCalls({ "gortex-auto-track": "1", "gortex-config.json": '{"autoTrack":false}' }), 0);
+    // DOTSKILLS_HOME 이 없으면 홈의 .dotskills 를 본다.
+    assert.equal(trackCalls({ "gortex-auto-track": "0" }, { dir: path.join(ctx.home, ".dotskills"), env: {} }), 0);
+    assert.equal(trackCalls({}, { env: { DOTSKILLS_HOME: dotHome, DOTSKILLS_GORTEX_AUTO_TRACK: "0" } }), 0);
+
+    assert.equal(trackCalls({}), 1);
+    for (const text of ["", "1", "on", "offline"]) {
+      assert.equal(trackCalls({ "gortex-auto-track": text }), 1, JSON.stringify(text));
+    }
+    for (const text of ["{", "null", "{}", '{"autoTrack":true}', '{"autoTrack":"false"}']) {
+      assert.equal(trackCalls({ "gortex-config.json": text }), 1, text);
+    }
+  } finally {
+    fs.rmSync(ctx.root, { recursive: true, force: true });
+  }
+});
+
 test("옆 폴더에 만든 연결된 작업 트리는 본 저장소의 추적 여부를 따른다", () => {
   const ctx = makeTempRepo();
   try {

@@ -208,6 +208,26 @@ fn grouped_dependencies_and_symbol_parts() {
     assert!(query(&db, &["absent"], 1, true).unwrap().is_empty());
 }
 
+// NTFS lists names case-insensitively, so mixed case exposes an unsorted walk there too.
+#[test]
+fn indexes_in_file_name_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("C")).unwrap();
+    for file in ["f.rs", "a.rs", "C/d.rs", "B.rs", "C/E.rs"] {
+        fs::write(tmp.path().join(file), "pub struct Item;").unwrap();
+    }
+    let mut db = Connection::open_in_memory().unwrap();
+    index::build(&mut db, tmp.path(), b"test").unwrap();
+    let paths = db
+        .prepare("SELECT path FROM manifest ORDER BY id")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(paths, ["B.rs", "C/E.rs", "C/d.rs", "a.rs", "f.rs"]);
+}
+
 #[cfg(windows)]
 #[test]
 fn locked_file_names_path_and_rolls_back() {
