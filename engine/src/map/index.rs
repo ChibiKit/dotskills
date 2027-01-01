@@ -23,8 +23,10 @@ fn walk(
     dir: &Path,
     visit: &mut impl FnMut(&str, Language, &str) -> Result<()>,
 ) -> Result<()> {
-    for item in fs::read_dir(dir)? {
-        let item = item?;
+    // read_dir order depends on the filesystem; sort so every OS assigns the same row ids.
+    let mut items = fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
+    items.sort_by_key(|item| item.file_name());
+    for item in items {
         let meta = item.metadata()?;
         if linked(&meta) {
             continue;

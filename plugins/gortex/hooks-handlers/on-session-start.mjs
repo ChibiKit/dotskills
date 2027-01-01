@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { cooling, daemonConfig } from "../scripts/watchdog.mjs";
 import { spawn } from "node:child_process";
@@ -39,6 +40,23 @@ function startBackgroundTrack(gortexBin, repoRoot, tracked, env, launch = spawn)
   } catch { /* 훅은 세션 시작을 막지 않는다 */ }
 }
 
+/**
+ * 자동 추적을 껐는지. 부모 프로세스가 옛 환경변수를 물려주면 끈 값이 사라지므로 디스크 설정도 본다.
+ * 읽지 못한 파일은 끄지 않은 것으로 본다. config.json 은 스키마가 모르는 키를 거부하므로 전용 파일을 쓴다.
+ */
+function autoTrackDisabled(env, home = os.homedir()) {
+  if (env.DOTSKILLS_GORTEX_AUTO_TRACK === "0") return true;
+  const dotHome = env.DOTSKILLS_HOME || path.join(home, ".dotskills");
+  // trim 은 Windows 편집기가 붙이는 BOM 도 지운다.
+  const read = (name) => fs.readFileSync(path.join(dotHome, name), "utf8").trim();
+  try {
+    if (/^(?:0|off|false)$/i.test(read("gortex-auto-track"))) return true;
+  } catch { /* 없으면 다음 설정 */ }
+  try {
+    return JSON.parse(read("gortex-config.json")).autoTrack === false;
+  } catch { return false; }
+}
+
 export function handleSessionStart(inp, opts = {}) {
   const env = opts.env || process.env;
   const isAntigravity = Boolean(
@@ -55,8 +73,7 @@ export function handleSessionStart(inp, opts = {}) {
   if (!gortexBin || !repoRoot) return formatReply(isAntigravity, null);
 
   const tracked = isRepoTracked(repoRoot, { env, home: opts.home });
-  const autoTrack = env.DOTSKILLS_GORTEX_AUTO_TRACK !== "0";
-  if (tracked || autoTrack) {
+  if (tracked || !autoTrackDisabled(env, opts.home)) {
     startBackgroundTrack(gortexBin, repoRoot, tracked, env, opts.spawn);
   }
 
