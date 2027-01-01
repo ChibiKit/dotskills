@@ -184,7 +184,7 @@ test("doctor: DOTSKILLS_HOME 만 있어도 풀리고, 위치 미지정은 홈 �
   const none = guide(["doctor", "--agent", "codex"], { DOTSKILLS_HOME: undefined, DM_DB: undefined, DM_CLI: undefined, HOME: home, USERPROFILE: home });
   assert.equal(none.code, 0, none.err);
   assert.equal(none.json.db, path.join(home, ".dotskills", "decision-memory", "default.db"), "위치 미지정이면 홈 기본값");
-  const onC = guide(["doctor", "--agent", "codex"], { DM_DB: "C:\\x\\m.db", DM_CLI: DM });
+  const onC = guide(["doctor", "--agent", "codex"], { DM_DB: process.platform === "win32" ? "C:\\x\\m.db" : "/x/m.db", DM_CLI: DM });
   assert.equal(onC.code, 0, "C: 도 거부하지 않는다(doctor 는 파일을 만들지 않는다)");
   const rel = guide(["doctor", "--agent", "codex"], { DM_DB: "relative\\m.db", DM_CLI: DM });
   assert.equal(rel.code, 1);

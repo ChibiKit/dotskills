@@ -9,6 +9,10 @@ const FAKE = fileURLToPath(new URL("./fake-cli.mjs", import.meta.url));
 export const FAKE_KEY = ["zz", "FAKE", "LADDERKEY0123456789"].join("-");
 let n = 0;
 
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** 그 프로세스가 5초 안에 끝나는지. */
+export const gone = async pid => { for (let i = 0; i < 50 && alive(pid); i++) await new Promise(r => setTimeout(r, 100)); return !alive(pid); };
+
 /** 시험마다 새 홈. clis 에 적은 CLI 만 설치된 것으로 보인다. answer 는 모델이 낼 {q0: …}, cleanup 은 세션 정리가 걸릴 시간과 종료 코드 {ms, code}. */
 export function ladder({ clis = [], answer = { q0: { noul: 0.9, confidence: 0.8 } }, mode = {}, cleanup = {}, ...extra } = {}) {
   const home = path.join(tmp, `ladder-${++n}`), log = path.join(home, "cli.log");
@@ -21,7 +25,13 @@ export function ladder({ clis = [], answer = { q0: { noul: 0.9, confidence: 0.8 
   });
   for (const key of ["CLAUDECODE", "CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_CI", "GEMINI_CLI", "OPENCODE", "GROK_AGENT", "GROK_SESSION_ID", "GROK_HOOK_EVENT"]) if (!(key in extra)) delete env[key];
   const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line)) : []);
-  return { home, env, calls, asked: () => calls().filter(c => !c.cleanup), jev: (args, input) => runCli(args, env, input) };
+  /** 멈춘 가짜 CLI 와 그 자식은 홈이 없어지면 스스로 끝난다. PID 로 끝내면 그사이 번호를 물려받은 남의 프로세스를 끝낼 수 있다. */
+  const reap = async () => {
+    const pids = calls().flatMap(c => [c.pid, c.grandchild ?? []].flat());
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+    for (const pid of pids) if (!await gone(pid)) throw new Error(`시험이 띄운 ${pid} 가 남았다`);
+  };
+  return { home, env, calls, reap, asked: () => calls().filter(c => !c.cleanup), jev: (args, input) => runCli(args, env, input) };
 }
 
 /** 공급자마다의 응답 봉투에 답을 담는다. */
@@ -41,4 +51,4 @@ export const providerEnv = (id, url) => ({
 }[id]);
 
 export const noul = ["noul", "The change touches money", "--state", "결제 금액을 바꾼다"];
-export { fakeServer };
+export { FAKE, fakeServer, JEV };

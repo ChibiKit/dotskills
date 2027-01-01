@@ -253,11 +253,15 @@ function control() {
   assert.equal(dm(["--db", db, "add", "decision", "--text", "대조군"]).code, 0, "E: 경로에서 add 가 성공해야 한다");
 }
 
+/** 만들지 않고 이름만 쓰는 절대 경로. 윈도우에서는 그 드라이브의, 다른 OS 에서는 루트 아래의 것이다. */
+const abs = (drive, ...parts) => path.join(process.platform === "win32" ? `${drive}:\\` : "/", ...parts);
+
 test("C: 허용: --db·DM_DB·DOTSKILLS_HOME 이 C: 여도 위치 규칙은 거부하지 않는다(순수 함수로만 확인 — C: 에 파일을 만들지 않는다)", async () => {
   const S = await import(STORE);
-  assert.equal(S.resolveDbPath({ db: "C:\\dm-pure\\a.db" }), "C:\\dm-pure\\a.db");
-  assert.equal(S.resolveDbPath({ env: { DM_DB: "c:/dm-pure/a.db" } }), path.resolve("c:/dm-pure/a.db"));
-  assert.equal(S.resolveDbPath({ env: { DOTSKILLS_HOME: "C:\\dm-pure" }, project: "p" }), "C:\\dm-pure\\decision-memory\\p.db");
+  assert.equal(S.resolveDbPath({ db: abs("C", "dm-pure", "a.db") }), abs("C", "dm-pure", "a.db"));
+  const loose = process.platform === "win32" ? "c:/dm-pure/a.db" : "/dm-pure/./a.db";
+  assert.equal(S.resolveDbPath({ env: { DM_DB: loose } }), path.resolve(loose));
+  assert.equal(S.resolveDbPath({ env: { DOTSKILLS_HOME: abs("C", "dm-pure") }, project: "p" }), abs("C", "dm-pure", "decision-memory", "p.db"));
   assert.throws(() => S.resolveDbPath({ env: { DM_DB: "relative\\a.db" } }), /절대/);
   assert.throws(() => S.resolveDbPath({ env: { DM_DB: "\\\\host\\share\\a.db" } }), /UNC/);
 });
@@ -323,11 +327,11 @@ test("store API: resolveDbPath 는 순수 함수(C: 허용·홈 기본값), open
   const S = await import(STORE);
   assert.equal(typeof S.resolveDbPath, "function");
   assert.equal(typeof S.openStore, "function");
-  assert.equal(S.resolveDbPath({ env: { DOTSKILLS_HOME: "E:\\work\\home" }, project: "p" }), "E:\\work\\home\\decision-memory\\p.db");
-  assert.equal(S.resolveDbPath({ env: { DM_DB: "E:\\x\\y.db", DOTSKILLS_HOME: "E:\\h" } }), "E:\\x\\y.db");
-  assert.equal(S.resolveDbPath({ env: { DM_DB: "C:\\a.db" } }), "C:\\a.db");
-  assert.equal(S.resolveDbPath({ env: { USERPROFILE: "E:\\u" }, project: "p" }), "E:\\u\\.dotskills\\decision-memory\\p.db");
-  assert.equal(S.resolveDbPath({ env: { HOME: "E:\\u" } }), "E:\\u\\.dotskills\\decision-memory\\default.db");
+  assert.equal(S.resolveDbPath({ env: { DOTSKILLS_HOME: abs("E", "work", "home") }, project: "p" }), abs("E", "work", "home", "decision-memory", "p.db"));
+  assert.equal(S.resolveDbPath({ env: { DM_DB: abs("E", "x", "y.db"), DOTSKILLS_HOME: abs("E", "h") } }), abs("E", "x", "y.db"));
+  assert.equal(S.resolveDbPath({ env: { DM_DB: abs("C", "a.db") } }), abs("C", "a.db"));
+  assert.equal(S.resolveDbPath({ env: { USERPROFILE: abs("E", "u") }, project: "p" }), abs("E", "u", ".dotskills", "decision-memory", "p.db"));
+  assert.equal(S.resolveDbPath({ env: { HOME: abs("E", "u") } }), abs("E", "u", ".dotskills", "decision-memory", "default.db"));
   const dir = mk();
   const db = dbOf(dir);
   const id = add(db, "decision", "API 로도 열린다").id;

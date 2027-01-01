@@ -42,6 +42,8 @@ function maintain(args, env) {
   try { json = JSON.parse(r.stdout); } catch { /* */ }
   return { code: r.status, out: r.stdout, err: r.stderr, json };
 }
+/** 어느 OS 에서도 만들 수 없는 폴더: 이미 있는 파일의 아래. */
+const unreachable = (w) => path.join(w.db, "no-such-nas");
 const readState = (w) => JSON.parse(fs.readFileSync(w.state, "utf8"));
 const backups = (w) => (fs.existsSync(w.nas) ? fs.readdirSync(w.nas).filter((n) => new RegExp("^" + w.name + "-\\d{8}\\.db$").test(n)) : []);
 function waitFor(pred, ms = 10000) {
@@ -93,9 +95,9 @@ test("--force 는 상태와 무관하게 다시 만든다", () => {
   assert.notEqual(f.json.skipped, true);
 });
 
-test("NAS 에 닿지 못하면(없는 드라이브) exit 0 + {ok:false}, 상태에 ok:false 로 남고 다음 실행이 재시도한다", () => {
+test("NAS 에 닿지 못하면(만들 수 없는 폴더) exit 0 + {ok:false}, 상태에 ok:false 로 남고 다음 실행이 재시도한다", () => {
   const w = world();
-  const bad = maintain(["backup", "--date", "2026-11-07"], { ...w.env, DM_NAS_DIR: "Q:\\no-such-nas\\decision-memory" });
+  const bad = maintain(["backup", "--date", "2026-11-07"], { ...w.env, DM_NAS_DIR: unreachable(w) });
   assert.equal(bad.code, 0, "soft: 본 작업을 막지 않는다");
   assert.equal(bad.json.ok, false);
   assert.equal(readState(w).ok, false);
@@ -146,7 +148,7 @@ test("SessionStart 훅: 하루 한 번 백업을 분리 실행한다 — 훅은 
 
 test("SessionStart: NAS 불가여도 훅은 exit 0·3초 이내, 출력(결정 블록)은 그대로", () => {
   const w = world();
-  const r = hook(SESSION, { cwd: proj(), hook_event_name: "SessionStart" }, { ...w.env, DM_NAS_DIR: "Q:\\no-such-nas\\x" });
+  const r = hook(SESSION, { cwd: proj(), hook_event_name: "SessionStart" }, { ...w.env, DM_NAS_DIR: unreachable(w) });
   assert.equal(r.code, 0);
   assert.ok(r.ms < 3000);
   assert.ok(r.out.includes("## 결정 기억"), "dm4 블록은 백업과 무관하게 나온다");

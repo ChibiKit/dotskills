@@ -1,14 +1,18 @@
 // node --test plugins/jev/tests/ladder-cli.test.mjs
 // 4순위(로그인된 CLI): 격리 인자, 재귀 차단, 시간 초과 때 자식 정리, 다음 칸으로 넘어가기. 가짜 CLI 만 쓴다.
-import { FAKE_KEY, ladder, noul } from "./support/ladder-env.mjs";
+import { FAKE, FAKE_KEY, gone, JEV, ladder, noul } from "./support/ladder-env.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 
 const NAMES = ["claude", "codex", "gemini", "opencode", "grok"];
-const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const gone = async pid => { for (let i = 0; i < 50 && alive(pid); i++) await new Promise(r => setTimeout(r, 100)); return !alive(pid); };
+const CLI_RUN = new URL("../scripts/cli-run.mjs", import.meta.url).href;
+/** 멈추는 CLI 를 쓰는 시험의 환경. 단언이 실패해도 시험이 띄운 것을 모두 끝낸다. */
+const hanging = (t, options) => { const f = ladder(options); t.after(f.reap); return f; };
+const assertTreeGone = async call => { for (const pid of [call.pid, call.grandchild]) assert.ok(await gone(pid), `${pid} 가 살아 있다`); };
 
 /** CLI 마다 도구·MCP·훅·세션을 끄는 인자나 환경. 하나라도 빠지면 격리가 깨진다. */
 const ISOLATION = {
@@ -80,22 +84,69 @@ test("실패한 CLI 다음에 다른 CLI 가 답하고, --strict·강제는 첫 
   assert.ok(!all.json.degraded);
 });
 
-test("시간 초과: 자식과 손자를 모두 끝낸 뒤 상한 안에서 강등한다", async () => {
-  const f = ladder({ clis: ["claude", "codex"], mode: { claude: "hang", codex: "hang" }, JEV_CLI_TIMEOUT_MS: "1500" }), t0 = Date.now(), r = await f.jev(noul);
+test("시간 초과: 자식과 손자를 모두 끝낸 뒤 상한 안에서 강등한다", async t => {
+  const f = hanging(t, { clis: ["claude", "codex"], mode: { claude: "hang", codex: "hang" }, JEV_CLI_TIMEOUT_MS: "1500" }), t0 = Date.now(), r = await f.jev(noul);
   assert.ok(Date.now() - t0 < 12_000, `${Date.now() - t0}ms`);
   assert.equal(r.status, 0);
   assert.equal(r.json.degraded, true);
   assert.match(r.json.attempts[0].error, /시간 초과/);
   const calls = f.asked();
   assert.deepEqual(calls.map(c => c.kind), ["claude"], "남은 시간이 없으면 다음 CLI 를 띄우지 않는다");
-  for (const pid of [calls[0].pid, calls[0].grandchild]) assert.ok(await gone(pid), `${pid} 가 살아 있다`);
+  await assertTreeGone(calls[0]);
   const strict = await f.jev([...noul, "--strict", "--timeout-ms", "800"]);
   assert.equal(strict.status, 1);
   assert.match(strict.json.error, /800ms/);
 });
 
-test("세션 정리: 요청의 상한 안에서 끝내고, 못 지운 것은 결과에 드러낸다", async () => {
-  const slow = ladder({ clis: ["grok"], cleanup: { ms: 30_000 } }), t0 = Date.now(), r = await slow.jev([...noul, "--timeout-ms", "3000"]);
+test("끊기가 기다리는 시간보다 오래 걸려도, 답을 돌려준 뒤 나가기 전에 자식과 손자를 끝낸다", async t => {
+  const f = hanging(t, { clis: ["claude"], mode: { claude: "hang" } });
+  // taskkill 은 50ms 안에 끝나지 않는다. 그때 끊기를 그만두면 손자가 남는다.
+  const script = `const { runProcess } = await import(${JSON.stringify(CLI_RUN)});
+    const r = await runProcess({ file: process.execPath, args: [process.argv[1], "--no-session-persistence"] }, { timeoutMs: 3000, killMs: 50 });
+    console.log(JSON.stringify(r)); process.exit(0);`;
+  const p = spawn(process.execPath, ["--input-type=module", "-e", script, FAKE], { env: f.env, windowsHide: true });
+  let out = ""; p.stdout.on("data", c => { out += c; });
+  await once(p, "close");
+  assert.match(JSON.parse(out).error, /시간 초과/);
+  await assertTreeGone(f.asked()[0]);
+});
+
+test("taskkill 이 거듭 실패해도 CLI 만 먼저 끝내지 않고 다시 불러 손자까지 끝낸다", { skip: process.platform !== "win32" && "taskkill 은 윈도우에만 있다" }, async t => {
+  // 바로 나가면 나가기 직전의 정리가, 그냥 두면 뒤에서 도는 정리가 다시 부른다.
+  await Promise.all([true, false].map(async exitNow => {
+    const f = hanging(t, { clis: ["claude"], mode: { claude: "hang" } });
+    const script = `import child from "node:child_process"; import { syncBuiltinESMExports } from "node:module";
+      let calls = 0;
+      for (const name of ["spawn", "spawnSync"]) {
+        const real = child[name];
+        child[name] = (file, args, options) => /taskkill/.test(file) && ++calls <= 3 ? real(process.execPath, ["-e", "process.exit(1)"], options) : real(file, args, options);
+      }
+      syncBuiltinESMExports();
+      const { runProcess } = await import(${JSON.stringify(CLI_RUN)});
+      process.on("exit", () => console.log(calls));
+      await runProcess({ file: process.execPath, args: [process.argv[1], "--no-session-persistence"] }, { timeoutMs: 3000, killMs: 50 });
+      if (${exitNow}) process.exit(0);`;
+    const p = spawn(process.execPath, ["--input-type=module", "-e", script, FAKE], { env: f.env, windowsHide: true });
+    let out = ""; p.stdout.on("data", c => { out += c; });
+    await once(p, "close");
+    await assertTreeGone(f.asked()[0]);
+    if (!exitNow) assert.ok(Number(out) > 3, `실패한 뒤 다시 부른 횟수: ${out}`);
+  }));
+});
+
+test("신호로 끝나도 자식과 손자를 먼저 끝내고 같은 신호로 나간다", { skip: process.platform === "win32" && "윈도우의 kill 은 신호를 전하지 않고 바로 끝낸다" }, async t => {
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+    const f = hanging(t, { clis: ["claude"], mode: { claude: "hang" } }), p = spawn(process.execPath, [JEV, ...noul], { env: f.env }), closed = once(p, "close");
+    p.stdin.end();
+    while (!f.asked().length && p.exitCode === null) await new Promise(r => setTimeout(r, 50));
+    p.kill(signal);
+    assert.deepEqual(await closed, [null, signal]);
+    await assertTreeGone(f.asked()[0]);
+  }
+});
+
+test("세션 정리: 요청의 상한 안에서 끝내고, 못 지운 것은 결과에 드러낸다", async t => {
+  const slow = hanging(t, { clis: ["grok"], cleanup: { ms: 30_000 } }), t0 = Date.now(), r = await slow.jev([...noul, "--timeout-ms", "3000"]);
   assert.ok(Date.now() - t0 < 10_000, `${Date.now() - t0}ms`);
   assert.ok(r.json.ms <= 3000, `정리를 끊는 시간까지 상한에 든다: ${r.json.ms}ms`);
   assert.equal(r.json.ok, true, r.stdout);
@@ -121,8 +172,8 @@ test("답 형식이 틀리고 세션 정리도 실패하면 두 이유를 모두
   assert.equal(failed.error.match(/세션 정리 실패/g).length, 1, "같은 글을 두 번 적지 않는다");
 });
 
-test("세션 정리 몫을 남긴다: 답이 없어 시간이 다 가도 세션을 지우거나, 못 지웠다고 적는다", async () => {
-  const f = ladder({ clis: ["grok"], mode: { grok: "hang" } }), r = await f.jev([...noul, "--timeout-ms", "5000"]), [{ error }] = r.json.attempts;
+test("세션 정리 몫을 남긴다: 답이 없어 시간이 다 가도 세션을 지우거나, 못 지웠다고 적는다", async t => {
+  const f = hanging(t, { clis: ["grok"], mode: { grok: "hang" } }), r = await f.jev([...noul, "--timeout-ms", "5000"]), [{ error }] = r.json.attempts;
   assert.match(error, /시간 초과 \(4000ms\)/, "상한의 20% 를 정리 몫으로 남긴다");
   // 느린 PC 에서는 자식을 끝내는 데 그 몫을 다 쓸 수 있다. 그때는 못 지웠다고 적어야 한다.
   assert.ok(f.calls().some(c => c.cleanup) || /세션 정리 실패/.test(error), error);

@@ -22,6 +22,7 @@ export async function sandbox(run) {
   write(files.toml, '[marketplaces.dotskills]\nsource = "x"\n');
   write(files.agy, "{}");
   write(files.openCode, { plugins: ["file:///opt/other"] });
+  fs.mkdirSync(at(".grok"), { recursive: true }); // 없으면 이 PC 의 PATH 에 grok 이 있는지에 따라 설치 대상이 달라진다
   const env = { ...hostlessEnv(), ...fakeEngineEnv(), HOME: home, USERPROFILE: home, TEMP: base, TMP: base, TMPDIR: base, DOTSKILLS_CODEX_BIN: path.join(ROOT, "tests", "support", "fake-codex.mjs"), DOTSKILLS_PROTECT_SCAN_ROOTS: work };
   for (const name of ["DOTSKILLS_HOME", "DM_DB", "DM_CLI", "DUALTRACK_CODEX", "BLIND_AUDIT_WORKER", "APPDATA", "XDG_CONFIG_HOME"]) delete env[name];
   const spawn = (args, input) => spawnSync(process.execPath, args, { env, cwd: work, input, encoding: "utf8", windowsHide: true, timeout: 60000 });

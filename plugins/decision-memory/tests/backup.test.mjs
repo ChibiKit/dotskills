@@ -37,6 +37,8 @@ function makeDb(dir, rows = 3) {
   d.close();
   return p;
 }
+/** 어느 OS 에서도 만들 수 없는 폴더: 이미 있는 파일의 아래. 드라이브 문자 경로는 POSIX 에서 보통 폴더 이름이라 그대로 만들어진다. */
+const unreachable = (file) => path.join(file, "no-such-nas");
 const sha = (f) => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");
 const day = (iso) => new Date(iso + "T03:00:00+09:00");
 function cli(args, env = {}) {
@@ -150,14 +152,14 @@ test("검증: verifyBackup — 정상 ok, 한 바이트 바뀌면 hash-mismatch,
   assert.equal(verifyBackup(junk).reason, "integrity");
 });
 
-test("실패는 던지지 않는다: 대상 폴더가 없는 드라이브·원본 없음·막아 둔 대상은 {ok:false,error}, 본 DB 는 그대로 쓸 수 있다", async () => {
+test("실패는 던지지 않는다: 닿을 수 없는 대상·원본 없음·막아 둔 대상은 {ok:false,error}, 본 DB 는 그대로 쓸 수 있다", async () => {
   const { backupDb } = await load();
   const dir = mk();
   const src = makeDb(dir);
   const beforeHash = sha(src);
-  const noDrive = backupDb({ dbPath: src, destDir: "Q:\\no-such-nas\\decision-memory", now: day("2026-11-07") });
-  assert.equal(noDrive.ok, false);
-  assert.ok(typeof noDrive.error === "string" && noDrive.error.length > 0);
+  const noNas = backupDb({ dbPath: src, destDir: unreachable(src), now: day("2026-11-07") });
+  assert.equal(noNas.ok, false);
+  assert.ok(typeof noNas.error === "string" && noNas.error.length > 0);
   const noSrc = backupDb({ dbPath: path.join(dir, "missing.db"), destDir: path.join(mk(), "nas"), now: day("2026-11-07") });
   assert.equal(noSrc.ok, false);
   const denied = path.join(mk(), "denied");
@@ -235,10 +237,10 @@ test("CLI run: 정상이면 JSON {ok:true,file} exit 0, 대상 폴더는 --dest 
 test("CLI run 실패: exit 1 이지만 --soft 면 exit 0(훅·예약 작업이 본 작업을 막지 않게), JSON 에 ok:false", () => {
   const dir = mk();
   const src = makeDb(dir);
-  const hard = cli(["run", "--db", src, "--dest", "Q:\\no-such-nas\\x", "--date", "2026-11-07"]);
+  const hard = cli(["run", "--db", src, "--dest", unreachable(src), "--date", "2026-11-07"]);
   assert.equal(hard.code, 1);
   assert.equal(hard.json.ok, false);
-  const soft = cli(["run", "--db", src, "--dest", "Q:\\no-such-nas\\x", "--date", "2026-11-07", "--soft"]);
+  const soft = cli(["run", "--db", src, "--dest", unreachable(src), "--date", "2026-11-07", "--soft"]);
   assert.equal(soft.code, 0);
   assert.equal(soft.json.ok, false);
 });
