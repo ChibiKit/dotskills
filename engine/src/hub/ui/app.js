@@ -11,6 +11,7 @@ const EVENT_PAGE = 100;
 const EVENT_KEEP = 200;
 const RETRY_MIN_MS = 500;
 const RETRY_MAX_MS = 10_000;
+const READ_TIMEOUT_MS = 30_000; // the next read waits for this one, so an answer that never comes has to fail
 // EventSource only delivers named events that have a listener. A kind missing here is still
 // picked up: the next known event exposes a gap in `seq`, and the gap is read from /api/events.
 const EVENT_KINDS = [
@@ -51,6 +52,28 @@ function h(selector, props, ...children) {
 }
 
 const empty = (title, hint, action) => h("div.empty", null, h("p.empty-title", null, title), hint && h("p", null, hint), action);
+const retryButton = (action) => h("button.btn", { type: "button", onclick: () => attempt(action) }, tr("action.retry"));
+
+/** Remembers the focused control. `data-key` finds the one that replaced it if the page was redrawn since. */
+function keepFocus() {
+  const el = document.activeElement;
+  const key = el?.closest("[data-key]")?.dataset.key;
+  return () => (el?.isConnected ? el : key && document.querySelector(`[data-key="${CSS.escape(key)}"]`))?.focus({ preventScroll: true });
+}
+
+const drawn = new WeakMap(); // element -> what it showed last
+
+/** Rebuilds `el` only when `state` changed, so an unrelated event moves neither the focus nor the scroll position. */
+function redraw(el, state, build) {
+  const next = JSON.stringify(state);
+  if (drawn.get(el) === next) return;
+  drawn.set(el, next);
+  const back = el.contains(document.activeElement) ? keepFocus() : undefined;
+  build();
+  back?.();
+}
+
+const supersededPill = ({ supersededBy }) => h("span.badge.superseded", { title: tr("node.supersededHint") }, supersededBy ? tr("node.supersededBy", { id: supersededBy }) : tr("node.superseded"));
 
 /* ---------- API ---------- */
 
@@ -64,15 +87,15 @@ class HubProblem extends Error {
 }
 const problem = (detail) => new HubProblem(detail);
 
-const csrfToken = document.querySelector('meta[name="dotskills-token"]').content;
+let csrfToken = document.querySelector('meta[name="dotskills-token"]').content;
 
-async function api(method, url, body) {
+async function request(method, url, body) {
   const headers = { Accept: "application/json" };
   if (method !== "GET") headers["X-Dotskills-Token"] = csrfToken;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let response;
   try {
-    response = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    response = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: method === "GET" ? AbortSignal.timeout(READ_TIMEOUT_MS) : undefined });
   } catch {
     throw new HubProblem(tr("error.networkDetail"), "network");
   }
@@ -80,6 +103,33 @@ async function api(method, url, body) {
   if (typeof reply?.ok !== "boolean") throw new HubProblem(tr("error.replyDetail", { status: response.status }), "bad_response");
   if (!reply.ok) throw new HubProblem(errorDetail(reply.error ?? {}), reply.error?.code ?? "unknown");
   return reply.data;
+}
+
+const identify = async () => { const { version, dbPath } = await request("GET", "/api/health"); return `${version} ${dbPath}`; };
+/** The server this page came from. It stays unknown when the first answer is lost, and then no token is renewed. */
+const openedOn = identify().catch(() => undefined);
+
+/** A restarted server has a new token. Another version or another database is not the server this page was made for. */
+async function renewToken() {
+  const origin = await openedOn;
+  if (!origin || await identify() !== origin) return false;
+  const page = await fetch("/").then((response) => response.text());
+  const token = /name="dotskills-token" content="([^"]+)"/.exec(page)?.[1];
+  if (!token || token === csrfToken) return false;
+  csrfToken = token;
+  return true;
+}
+
+/** The server checks the token before it reads the body, so a request refused with `csrf_invalid` wrote nothing and can be sent again. */
+async function api(method, url, body) {
+  const used = csrfToken;
+  try {
+    return await request(method, url, body);
+  } catch (error) {
+    if (error.code !== "csrf_invalid") throw error;
+    if (used === csrfToken && !await renewToken().catch(() => false) && used === csrfToken) throw error;
+    return request(method, url, body);
+  }
 }
 
 /** Accepts both a bare value and one wrapped under its own name ({ spec: {...} }). */
@@ -114,7 +164,8 @@ const statusBadge = (status) => h("span.badge.status", { "data-status": status }
 
 function toast(message, tone = "ok") {
   const item = h("div.toast", { "data-tone": tone }, message);
-  byId("toasts").querySelector('[data-tone="ok"]')?.remove();
+  // An error must not hide that something was just saved.
+  if (tone === "ok") byId("toasts").querySelector('[data-tone="ok"]')?.remove();
   byId("toasts").append(item);
   setTimeout(() => item.remove(), tone === "error" ? 8000 : 3500);
 }
@@ -133,6 +184,29 @@ async function attempt(action) {
     return false;
   }
 }
+
+const errorLine = () => h("p.form-error", { role: "alert", hidden: true });
+function showFailure(line, failure) {
+  setChildren(line, errorText(failure));
+  line.hidden = false;
+}
+
+/** Runs one action at a time for the buttons around `line`. A dialog covers the toasts, so a failure is shown in `line`. */
+const exclusive = (line) => async (action) => {
+  const buttons = [...line.parentElement.querySelectorAll("button:enabled")];
+  if (!buttons.length) return; // another action is running
+  const back = keepFocus();
+  line.hidden = true;
+  for (const button of buttons) button.disabled = true;
+  try {
+    await action();
+  } catch (failure) {
+    showFailure(line, failure);
+  } finally {
+    for (const button of buttons) button.disabled = false;
+    if (document.activeElement === document.body) back();
+  }
+};
 
 async function copyText(text) {
   try {
@@ -168,7 +242,7 @@ function control(field) {
  */
 function buildForm({ fields, submitLabel, onSubmit }) {
   const controls = new Map(fields.map((field) => [field, control(field)]));
-  const error = h("p.form-error", { role: "alert", hidden: true });
+  const error = errorLine();
   const submit = h("button.btn.btn-primary", { type: "submit" }, submitLabel);
   const read = () => {
     const values = {};
@@ -192,8 +266,7 @@ function buildForm({ fields, submitLabel, onSubmit }) {
         if (blank) throw problem(label("errorDetail", "empty_field", { field: blank.label }));
         await onSubmit(values, form);
       } catch (failure) {
-        setChildren(error, errorText(failure));
-        error.hidden = false;
+        showFailure(error, failure);
       } finally {
         submit.disabled = false;
       }
@@ -209,7 +282,12 @@ function buildForm({ fields, submitLabel, onSubmit }) {
 }
 
 function openDialog({ title, content, wide = false }) {
-  const dialog = h(wide ? "dialog.dialog.wide" : "dialog.dialog", { "aria-label": title, onclose: () => dialog.remove() },
+  const back = keepFocus();
+  const closed = () => {
+    dialog.remove();
+    if (document.activeElement === document.body) back(); // the browser cannot return to a button that was redrawn
+  };
+  const dialog = h(wide ? "dialog.dialog.wide" : "dialog.dialog", { "aria-label": title, onclose: closed },
     h("header.dialog-head", null, h("h2", null, title),
       h("button.btn.btn-icon.btn-quiet", { type: "button", "aria-label": tr("action.close"), onclick: () => dialog.close() }, "✕")),
     h("div.dialog-body", null, content));
@@ -229,9 +307,30 @@ function formDialog({ title, onSubmit, ...form }) {
 /* ---------- Drawer (one at a time) ---------- */
 
 let drawerState = null;
+const coversPage = matchMedia("(max-width: 640px)"); // the drawer is 640px wide, so nothing behind it is visible
+
+/** While the drawer covers the whole page, the controls behind it cannot be reached. */
+function syncDrawer() {
+  const drawer = byId("drawer");
+  const modal = Boolean(drawerState) && coversPage.matches;
+  for (const el of document.querySelectorAll(".skip-link, .topbar, main")) el.inert = modal;
+  if (modal) drawer.setAttribute("aria-modal", "true");
+  else drawer.removeAttribute("aria-modal");
+  if (modal && !document.querySelector("dialog[open]") && !drawer.contains(document.activeElement)) drawer.focus({ preventScroll: true });
+}
+
+function wrapDrawerFocus(event) {
+  const drawer = byId("drawer");
+  if (event.key !== "Tab" || !drawer.matches("[aria-modal]")) return;
+  const controls = [...drawer.querySelectorAll("a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, summary")].filter((el) => el.checkVisibility());
+  const [edge, next] = event.shiftKey ? [controls[0], controls.at(-1)] : [controls.at(-1), controls[0]];
+  if (document.activeElement !== edge && !(event.shiftKey && document.activeElement === drawer)) return;
+  event.preventDefault();
+  next.focus();
+}
 
 function openDrawer({ title, content, onClose }) {
-  const returnTo = drawerState?.returnTo ?? document.activeElement;
+  const returnTo = drawerState?.returnTo ?? keepFocus();
   const drawer = byId("drawer");
   drawerState = { returnTo, onClose, hash: location.hash };
   drawer.replaceChildren(
@@ -240,6 +339,7 @@ function openDrawer({ title, content, onClose }) {
     h("div.drawer-body", null, content));
   drawer.hidden = false;
   drawer.focus({ preventScroll: true });
+  syncDrawer();
 }
 
 /** `navigated` means the address already changed, so the owner must not change it again. */
@@ -249,7 +349,8 @@ function closeDrawer({ navigated = false } = {}) {
   drawerState = null;
   byId("drawer").hidden = true;
   byId("drawer").replaceChildren();
-  if (returnTo?.isConnected) returnTo.focus({ preventScroll: true });
+  syncDrawer();
+  returnTo();
   if (!navigated) onClose?.();
 }
 
@@ -297,8 +398,9 @@ const newIssue = () => attempt(async () => {
     onSubmit: async (values) => {
       checkNeeds(values);
       const issue = pick(await api("POST", "/api/issues", values), "issue");
+      // Saved: a list that fails to load after this must not offer the same form again.
+      toast(tr("issue.created", { id: issue.id }));
       go("board", issue.id);
-      await views.board.refresh();
     },
   });
 });
@@ -318,6 +420,7 @@ function route() {
   const active = TABS.includes(view) ? view : "specs";
   for (const name of TABS) {
     byId(`view-${name}`).hidden = name !== active;
+    if (name !== active) views[name].hide?.();
     const tab = document.querySelector(`[data-tab="${name}"]`);
     if (name === active) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
@@ -326,14 +429,75 @@ function route() {
   attempt(() => views[active].show(rawId ? decode(rawId) : undefined));
 }
 
+/** A link to the address already shown fires no `hashchange`, yet pressing it should load what was missing before. */
+function onLinkClick(event) {
+  const link = event.target.closest('a[href^="#/"]');
+  if (link?.getAttribute("href") === location.hash && !event.ctrlKey && !event.metaKey && !event.shiftKey) route();
+}
+
+/** The fragment is the router's, so the skip link must not change it. */
+function skipToContent(event) {
+  event.preventDefault();
+  byId("main").focus();
+  byId("main").scrollIntoView({ block: "start" });
+}
+
 /* ---------- Live events ---------- */
 
-const live = { lastSeq: 0, source: null, retryMs: RETRY_MIN_MS, recent: [], catchingUp: null };
+const live = { lastSeq: 0, state: "reconnecting", retryMs: RETRY_MIN_MS, retryTimer: undefined, recent: [], leads: false };
+const delayed = new Set(); // names of the reads that failed and wait for another try
 
-function setLive(state) {
-  const badge = byId("live");
-  badge.dataset.state = state;
-  setChildren(badge, label("live", state));
+function showLive() {
+  const state = live.state === "live" && delayed.size ? "delayed" : live.state;
+  redraw(byId("live"), state, () => {
+    byId("live").dataset.state = state;
+    setChildren(byId("live"), label("live", state));
+  });
+}
+
+/**
+ * Runs `read` after a change, at most once per `wait` ms however many changes arrive, and again when one arrives
+ * during a run. A failed read is tried again. `soon` plans a run; `now` resolves after a run that began later than the call.
+ */
+function refresher(name, read, wait) {
+  let timer, running;
+  let again = false;
+  let retrying = false;
+  let retryMs = RETRY_MIN_MS;
+  const plan = (ms) => { clearTimeout(timer); timer = setTimeout(start, ms); };
+  const run = async () => {
+    try {
+      await read();
+      retryMs = RETRY_MIN_MS;
+      delayed.delete(name);
+    } catch (error) {
+      if (!(error instanceof HubProblem)) console.error(error); // a mistake in this page, not a failed request
+      delayed.add(name);
+      retrying = true;
+      plan(retryMs);
+      retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
+    }
+    showLive();
+    running = undefined;
+    if (again) plan(wait);
+  };
+  function start() {
+    clearTimeout(timer);
+    timer = undefined;
+    again = retrying = false;
+    running = run();
+    return running;
+  }
+  return {
+    soon() {
+      if (running) again = true;
+      else if (!timer || retrying) { retrying = false; plan(wait); }
+    },
+    async now() {
+      if (running) await running;
+      await (running ?? start());
+    },
+  };
 }
 
 function accept(event) {
@@ -343,34 +507,78 @@ function accept(event) {
   for (const view of Object.values(views)) view.onEvent(event);
 }
 
-/** Reads every event after the last one seen, page by page. Concurrent callers share one run. */
-function catchUp() {
-  live.catchingUp ??= (async () => {
-    for (;;) {
-      const before = live.lastSeq;
-      const page = pick(await api("GET", `/api/events?sinceSeq=${before}&limit=${EVENT_PAGE}`), "events");
-      [...page].sort((a, b) => a.seq - b.seq).forEach(accept);
-      if (page.length < EVENT_PAGE || live.lastSeq === before) return;
-    }
-  })().finally(() => { live.catchingUp = null; });
-  return live.catchingUp;
+/** Reads every event after the last one seen, page by page. */
+async function catchUp() {
+  for (;;) {
+    const before = live.lastSeq;
+    const page = pick(await api("GET", `/api/events?sinceSeq=${before}&limit=${EVENT_PAGE}`), "events");
+    [...page].sort((a, b) => a.seq - b.seq).forEach(accept);
+    if (page.length < EVENT_PAGE || live.lastSeq === before) return;
+  }
+}
+const missed = refresher("events", catchUp, 0);
+
+/** An event after a gap is not taken yet: that would move `lastSeq` past the missing ones. The read brings them all in order. */
+function receive(event) {
+  if (event.seq === live.lastSeq + 1) accept(event);
+  else if (event.seq > live.lastSeq) missed.soon();
 }
 
-async function onStreamMessage(message) {
+/* A browser allows six connections per server, and a stream holds one for as long as its tab is open. So one tab, the
+ * holder of the lock, reads the stream and passes it on. The browser hands the lock to the next tab when that one closes. */
+const SHARED_STREAM = "dotskills-hub-stream";
+const channel = window.BroadcastChannel && navigator.locks ? new BroadcastChannel(SHARED_STREAM) : null;
+const tell = (message) => { if (live.leads) channel?.postMessage(message); };
+
+function setLive(state) {
+  live.state = state;
+  showLive();
+  tell({ state, seq: live.lastSeq });
+}
+
+function onStreamMessage(message) {
   let event;
   try { event = JSON.parse(message.data); } catch { return; }
-  if (live.catchingUp || event.seq > live.lastSeq + 1) await catchUp().catch(() => {});
-  accept(event);
+  receive(event);
+  tell({ event });
+}
+
+function onChannelMessage({ data }) {
+  if (data.joined) {
+    if (!live.leads) return;
+    tell({ state: live.state, seq: live.lastSeq });
+    // A hidden tab's timers are slow, so a tab that just came into view does not wait for them.
+    if (live.retryTimer) connect();
+  } else if (data.event) receive(data.event);
+  else if (!live.leads) {
+    setLive(data.state);
+    if (data.seq > live.lastSeq) missed.soon();
+  }
+}
+
+function followStream() {
+  if (!channel) return connect();
+  channel.onmessage = onChannelMessage;
+  const join = () => channel.postMessage({ joined: true });
+  navigator.locks.request(SHARED_STREAM, () => {
+    live.leads = true;
+    connect();
+    return new Promise(() => {}); // held until this tab closes
+  }).catch(connect);
+  missed.now();
+  join();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) join(); });
 }
 
 async function connect() {
+  clearTimeout(live.retryTimer);
+  live.retryTimer = undefined;
   try {
     await catchUp();
   } catch {
     return retry();
   }
   const source = new EventSource(`/api/events/stream?sinceSeq=${live.lastSeq}`);
-  live.source = source;
   source.onopen = () => { live.retryMs = RETRY_MIN_MS; setLive("live"); };
   source.onmessage = onStreamMessage;
   for (const kind of EVENT_KINDS) source.addEventListener(kind, onStreamMessage);
@@ -380,7 +588,7 @@ async function connect() {
 
 function retry() {
   setLive("reconnecting");
-  setTimeout(connect, live.retryMs);
+  live.retryTimer = setTimeout(connect, live.retryMs);
   live.retryMs = Math.min(live.retryMs * 2, RETRY_MAX_MS);
 }
 
@@ -398,6 +606,15 @@ function savedTheme() {
 
 const toggleTheme = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 
+/** Voice input types letters, so the one-letter keys can be switched off. Escape and Tab always work. */
+let singleKeys = true;
+try { singleKeys = localStorage.getItem("hub-single-keys") !== "off"; } catch { /* storage can be disabled; the keys stay on */ }
+
+function setSingleKeys(on) {
+  singleKeys = on;
+  try { localStorage.setItem("hub-single-keys", on ? "on" : "off"); } catch { /* the choice lasts until the page is closed */ }
+}
+
 const SHORTCUTS = [
   ["1", tr("tab.specs"), () => go("specs")],
   ["2", tr("tab.board"), () => go("board")],
@@ -412,15 +629,18 @@ const SHORTCUTS = [
 function showHelp() {
   openDialog({
     title: tr("shortcuts.title"),
-    content: h("dl.shortcuts", null, [...SHORTCUTS, ["Esc", tr("shortcuts.close")]].map(([key, text]) =>
-      h("div", null, h("dt", null, h("kbd", null, key)), h("dd", null, text)))),
+    content: [
+      h("dl.shortcuts", null, [...SHORTCUTS, ["Esc", tr("shortcuts.close")]].map(([key, text]) =>
+        h("div", null, h("dt", null, h("kbd", null, key)), h("dd", null, text)))),
+      h("label.toggle", null, h("input", { type: "checkbox", checked: singleKeys, onchange: (event) => setSingleKeys(event.target.checked) }), tr("shortcuts.single")),
+    ],
   });
 }
 
 function onKeydown(event) {
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]")) return;
   if (event.key === "Escape") return closeDrawer();
-  if (event.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (!singleKeys || event.target.closest("input, textarea, select, [contenteditable]")) return;
   const action = SHORTCUTS.find(([key]) => key === event.key)?.[2];
   if (action) {
     event.preventDefault();
@@ -440,9 +660,9 @@ async function changeLanguage() {
 /* ---------- Boot ---------- */
 
 const ctx = {
-  HUMAN, h, setChildren, empty, api, pick, seg, go, attempt, toast, problem, errorText, copyText,
+  HUMAN, h, setChildren, redraw, keepFocus, empty, retryButton, supersededPill, api, pick, seg, go, attempt, toast, problem, errorText, errorLine, exclusive, copyText,
   buildForm, formDialog, openDialog, openDrawer, closeDrawer, boundaryFields, checkNeeds, specOptions, issueOptions, newIssue,
-  timeEl, formatBytes, statusLabel, statusBadge,
+  timeEl, formatBytes, statusLabel, statusBadge, refresher,
   recentEvents: () => live.recent,
 };
 
@@ -462,6 +682,10 @@ byId("new-issue").addEventListener("click", newIssue);
 byId("theme").addEventListener("click", toggleTheme);
 byId("help").addEventListener("click", showHelp);
 document.addEventListener("keydown", onKeydown);
+document.addEventListener("click", onLinkClick);
+byId("drawer").addEventListener("keydown", wrapDrawerFocus);
+coversPage.addEventListener("change", syncDrawer);
+document.querySelector(".skip-link").addEventListener("click", skipToContent);
 window.addEventListener("hashchange", route);
 route();
-connect();
+followStream();

@@ -1,5 +1,5 @@
 // Artifacts: a filterable gallery on the left and an isolated preview on the right.
-import { label, tr } from "./i18n.js";
+import { label, number, tr } from "./i18n.js";
 
 const VIEWPORTS = [
   { name: "desktop", width: 1280 },
@@ -7,11 +7,48 @@ const VIEWPORTS = [
   { name: "mobile", width: 390 },
 ];
 const TEXT_PREVIEW_LIMIT = 512 * 1024;
+/** The same names as `mime` in cli.rs, so a file is accepted in both places or in neither. */
 const MIME_BY_EXTENSION = {
-  html: "text/html", htm: "text/html", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp",
-  json: "application/json", txt: "text/plain", log: "text/plain", md: "text/markdown",
+  html: "text/html", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp",
+  json: "application/json", txt: "text/plain", md: "text/markdown",
 };
 const TYPES = ["all", "page", "image", "text"];
+// shortcut: ARTIFACT_BODY_LIMIT of server.rs written again. Upgrade once /api/health reports the limit.
+const BODY_LIMIT = 20 * 1024 * 1024;
+const MAX_INDENT = 200;
+
+/** The type a file name stands for. A name without an extension (`txt`) and a hidden file (`.md`) have none. */
+export function mimeOf(name) {
+  const dot = name.lastIndexOf(".");
+  const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  return Object.hasOwn(MIME_BY_EXTENSION, extension) ? MIME_BY_EXTENSION[extension] : undefined;
+}
+
+/** The largest file that fits in one request next to `fields`. Base64 writes every 3 bytes as 4. */
+export function fileLimit(fields) {
+  const around = new TextEncoder().encode(JSON.stringify({ ...fields, contentBase64: "" })).length;
+  return Math.max(0, Math.floor((BODY_LIMIT - around) / 4) * 3);
+}
+
+/** Indents JSON without reading its values: a parsed number would be rounded, and the report must show what was stored. */
+export function indentJson(text) {
+  try { JSON.parse(text); } catch { return text; }
+  let out = "";
+  let depth = 0;
+  const line = () => `\n${"  ".repeat(depth)}`;
+  const tokens = text.match(/"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\],:]|[^\s{}[\],:"]+/g);
+  for (const [at, token] of tokens.entries()) {
+    if (token === "{" || token === "[") {
+      if (++depth > MAX_INDENT) return text;
+      out += /^[}\]]$/.test(tokens[at + 1]) ? token : token + line();
+    } else if (token === "}" || token === "]") {
+      depth--;
+      out += /^[{[]$/.test(tokens[at - 1]) ? token : line() + token;
+    } else if (token === ",") out += token + line();
+    else out += token === ":" ? ": " : token;
+  }
+  return out;
+}
 
 /** Pages and SVG can carry scripts, so they are only ever shown inside the sandboxed frame. */
 function typeOf({ mimeType }) {
@@ -40,7 +77,8 @@ export function createArtifactsView(root, ctx) {
   let search = "";
   let openId;
   let shownId;
-  let refreshTimer;
+  let listsAsked = 0; // lists are numbered as they are asked for, so an older answer never replaces a newer one
+  let listTaken = 0;
   let viewport = VIEWPORTS[0];
   let fitFrame = () => {};
 
@@ -71,13 +109,18 @@ export function createArtifactsView(root, ctx) {
   /* ---------- Gallery ---------- */
 
   function setOptions(select, options) {
-    const value = select.value;
-    select.replaceChildren(...options.map((option) => h("option", { value: option.value }, option.label)));
-    select.value = options.some((option) => option.value === value) ? value : "";
+    ctx.redraw(select, options, () => {
+      const value = select.value;
+      select.replaceChildren(...options.map((option) => h("option", { value: option.value }, option.label)));
+      select.value = options.some((option) => option.value === value) ? value : "";
+    });
   }
 
   async function refresh() {
+    const asked = ++listsAsked;
     const [list, issueOptions, specOptions] = await Promise.all([api("GET", "/api/artifacts"), ctx.issueOptions(tr("option.allIssues")), ctx.specOptions(tr("option.allSpecs"))]);
+    if (asked < listTaken) return;
+    listTaken = asked;
     artifacts = pick(list, "artifacts");
     setOptions(issueFilter, issueOptions);
     setOptions(specFilter, specOptions);
@@ -89,16 +132,31 @@ export function createArtifactsView(root, ctx) {
       && (!issueFilter.value || artifact.issueId === issueFilter.value)
       && (!specFilter.value || artifact.specId === specFilter.value)
       && artifact.title.toLowerCase().includes(search));
-    gallery.replaceChildren(...shown.map((artifact) => h("li", null, h("a.tile", { href: `#/artifacts/${seg(artifact.id)}`, "aria-current": artifact.id === openId ? "true" : undefined },
+    ctx.redraw(gallery, [shown, artifacts.length, openId], () => drawGallery(shown));
+  }
+
+  function drawGallery(shown) {
+    const scroll = gallery.scrollTop;
+    gallery.replaceChildren(...shown.map((artifact) => h("li", null, h("a.tile", { href: `#/artifacts/${seg(artifact.id)}`, "data-key": `artifact:${artifact.id}`, "aria-current": artifact.id === openId ? "true" : undefined },
       h("span.tile-art", { "data-type": typeOf(artifact) }, typeOf(artifact) === "image"
         ? h("img", { src: rawUrl(artifact), alt: "", loading: "lazy" })
         : h("span.tile-format", null, fileLabel(artifact))),
       h("span.tile-title", null, artifact.title),
       h("span.tile-meta", null, h("span.mono", null, artifact.issueId ?? tr("option.noIssue")), h("span", null, ctx.formatBytes(artifact.sizeBytes)))))));
     if (!shown.length) gallery.append(h("li.list-empty", null, artifacts.length ? tr("artifacts.noMatch") : tr("artifacts.none")));
+    gallery.scrollTop = scroll;
   }
 
   async function show(id) {
+    try {
+      await open(id);
+    } catch (error) {
+      live.soon();
+      throw error;
+    }
+  }
+
+  async function open(id) {
     openId = id;
     await refresh();
     if (openId !== id) return;
@@ -172,14 +230,20 @@ export function createArtifactsView(root, ctx) {
 
   async function renderText(artifact, body) {
     if (artifact.sizeBytes > TEXT_PREVIEW_LIMIT) return body.append(ctx.empty(tr("artifacts.tooLong"), tr("artifacts.tooLongHint")));
-    const response = await fetch(rawUrl(artifact));
-    if (shownId !== artifact.id) return;
-    if (!response.ok) return body.append(ctx.empty(tr("artifacts.loadFailed"), tr("artifacts.loadFailedHint", { status: response.status })));
-    let text = await response.text();
-    if (artifact.mimeType.startsWith("application/json")) {
-      try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* show it as it was stored */ }
+    let hint = tr("error.networkDetail");
+    let text;
+    try {
+      const response = await fetch(rawUrl(artifact));
+      if (response.ok) text = await response.text();
+      else hint = tr("artifacts.loadFailedHint", { status: response.status });
+    } catch { /* the hint already says that the hub did not answer */ }
+    if (!body.isConnected) return; // another artifact is on the page now
+    if (text === undefined) {
+      shownId = undefined; // not shown, so choosing it again loads it again
+      body.append(ctx.empty(tr("artifacts.loadFailed"), hint, ctx.retryButton(() => renderPreview(artifact))));
+      return;
     }
-    body.append(h("pre.code", { tabindex: "0" }, text));
+    body.append(h("pre.code", { tabindex: "0" }, artifact.mimeType.startsWith("application/json") ? indentJson(text) : text));
   }
 
   /* ---------- Upload ---------- */
@@ -190,27 +254,35 @@ export function createArtifactsView(root, ctx) {
       title: tr("artifacts.uploadTitle"),
       submitLabel: tr("artifacts.upload"),
       fields: [
-        { name: "file", label: tr("artifacts.file"), type: "file", required: true, accept: Object.keys(MIME_BY_EXTENSION).map((extension) => `.${extension}`).join(",") },
+        { name: "file", label: tr("artifacts.file"), type: "file", required: true, accept: Object.keys(MIME_BY_EXTENSION).map((extension) => `.${extension}`).join(","), hint: tr("artifacts.fileHint", { limit: ctx.formatBytes(fileLimit({})) }) },
         { name: "title", label: tr("field.title"), hint: tr("artifacts.titleHint") },
         { name: "issueId", label: tr("field.issue"), type: "select", options: issueOptions, value: issueFilter.value, half: true },
         { name: "specId", label: tr("field.spec"), type: "select", options: specOptions, value: specFilter.value, half: true },
       ],
       onSubmit: async ({ file, title = file.name, ...owner }) => {
-        const mimeType = MIME_BY_EXTENSION[file.name.split(".").pop().toLowerCase()];
+        const mimeType = mimeOf(file.name);
         if (!mimeType) throw ctx.problem(tr("artifacts.badType"));
+        const fields = { ...owner, title, mimeType, createdBy: ctx.HUMAN };
+        const limit = fileLimit(fields);
+        if (file.size > limit) throw ctx.problem(tr("artifacts.tooLarge", { size: number(file.size), limit: number(limit) }));
         const contentBase64 = await readBase64(file).catch(() => { throw ctx.problem(tr("artifacts.unreadable")); });
-        const artifact = pick(await api("POST", "/api/artifacts", { ...owner, title, mimeType, contentBase64, createdBy: ctx.HUMAN }), "artifact");
+        const artifact = pick(await api("POST", "/api/artifacts", { ...fields, contentBase64 }), "artifact");
         ctx.toast(tr("artifacts.uploaded"));
         ctx.go("artifacts", artifact.id);
       },
     });
   }
 
+  const live = ctx.refresher("artifacts", async () => {
+    if (root.hidden) return; // show() reads everything again
+    if (shownId) await refresh();
+    else await open(openId); // it was missing, or there was nothing to show
+  }, 250);
+
+  // Issues and specs are the choices of the two filters.
   function onEvent(event) {
-    if (root.hidden || !event.kind.startsWith("artifact.")) return;
-    clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => { if (!root.hidden) refresh().catch(() => {}); }, 250);
+    if (!root.hidden && /^(artifact|issue|spec|linear)\./.test(event.kind)) live.soon();
   }
 
-  return { show, refresh, onEvent };
+  return { show, onEvent };
 }

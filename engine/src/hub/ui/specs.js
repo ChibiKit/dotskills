@@ -27,13 +27,32 @@ export function createSpecsView(root, ctx) {
   let filter = "";
   let detail = null; // { spec, nodes, revisions, linkedIssues, conflicts }
   let wantedId;
-  let refreshTimer;
+  let pending; // the newest answer that could not be drawn because of an open edit
+  let stale = false; // whether `pending` differs from what the editor shows
+  let listsAsked = 0; // the list is numbered like the details below
+  let listTaken = 0;
+  // Detail requests are numbered in the order they are sent, so an answer older than one already taken is dropped.
+  let detailReqSeq = 0;
+  let takenSeq = 0;
+  // What a person typed on a conflict card and has not sent or cancelled, by conflict id. It outlives every redraw.
+  const drafts = new Map();
+  const heldTexts = new Map(); // spec id and field -> text that was not saved because the spec had changed somewhere else
+  const writes = new Map(); // address and field -> its newest write, which the next one waits for
+  const edits = new Map(); // text field -> the number of its newest edit; equal texts are still different edits
+  let editSeq = 0;
+  let texts = []; // the saved-in-place fields on the page: { key, el, isDirty, commit }
+  const addForms = new Map(); // node kind -> the open "add block" form of the spec on the page
 
   const listEl = h("ul.spec-list", { "aria-label": tr("specs.list") });
   const editor = h("article.editor", { "aria-label": tr("specs.editor") });
   const rail = h("aside.rail", { "aria-label": tr("specs.linked") });
-  const staleBar = h("div.stale-bar", { hidden: true }, tr("specs.stale"),
-    h("button.btn", { type: "button", onclick: () => attempt(() => load(wantedId)) }, tr("specs.loadLatest")));
+  const staleText = h("span", null, tr("specs.stale"));
+  const unsavedText = h("span", null, tr("specs.unsaved"));
+  const saveMine = h("button.btn", { type: "button", onclick: () => attempt(saveHeld) }, tr("specs.saveMine"));
+  // The bar keeps the focus in the field while it is pressed: leaving the field would save it before the click arrives.
+  const staleBar = h("div.stale-bar", { hidden: true, onmousedown: (event) => event.preventDefault() }, staleText, unsavedText,
+    h("button.btn", { type: "button", onclick: () => attempt(loadLatest) }, tr("specs.loadLatest")), saveMine);
+  editor.addEventListener("input", () => { if (!staleBar.hidden) syncBar(); });
 
   root.append(
     h("aside.sidebar", null,
@@ -48,8 +67,12 @@ export function createSpecsView(root, ctx) {
 
   function renderList() {
     const shown = specs.filter((spec) => `${spec.title} ${spec.id}`.toLowerCase().includes(filter));
+    ctx.redraw(listEl, [shown, specs.length, detail?.spec.id], () => drawList(shown));
+  }
+
+  function drawList(shown) {
     listEl.replaceChildren(...shown.map((spec) => h("li", null,
-      h("a.spec-item", { href: `#/specs/${seg(spec.id)}`, "aria-current": spec.id === detail?.spec.id ? "true" : undefined },
+      h("a.spec-item", { href: `#/specs/${seg(spec.id)}`, "data-key": `spec:${spec.id}`, "aria-current": spec.id === detail?.spec.id ? "true" : undefined },
         h("span.spec-item-title", null, spec.title),
         h("span.spec-item-meta", null, h("span.badge.spec-status", { "data-status": spec.status }, label("specStatus", spec.status)),
           h("span", null, `v${spec.version}`), spec.nodeCount !== undefined && h("span", null, trn("specs.nodes", spec.nodeCount)))))));
@@ -57,19 +80,34 @@ export function createSpecsView(root, ctx) {
   }
 
   async function refresh() {
-    specs = pick(await api("GET", "/api/specs"), "specs");
+    const asked = ++listsAsked;
+    const next = pick(await api("GET", "/api/specs"), "specs");
+    if (asked < listTaken) return;
+    listTaken = asked;
+    specs = next;
     renderList();
   }
 
   function showEmpty(...content) {
     detail = null;
-    staleBar.hidden = true;
-    rail.replaceChildren();
+    texts = [];
+    addForms.clear();
+    settle();
+    ctx.redraw(rail, null, () => rail.replaceChildren());
     editor.replaceChildren(ctx.empty(...content));
     renderList();
   }
 
   async function show(id) {
+    try {
+      await open(id);
+    } catch (error) {
+      live.soon();
+      throw error;
+    }
+  }
+
+  async function open(id) {
     wantedId = id;
     await refresh();
     if (wantedId !== id) return;
@@ -79,31 +117,100 @@ export function createSpecsView(root, ctx) {
       h("button.btn.btn-primary", { type: "button", onclick: () => newSpec() }, tr("action.newSpec")));
   }
 
+  /** `take` answers whether this response is still the newest one for the wanted spec, and claims it if so. */
   async function fetchDetail(id) {
-    const [next, conflicts] = await Promise.all([api("GET", `/api/specs/${seg(id)}`), api("GET", `/api/conflicts?specId=${seg(id)}`)]);
-    return { ...next, conflicts: pick(conflicts, "conflicts") };
+    const seq = ++detailReqSeq;
+    const take = () => {
+      if (wantedId !== id || seq < takenSeq) return false;
+      takenSeq = seq;
+      return true;
+    };
+    try {
+      const [next, conflicts] = await Promise.all([api("GET", `/api/specs/${seg(id)}`), api("GET", `/api/conflicts?specId=${seg(id)}`)]);
+      return { take, next: { ...next, conflicts: pick(conflicts, "conflicts") } };
+    } catch (error) {
+      return { take, error };
+    }
   }
 
   async function load(id) {
-    let next;
-    try {
-      next = await fetchDetail(id);
-    } catch (error) {
-      if (wantedId === id) showEmpty(tr("specs.loadFailed"), ctx.errorText(error));
-      return;
-    }
-    if (wantedId === id) render(next);
+    const { take, next, error } = await fetchDetail(id);
+    if (!take()) return;
+    const sameSpec = detail?.spec.id === id;
+    if (error) {
+      if (sameSpec && error.code !== "not_found") throw error; // keep what is on the page
+      showEmpty(tr("specs.loadFailed"), ctx.errorText(error), ctx.retryButton(() => load(id)));
+    } else if (sameSpec && unsaved()) hold(next);
+    else render(next);
   }
 
   function render(next) {
+    if (detail?.spec.id !== next.spec.id) addForms.clear();
     detail = next;
-    staleBar.hidden = true;
     renderList();
     renderEditor();
     renderRail();
+    settle();
   }
 
-  const reload = () => Promise.all([load(detail.spec.id), refresh()]);
+  /** Reads the spec again after a change made here. The change is saved already, so a failed read is tried again instead of reported. */
+  async function reload(id = detail.spec.id) {
+    try {
+      await Promise.all([load(id), refresh()]);
+    } catch {
+      live.soon();
+    }
+  }
+
+  /* ---------- Edits that meet a change from somewhere else ---------- */
+
+  const unsaved = () => texts.some((field) => field.isDirty());
+
+  function syncBar() {
+    const dirty = unsaved();
+    staleBar.hidden = !stale && !texts.some((field) => heldTexts.has(field.key));
+    staleText.hidden = !stale;
+    unsavedText.hidden = saveMine.hidden = !dirty;
+  }
+
+  function settle() {
+    pending = undefined;
+    stale = false;
+    syncBar();
+  }
+
+  /** Leaves the editor as it is and brings only what surrounds it up to date: linked issues, history and version. */
+  function hold(next) {
+    pending = next;
+    stale = fingerprint(next) !== fingerprint(detail);
+    Object.assign(detail, { revisions: next.revisions, linkedIssues: next.linkedIssues });
+    detail.spec.version = next.spec.version;
+    showVersion();
+    renderRail();
+    syncBar();
+  }
+
+  const showVersion = () => ctx.setChildren(editor.querySelector(".history"), tr("specs.history", { version: detail.spec.version }));
+
+  /** After an own save, what looked newer may be the same text. */
+  function recheck() {
+    if (pending && fingerprint(pending) === fingerprint(detail)) settle();
+  }
+
+  async function loadLatest() {
+    const id = wantedId;
+    const { take, next, error } = await fetchDetail(id);
+    if (!take()) return;
+    if (error) throw error;
+    for (const field of texts) heldTexts.delete(field.key);
+    render(next);
+  }
+
+  async function saveHeld() {
+    let refused = false;
+    for (const field of texts.filter((item) => item.isDirty())) if (!await field.commit()) refused = true;
+    if (!refused) await reload();
+  }
 
   /* ---------- New spec: propose first, so a near-duplicate is revised instead of copied ---------- */
 
@@ -118,15 +225,11 @@ export function createSpecsView(root, ctx) {
       onSubmit: async (values) => {
         const proposal = { ...values, createdBy: ctx.HUMAN };
         const result = await api("POST", "/api/specs/propose", proposal);
-        if (result.spec && result.action !== "similar_found") return openCreated(result.spec);
-        openCompare(proposal, result);
+        // Saved: the router reads the list again, and a failure there must not offer the same form.
+        if (result.spec && result.action !== "similar_found") ctx.go("specs", result.spec.id);
+        else openCompare(proposal, result);
       },
     });
-  }
-
-  async function openCreated(spec) {
-    ctx.go("specs", spec.id);
-    await refresh();
   }
 
   const specTitle = (id) => specs.find((spec) => spec.id === id)?.title ?? id;
@@ -137,16 +240,20 @@ export function createSpecsView(root, ctx) {
       // Still a proposal, so the server keeps checking the new spec for rule conflicts.
       const { spec } = await api("POST", "/api/specs/propose", { ...proposal, forceNew: true });
       dialog.close();
-      await openCreated(spec);
+      ctx.go("specs", spec.id);
     };
-    const revise = (specId) => attempt(async () => {
+    const revise = async (specId) => {
       wantedId = specId;
-      await load(specId);
-      if (!detail) return;
+      const { take, next, error } = await fetchDetail(specId);
+      if (!take()) return;
+      if (error) throw error;
+      render(next);
       dialog.close();
       ctx.go("specs", specId);
       openRevise(proposal);
-    });
+    };
+    const problemLine = ctx.errorLine();
+    const once = ctx.exclusive(problemLine);
     const dialog = ctx.openDialog({
       title: tr("compare.title"),
       wide: true,
@@ -157,68 +264,117 @@ export function createSpecsView(root, ctx) {
           ranked.map((item) => h("article.similar", { "data-spec": item.specId },
             h("div.similar-head", null, h("strong", null, item.title), h("span.badge", null, tr("compare.score", { percent: Math.round(item.score * 100) }))),
             h("p.diff-summary", null, comparison(item)),
-            h("button.btn.btn-primary", { type: "button", onclick: () => revise(item.specId) }, tr("compare.revise"))))),
+            h("button.btn.btn-primary", { type: "button", onclick: () => once(() => revise(item.specId)) }, tr("compare.revise"))))),
+        problemLine,
         h("div.form-actions", null,
           h("span.muted", null, tr("compare.note")),
-          h("button.btn", { type: "button", onclick: () => attempt(create) }, tr("compare.create")))),
+          h("button.btn", { type: "button", onclick: () => once(create) }, tr("compare.create")))),
     });
   }
 
   /* ---------- Editor ---------- */
 
-  /** Saves in place, so the cursor stays where the person moved it. */
-  async function patchSpec(body) {
-    const { spec } = detail;
-    Object.assign(spec, body, pick(await api("PATCH", `/api/specs/${seg(spec.id)}`, { ...body, author: ctx.HUMAN }), "spec"));
-    if (detail.spec === spec) ctx.setChildren(editor.querySelector(".history"), tr("specs.history", { version: spec.version }));
-    await refresh();
+  /** Writes to one field reach the server one at a time, in the order they were made, so a slow one cannot undo a newer one. */
+  async function patch(address, field, value, more) {
+    const lane = `${address} ${field}`;
+    const send = () => api("PATCH", address, { [field]: value, ...more });
+    const write = (writes.get(lane) ?? Promise.resolve()).then(send, send);
+    writes.set(lane, write);
+    try {
+      const reply = await write;
+      // A read sent before this answer may still hold the older value. The caller asks for a new one.
+      if (detail && detail.spec.id === wantedId) takenSeq = ++detailReqSeq;
+      return reply;
+    } finally {
+      if (writes.get(lane) === write) writes.delete(lane);
+    }
   }
 
-  /** A text control that saves when its value is committed and rolls back when the server refuses. */
-  function savedText(className, { value, label, required, save }) {
-    let saved = value ?? "";
+  /** Saves in place, so the cursor stays where the person moved it. */
+  async function patchSpec(field, value) {
+    const { spec } = detail;
+    const reply = pick(await patch(`/api/specs/${seg(spec.id)}`, field, value, { author: ctx.HUMAN }), "spec");
+    // Only what was sent: anything else in the reply is a change from somewhere else that the editor does not show yet.
+    Object.assign(spec, { [field]: value, version: Math.max(spec.version, reply.version) });
+    if (detail?.spec === spec) { showVersion(); recheck(); }
+    live.soon();
+  }
+
+  /**
+   * A text control that saves when its value is committed. Text the server did not take stays in the field and brings up the bar.
+   * While a newer version waits, it saves nothing by itself: the person chooses between the two in the bar.
+   */
+  function savedText(className, { key, value, label, required, save }) {
+    let saved = value ?? ""; // what the server has
+    let sent = saved; // the newest value on its way there
+    const typed = () => (required ? el.value.replace(/\s+/g, " ") : el.value).trim();
+    /** Answers whether the server has the text, or is still being sent it. */
+    const commit = async () => {
+      const next = typed();
+      if (next === sent) return true;
+      if (required && !next) { el.value = sent; return true; }
+      sent = next;
+      const edit = ++editSeq;
+      edits.set(key, edit);
+      const taken = await attempt(() => save(next));
+      if (taken) {
+        saved = next;
+        if (typed() === saved) heldTexts.delete(key);
+      } else if (edits.get(key) === edit) { // an older refusal says nothing about what was sent after it
+        sent = saved;
+        // The page may have been drawn again, or show another spec, since the text was sent.
+        const shown = texts.find((field) => field.key === key);
+        if (shown && !shown.isDirty()) shown.el.value = el.value;
+        heldTexts.set(key, (shown?.el ?? el).value);
+      }
+      recheck();
+      syncBar();
+      return taken;
+    };
     // A textarea even for titles, because a long title has to wrap. `required` ones hold a single line.
-    return h(`textarea.${className}`, {
-      value: saved, "aria-label": label, rows: 1, placeholder: label,
+    const el = h(`textarea.${className}`, {
+      value: heldTexts.get(key) ?? saved, "aria-label": label, rows: 1, placeholder: label, "data-key": key,
       onkeydown: (event) => {
-        if (event.key === "Enter" && !event.isComposing && (required || event.ctrlKey || event.metaKey)) { event.preventDefault(); event.target.blur(); }
-        if (event.key === "Escape") { event.preventDefault(); event.target.value = saved; event.target.blur(); }
+        if (event.key === "Enter" && !event.isComposing && (required || event.ctrlKey || event.metaKey)) { event.preventDefault(); el.blur(); }
+        if (event.key === "Escape") { event.preventDefault(); el.value = sent; heldTexts.delete(key); syncBar(); el.blur(); }
       },
-      onchange: async ({ target }) => {
-        const next = (required ? target.value.replace(/\s+/g, " ") : target.value).trim();
-        if (next === saved) return;
-        if (required && !next) { target.value = saved; return; }
-        if (await attempt(() => save(next))) saved = next;
-        else target.value = saved;
+      onchange: () => {
+        if (staleBar.hidden) return commit();
+        if (typed() === sent) heldTexts.delete(key);
+        else heldTexts.set(key, el.value);
+        syncBar();
       },
     });
+    texts.push({ key, el, commit, isDirty: () => typed() !== saved });
+    return el;
   }
 
   function renderEditor() {
+    texts = [];
+    const back = editor.contains(document.activeElement) ? ctx.keepFocus() : undefined;
     const { spec, nodes, conflicts } = detail;
     const open = conflicts.filter((conflict) => isOpen(conflict) && isSource(conflict, spec));
     const incoming = conflicts.filter((conflict) => isOpen(conflict) && !isSource(conflict, spec));
     const scroll = editor.parentElement.scrollTop;
-    const checkedNode = document.activeElement.matches(".check") && document.activeElement.closest("[data-node]").dataset.node;
     ctx.setChildren(editor,
       h("div.editor-bar", null,
         h("span.mono.muted", null, spec.id),
         open.length > 0 && h("span.badge.conflict", null, trn("conflict.count", open.length)),
         h("div.segmented", { role: "group", "aria-label": tr("specs.status") }, SPEC_STATUSES.map((status) => {
           const blocked = status === "approved" && spec.status !== "approved" && open.length > 0;
-          return h("button", { type: "button", "aria-pressed": String(status === spec.status), disabled: blocked, title: blocked ? tr("conflict.resolveFirst") : undefined,
-            onclick: () => status !== spec.status && attempt(async () => { await patchSpec({ status }); await reload(); }) }, label("specStatus", status));
+          return h("button", { type: "button", "data-key": `status:${status}`, "aria-pressed": String(status === spec.status), disabled: blocked, title: blocked ? tr("conflict.resolveFirst") : undefined,
+            onclick: () => status !== spec.status && attempt(async () => { await patchSpec("status", status); await reload(); }) }, label("specStatus", status));
         })),
         h("button.btn.history", { type: "button", onclick: openHistory }, tr("specs.history", { version: spec.version })),
         h("button.btn", { type: "button", onclick: () => openRevise() }, tr("specs.revise")),
         h("button.btn.btn-primary", { type: "button", onclick: generateIssues }, tr("specs.generate"))),
-      savedText("spec-title", { value: spec.title, label: tr("specs.title"), required: true, save: (title) => patchSpec({ title }) }),
+      savedText("spec-title", { key: `${spec.id}:title`, value: spec.title, label: tr("specs.title"), required: true, save: (title) => patchSpec("title", title) }),
       h("div.north-star", null, h("span.north-star-label", null, tr("field.northStar")),
-        savedText("north-star-text", { value: spec.northStar, label: tr("field.northStar"), save: (northStar) => patchSpec({ northStar }) })),
+        savedText("north-star-text", { key: `${spec.id}:northStar`, value: spec.northStar, label: tr("field.northStar"), save: (northStar) => patchSpec("northStar", northStar) })),
       renderConflicts(open, incoming, conflicts.filter((conflict) => !isOpen(conflict))),
       KINDS.map((group) => renderGroup(group, nodes.filter((node) => node.kind === group.kind).sort((a, b) => a.position - b.position))));
     editor.parentElement.scrollTop = scroll;
-    if (checkedNode) editor.querySelector(`[data-node="${CSS.escape(checkedNode)}"] .check`)?.focus({ preventScroll: true });
+    back?.();
   }
 
   /* ---------- Rule conflicts ---------- */
@@ -242,48 +398,65 @@ export function createSpecsView(root, ctx) {
       : conflict.targetNodeId;
     const source = conflict.sourceNodeId ? detail.nodes.find((node) => node.id === conflict.sourceNodeId) : detail.spec;
     const locked = Boolean(source?.immutable);
-    const amended = h("textarea", { rows: 2, required: true, value: (conflict.sourceNodeId ? source?.body : source?.northStar) ?? "" });
+    const original = (conflict.sourceNodeId ? source?.body : source?.northStar) ?? "";
+    const draft = drafts.get(conflict.id) ?? {};
+    const keep = (change) => drafts.set(conflict.id, Object.assign(draft, change));
+    const amended = h("textarea", { "data-key": `${conflict.id}:text`, rows: 2, required: true, value: draft.amended ?? original, oninput: () => keep({ amended: amended.value }) });
     // Built each time it opens, because a detached field would miss a language change. The typed text lives in `amended`.
     const rewriteField = () => h("label.field", null,
       h("span.field-label", null, conflict.sourceNodeId ? tr("conflict.newDetails", { title: source?.title ?? conflict.sourceNodeId }) : tr("conflict.newNorthStar")), amended,
       h("span.hint", null, tr("conflict.rewriteHint")));
     let rewrite;
     const actions = h("div.conflict-actions");
-    const button = (action, text, hint) => h("button.btn", { type: "submit", value: action, title: hint }, text);
+    // No submit button: Enter in the note must not choose between two opposite decisions.
+    const button = (action, text, hint) => h("button.btn", { type: "button", onclick: () => resolve(action), title: hint }, text);
     // The rewrite field exists only while amending, so the other choices never send or require it.
     const choose = () => {
       rewrite?.remove();
+      rewrite = undefined;
       actions.replaceChildren(...RESOLUTIONS.map((action) => action === "amend"
         ? h("button.btn", { type: "button", onclick: startAmend, disabled: locked, title: locked ? tr("conflict.locked") : label("resolutionHint", action) }, label("resolution", action))
         : button(action, label("resolution", action), label("resolutionHint", action))));
     };
-    const startAmend = () => {
+    const cancelAmend = () => {
+      keep({ amending: false, amended: undefined });
+      amended.value = original;
+      choose();
+    };
+    const showAmend = () => {
       rewrite = rewriteField();
       note.before(rewrite);
-      actions.replaceChildren(button("amend", tr("conflict.saveAmended")), h("button.btn.btn-quiet", { type: "button", onclick: choose }, tr("action.cancel")));
+      actions.replaceChildren(button("amend", tr("conflict.saveAmended")), h("button.btn.btn-quiet", { type: "button", onclick: cancelAmend }, tr("action.cancel")));
+    };
+    const startAmend = () => {
+      keep({ amending: true });
+      showAmend();
       amended.focus();
     };
-    const note = h("input", { type: "text", required: true, placeholder: tr("conflict.notePlaceholder"), "aria-label": tr("conflict.note"), autocomplete: "off" });
+    const note = h("input", { type: "text", "data-key": `${conflict.id}:note`, required: true, value: draft.note ?? "", oninput: () => keep({ note: note.value }), placeholder: tr("conflict.notePlaceholder"), "aria-label": tr("conflict.note"), autocomplete: "off" });
+    let sending = false;
+    async function resolve(action) {
+      const needed = action === "amend" ? [amended, note] : [note];
+      const blank = needed.find((field) => !field.value.trim());
+      if (blank) { blank.value = ""; blank.reportValidity(); return; }
+      if (sending) return;
+      sending = true;
+      await attempt(async () => {
+        await api("POST", `/api/conflicts/${seg(conflict.id)}/resolve`, { action, note: note.value.trim(), amendedText: action === "amend" ? amended.value.trim() : undefined });
+        drafts.delete(conflict.id);
+        ctx.toast(tr("conflict.done"));
+        await reload();
+      });
+      sending = false;
+    }
     choose();
-    return h("form.conflict-card", {
-      "data-conflict": conflict.id,
-      onsubmit: (event) => {
-        event.preventDefault();
-        const action = event.submitter.value;
-        const needed = action === "amend" ? [amended, note] : [note];
-        const blank = needed.find((field) => !field.value.trim());
-        if (blank) { blank.value = ""; blank.reportValidity(); return; }
-        attempt(async () => {
-          await api("POST", `/api/conflicts/${seg(conflict.id)}/resolve`, { action, note: note.value.trim(), amendedText: action === "amend" ? amended.value.trim() : undefined });
-          ctx.toast(tr("conflict.done"));
-          await reload();
-        });
-      },
-    },
+    const card = h("form.conflict-card", { "data-conflict": conflict.id, onsubmit: (event) => event.preventDefault() },
     h("p.conflict-summary", null, clashText(conflict.clash, conflict.summary)),
     h("p.muted", null, tr("conflict.target"), ": ", target),
     note,
     actions);
+    if (draft.amending && !locked) showAmend();
+    return card;
   }
 
   /* ---------- Blocks ---------- */
@@ -293,8 +466,16 @@ export function createSpecsView(root, ctx) {
     const done = current.filter((node) => node.checked).length;
     const count = group.kind === "AcceptanceCheck" && current.length ? tr("node.passed", { done: number(done), total: number(current.length) }) : String(current.length);
     const slot = h("div.add-slot");
-    const closed = () => slot.replaceChildren(h("button.add-node", { type: "button", onclick: open }, "+ ", label("nodeAdd", group.kind)));
-    const open = () => {
+    const addButton = () => h("button.add-node", { type: "button", onclick: openForm }, "+ ", label("nodeAdd", group.kind));
+    // Redrawing keeps an open form and moves it into the newer slot, so the slot is looked up when it is needed.
+    const fillSlot = (content) => editor.querySelector(`[data-kind="${group.kind}"] .add-slot`).replaceChildren(content);
+    const openForm = () => {
+      const specId = detail.spec.id;
+      const close = () => {
+        if (addForms.get(group.kind) !== form) return; // another spec is on the page now
+        addForms.delete(group.kind);
+        fillSlot(addButton());
+      };
       const form = ctx.buildForm({
         submitLabel: label("nodeAdd", group.kind),
         fields: [
@@ -304,59 +485,61 @@ export function createSpecsView(root, ctx) {
           ...(group.locks ? [{ name: "lock", label: tr("node.editing"), type: "select", half: true, options: [{ value: "yes", label: tr("node.lockForever") }, { value: "", label: tr("node.keepEditable") }], value: "yes" }] : []),
         ],
         onSubmit: async ({ lock, body = "", ...values }) => {
-          await api("POST", `/api/specs/${seg(detail.spec.id)}/nodes`, { kind: group.kind, body, ...values, immutable: lock === "yes", createdBy: ctx.HUMAN });
-          await reload();
+          await api("POST", `/api/specs/${seg(specId)}/nodes`, { kind: group.kind, body, ...values, immutable: lock === "yes", createdBy: ctx.HUMAN });
+          close();
+          if (detail?.spec.id === specId) await reload();
         },
       });
-      form.querySelector(".form-actions").prepend(h("button.btn", { type: "button", onclick: closed }, tr("action.cancel")));
-      slot.replaceChildren(form);
+      form.querySelector(".form-actions").prepend(h("button.btn", { type: "button", onclick: close }, tr("action.cancel")));
+      addForms.set(group.kind, form);
+      fillSlot(form);
       form.querySelector("input").focus();
     };
-    closed();
+    slot.append(addForms.get(group.kind) ?? addButton());
     return h("section.node-group", { "data-kind": group.kind }, h("h3", null, label("nodeGroup", group.kind), h("span.count", null, count)), nodes.map(renderNode), slot);
   }
 
   function renderNode(node) {
-    const save = async (body) => {
-      await api("PATCH", `/api/nodes/${seg(node.id)}`, body);
-      Object.assign(node, body);
-      await refresh();
+    const save = async (field, value) => {
+      await patch(`/api/nodes/${seg(node.id)}`, field, value);
+      node[field] = value;
+      live.soon();
     };
     const readOnly = node.immutable || node.superseded;
     const check = node.kind === "AcceptanceCheck" && h("input.check", {
-      type: "checkbox", checked: node.checked, disabled: readOnly, "aria-label": tr("node.checkPassed", { title: node.title }),
+      type: "checkbox", "data-key": `${node.id}:check`, checked: node.checked, disabled: readOnly, "aria-label": tr("node.checkPassed", { title: node.title }),
       onchange: async ({ target }) => {
-        if (await attempt(() => save({ checked: target.checked }))) await attempt(reload);
-        else target.checked = !target.checked;
+        if (await attempt(() => save("checked", target.checked))) await attempt(reload);
+        else target.checked = node.checked;
       },
     });
     if (readOnly) {
       return h(node.superseded ? "div.node.is-locked.is-superseded" : "div.node.is-locked", { "data-node": node.id }, check,
         h("div.node-main", null, h("p.node-title", null, node.title), node.body && h("p.node-body", null, node.body)),
-        node.superseded && supersededPill(node),
+        node.superseded && ctx.supersededPill(node),
         node.immutable && h("span.badge.lock", { title: tr("node.lockedHint") }, tr("node.locked")));
     }
     return h("div.node", { "data-node": node.id, "data-checked": node.checked ? "true" : undefined }, check,
       h("div.node-main", null,
-        savedText("node-title", { value: node.title, label: tr("field.title"), required: true, save: (title) => save({ title }) }),
-        savedText("node-body", { value: node.body, label: tr("node.addDetails"), save: (body) => save({ body }) })),
-      h("select.node-priority", { "aria-label": tr("node.priorityOf", { title: node.title }), "data-priority": node.priority,
+        savedText("node-title", { key: `${node.id}:title`, value: node.title, label: tr("field.title"), required: true, save: (title) => save("title", title) }),
+        savedText("node-body", { key: `${node.id}:body`, value: node.body, label: tr("node.addDetails"), save: (body) => save("body", body) })),
+      h("select.node-priority", { "data-key": `${node.id}:priority`, "aria-label": tr("node.priorityOf", { title: node.title }), "data-priority": node.priority,
         onchange: async ({ target }) => {
-          if (await attempt(() => save({ priority: target.value }))) target.dataset.priority = target.value;
-          else target.value = node.priority;
+          await attempt(() => save("priority", target.value));
+          target.value = target.dataset.priority = node.priority;
         } },
       NODE_PRIORITIES.map((priority) => h("option", { value: priority, selected: priority === node.priority }, label("nodePriority", priority)))),
       h("button.btn.btn-icon.btn-quiet.node-delete", { type: "button", "aria-label": tr("node.deleteNamed", { title: node.title }), onclick: () => confirmDelete(node) }, "✕"));
   }
 
-  const supersededPill = ({ supersededBy }) => h("span.badge.superseded", { title: tr("node.supersededHint") }, supersededBy ? tr("node.supersededBy", { id: supersededBy }) : tr("node.superseded"));
-
   function confirmDelete(node) {
+    const problemLine = ctx.errorLine();
+    const once = ctx.exclusive(problemLine);
     const dialog = ctx.openDialog({
       title: tr("node.deleteTitle"),
-      content: [h("p", null, node.title), h("div.form-actions", null,
+      content: [h("p", null, node.title), problemLine, h("div.form-actions", null,
         h("button.btn", { type: "button", onclick: () => dialog.close() }, tr("action.cancel")),
-        h("button.btn.btn-danger", { type: "button", onclick: () => attempt(async () => {
+        h("button.btn.btn-danger", { type: "button", onclick: () => once(async () => {
           await api("DELETE", `/api/nodes/${seg(node.id)}`);
           dialog.close();
           await reload();
@@ -366,22 +549,24 @@ export function createSpecsView(root, ctx) {
 
   async function generateIssues({ currentTarget: button }) {
     button.disabled = true;
-    const before = detail.linkedIssues.length;
     await attempt(async () => {
-      await api("POST", `/api/specs/${seg(detail.spec.id)}/generate-issues`, {});
+      const { created } = await api("POST", `/api/specs/${seg(detail.spec.id)}/generate-issues`, {});
+      ctx.toast(created.length > 0 ? trn("specs.generated", created.length) : tr("specs.allGenerated"));
       await reload();
-      const created = detail.linkedIssues.length - before;
-      ctx.toast(created > 0 ? trn("specs.generated", created) : tr("specs.allGenerated"));
     });
     button.disabled = false;
   }
 
   function renderRail() {
     const { linkedIssues } = detail;
+    ctx.redraw(rail, [detail.spec.id, linkedIssues], () => drawRail(linkedIssues));
+  }
+
+  function drawRail(linkedIssues) {
     rail.replaceChildren(
       h("h3", null, tr("specs.linked"), h("span.count", null, String(linkedIssues.length))),
       linkedIssues.length
-        ? h("ul.linked", null, linkedIssues.map((issue) => h("li", null, h("a", { href: `#/board/${seg(issue.id)}` },
+        ? h("ul.linked", null, linkedIssues.map((issue) => h("li", null, h("a", { href: `#/board/${seg(issue.id)}`, "data-key": `linked:${issue.id}` },
           h("span.linked-top", null, h("span.mono.muted", null, issue.id), ctx.statusBadge(issue.status)),
           h("span", null, issue.title)))))
         : h("p.muted", null, tr("specs.noLinked")));
@@ -413,9 +598,8 @@ export function createSpecsView(root, ctx) {
           updateNodes: nodeId ? [{ id: nodeId, title: nodeTitle }] : undefined,
           addNodes: addTitles?.map((text) => ({ kind: addKind, title: text, body: "" })),
         });
-        wantedId = spec.id;
-        await Promise.all([load(spec.id), refresh()]);
         ctx.toast(tr("revise.done"));
+        if (wantedId === spec.id) await reload(spec.id);
       },
     });
   }
@@ -429,7 +613,7 @@ export function createSpecsView(root, ctx) {
     const now = new Map(detail.nodes.map((node) => [node.id, node]));
     return h("ul.plain.snapshot", null, value.nodes.map((old) => {
       const node = now.get(old.id) ?? old;
-      return h("li", null, h("span.muted", null, label("nodeKind", old.kind)), h("span", null, old.title), node.superseded && supersededPill(node));
+      return h("li", null, h("span.muted", null, label("nodeKind", old.kind)), h("span", null, old.title), node.superseded && ctx.supersededPill(node));
     }));
   }
 
@@ -441,11 +625,11 @@ export function createSpecsView(root, ctx) {
       content: [
         h("div", null, h("button.btn.btn-primary", { type: "button", onclick: () => openRevise() }, tr("history.record"))),
         superseded.length > 0 && h("section", null, h("h3", null, tr("history.superseded")),
-          h("ul.plain.snapshot", null, superseded.map((node) => h("li", null, h("span.muted", null, label("nodeKind", node.kind)), h("span", null, node.title), supersededPill(node))))),
+          h("ul.plain.snapshot", null, superseded.map((node) => h("li", null, h("span.muted", null, label("nodeKind", node.kind)), h("span", null, node.title), ctx.supersededPill(node))))),
         revisions.length
           ? h("ol.revisions", null, revisions.map((revision) => h("li", { "data-version": revision.version },
             h("div.revision-head", null, h("strong", null, `v${revision.version}`), h("span", null, revision.author), ctx.timeEl(revision.createdAt)),
-            revision.note && h("p", null, revisionNote(revision.note)),
+            revision.note && h("p", null, revisionNote(revision.note, revision.version)),
             h("details", null, h("summary", null, tr("history.blocks")), renderSnapshot(revision.snapshot)))))
           : ctx.empty(tr("history.empty"), tr("history.emptyHint")),
       ],
@@ -454,29 +638,28 @@ export function createSpecsView(root, ctx) {
 
   /* ---------- Live updates ---------- */
 
-  // An open rewrite counts even when its button has the focus, or a live update would drop the typed text.
-  const isEditing = () => editor.querySelector(".conflict-card textarea")
+  // An open form counts even when one of its buttons has the focus.
+  const isEditing = () => unsaved() || editor.querySelector(".conflict-card textarea, .add-slot form")
     || (editor.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox]), textarea, select"));
 
-  async function syncLive() {
+  const live = ctx.refresher("specs", async () => {
+    if (root.hidden) return; // show() reads everything again
+    if (!detail) return open(wantedId); // it was missing, or there was nothing to show
     await refresh();
     if (!detail) return;
-    const shown = detail;
-    const next = await fetchDetail(shown.spec.id);
-    if (detail !== shown || wantedId !== shown.spec.id) return;
+    const { take, next, error } = await fetchDetail(detail.spec.id);
+    if (!take()) return;
+    if (error?.code === "not_found") { if (!isEditing()) await load(wantedId); return; }
+    if (error) throw error;
     // Never replace a field under the cursor; offer the newer version instead.
-    if (isEditing()) staleBar.hidden = fingerprint(next) === fingerprint(shown);
-    else render(next); // without another wait, in which an edit could start and be lost
-  }
+    if (isEditing()) hold(next);
+    else if (fingerprint(next) !== fingerprint(detail)) render(next); // without another wait, in which an edit could start and be lost
+    else { hold(next); settle(); } // the editor shows the same, so its focus and scroll position stay
+  }, 250);
 
   function onEvent(event) {
-    if (root.hidden || !/^(spec|issue|conflict|constraint|linear)\./.test(event.kind)) return;
-    clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => {
-      if (root.hidden) return;
-      syncLive().catch(() => {}); // the next event or reconnect tries again
-    }, 250);
+    if (!root.hidden && /^(spec|issue|conflict|constraint|linear)\./.test(event.kind)) live.soon();
   }
 
-  return { show, refresh, onEvent, newSpec };
+  return { show, onEvent, newSpec };
 }
