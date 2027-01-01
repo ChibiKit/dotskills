@@ -16,7 +16,7 @@ import { findChrome, layoutProblems, openBrowser, until } from "./support/chrome
 
 const UI = fileURLToPath(new URL("../engine/src/hub/ui/", import.meta.url));
 const LOCALES = ["en", "ko", "ja", "zh-CN", "zh-TW", "es", "fr", "de"];
-const SCRIPTS = ["app.js", "i18n.js", "specs.js", "board.js", "artifacts.js", ...LOCALES.map((code) => `locales/${code}.js`)];
+const SCRIPTS = ["app.js", "i18n.js", "messages.js", "specs.js", "board.js", "artifacts.js", ...LOCALES.map((code) => `locales/${code}.js`)];
 const dictionaries = Object.fromEntries(await Promise.all(LOCALES.map(async (code) => [code, (await import(`../engine/src/hub/ui/locales/${code}.js`)).default])));
 const ASSETS = ["index.html", "styles.css", ...SCRIPTS];
 const read = (name) => fs.readFileSync(path.join(UI, name), "utf8");
@@ -130,7 +130,7 @@ function createHub() {
     ["GET", /^\/api\/health$/, () => ({ version: "0.0.0", dbPath: "hub.db", uptimeMs: 1 })],
     ["GET", /^\/api\/specs$/, () => db.specs.map(specView)],
     ["POST", /^\/api\/specs\/propose$/, ([], body) => {
-      const similar = db.specs.filter((spec) => spec.title.split(" ")[0] === body.title.split(" ")[0]).map((spec) => ({ specId: spec.id, title: spec.title, score: 0.87, diffSummary: "Same goal. Your proposal adds a mobile layout." }));
+      const similar = db.specs.filter((spec) => spec.title.split(" ")[0] === body.title.split(" ")[0]).map((spec) => ({ specId: spec.id, title: spec.title, score: 0.87, diffSummary: "shared: payment; only in proposal: mobile layout", shared: ["payment"], onlyProposed: ["mobile layout"], onlyExisting: [] }));
       if (similar.length && !body.forceNew) return { action: "similar_found", spec: null, similar, conflicts: [] };
       const spec = addSpec({ title: body.title, northStar: body.northStar });
       emit("spec.proposed", { specId: spec.id });
@@ -138,7 +138,7 @@ function createHub() {
     }, "POST propose"],
     ["GET", /^\/api\/specs\/([^/]+)$/, ([key]) => ({ spec: specView(find("specs", key)), nodes: db.nodes.filter((row) => row.specId === key), revisions: db.revisions.filter((row) => row.specId === key), linkedIssues: db.issues.filter((row) => row.specId === key) })],
     ["PATCH", /^\/api\/specs\/([^/]+)$/, ([key], { author, note, ...body }) => {
-      if (body.status === "approved" && openConflicts(key).length) throw new Refusal(409, "open_rule_conflict", "Open rule conflicts block approval.");
+      if (body.status === "approved" && openConflicts(key).length) throw new Refusal(409, "open_rule_conflict", "Open rule conflicts block approval.", { specId: key, conflictIds: openConflicts(key).map((row) => row.id) });
       return Object.assign(find("specs", key), body);
     }, "PATCH spec"],
     ["POST", /^\/api\/specs\/([^/]+)\/nodes$/, ([key], body) => addNode({ specId: key, ...body }), "POST nodes"],
@@ -159,7 +159,7 @@ function createHub() {
     }, "POST generate"],
     ["PATCH", /^\/api\/nodes\/([^/]+)$/, ([key], body) => {
       const node = find("nodes", key);
-      if (node.immutable) throw new Refusal(409, "immutable_node", "This block is locked.");
+      if (node.immutable) throw new Refusal(409, "immutable_node", `${key} is immutable`, { nodeId: key });
       emit("spec.updated", { specId: node.specId });
       return Object.assign(node, body);
     }, "PATCH node"],
@@ -171,12 +171,12 @@ function createHub() {
       const source = found.sourceNodeId ? find("nodes", found.sourceNodeId) : find("specs", found.sourceSpecId);
       if (Boolean(body.amendedText) !== (body.action === "amend")) throw new Refusal(400, "invalid_input", "amend needs amendedText, the new proposal text");
       if (body.action === "amend") {
-        if (/allow/i.test(body.amendedText)) throw new Refusal(409, "still_contradicts", "the amended text still contradicts the rule");
+        if (/allow/i.test(body.amendedText)) throw new Refusal(409, "still_contradicts", "the amended text still contradicts the rule", { conflictId: key, nodeId: found.targetNodeId });
         source[found.sourceNodeId ? "body" : "northStar"] = body.amendedText;
       }
       const conflict = Object.assign(found, { status: "resolved", resolutionAction: body.action, resolutionNote: body.note, resolvedAt: now() });
       if (body.action === "supersede") Object.assign(find("nodes", conflict.targetNodeId), { superseded: true, supersededBy: conflict.sourceNodeId ?? conflict.sourceSpecId });
-      emit("conflict.resolved", { specId: conflict.sourceSpecId });
+      emit("conflict.resolved", { specId: conflict.sourceSpecId, summary: conflict.summary, payload: { clash: conflict.clash } });
       return { conflict, supersededNodeId: body.action === "supersede" ? conflict.targetNodeId : null };
     }, "POST resolve"],
     ["GET", /^\/api\/issues$/, () => db.issues.map(issueView)],
@@ -188,9 +188,10 @@ function createHub() {
     }],
     ["PATCH", /^\/api\/issues\/([^/]+)$/, ([key], body) => {
       const proof = PROOF[body.status];
-      if (proof && !db.stamps.some((row) => row.issueId === key && row.stage === proof && row.verdict === "pass")) throw new Refusal(422, "proof_required", `A passing ${proof} stamp is required before ${body.status}.`);
+      if (proof && !db.stamps.some((row) => row.issueId === key && row.stage === proof && row.verdict === "pass")) throw new Refusal(422, "proof_required", `${key} cannot move to ${body.status}: needs a ${proof} stamp`, { issueId: key, to: body.status, reason: body.status === "Done" ? "needs_done_proof" : "needs_r2_pass" });
+      const from = find("issues", key).status;
       const issue = Object.assign(find("issues", key), body);
-      emit(body.status ? "issue.status" : "issue.updated", { issueId: key });
+      emit(body.status ? "issue.status" : "issue.updated", { issueId: key, ...(body.status && { summary: `${from} -> ${body.status}`, payload: { from, to: body.status } }) });
       return issue;
     }, "PATCH issue"],
     ["POST", /^\/api\/issues\/([^/]+)\/claims$/, ([key], { agent, patterns, mode = "own" }) => {
@@ -207,17 +208,17 @@ function createHub() {
     }, "POST claims"],
     ["DELETE", /^\/api\/issues\/([^/]+)\/claims$/, ([key], { agent }) => {
       for (const row of db.claims) if (row.issueId === key && (!agent || row.agent === agent)) row.active = false;
-      emit("claim.released", { issueId: key, agent });
+      emit("claim.released", { issueId: key, agent, summary: "1 claims released", payload: { count: 1 } });
       return {};
     }, "DELETE claims"],
     ["POST", /^\/api\/issues\/([^/]+)\/stamps$/, ([key], body) => {
       db.stamps.push({ id: id("STP"), issueId: key, createdAt: now(), ...body });
-      emit("stamp.recorded", { issueId: key, agent: body.reviewerModel, summary: `${body.stage} ${body.verdict}` });
+      emit("stamp.recorded", { issueId: key, agent: body.reviewerModel, summary: `${body.stage} ${body.verdict}`, payload: { stage: body.stage, verdict: body.verdict } });
       return {};
     }, "POST stamps"],
     ["POST", /^\/api\/issues\/([^/]+)\/constraints$/, ([key], body) => {
       addNode({ issueId: key, kind: "Constraint", immutable: true, ...body });
-      emit("constraint.added", { issueId: key, agent: "human", summary: body.title });
+      emit("constraint.added", { issueId: key, agent: "human", summary: `Constraint added: ${body.title}`, payload: { nodeKind: "Constraint", change: "added" } });
       return {};
     }, "POST constraints"],
     ["GET", /^\/api\/issues\/([^/]+)\/brief$/, ([key], _, query) => {
@@ -280,6 +281,11 @@ function createHub() {
   return { db, requests, streams, server, emit, addSpec, addNode, addIssue, addArtifact, addRevision, now };
 }
 
+/** 서버처럼 한 줄 글과 나눈 값을 함께 준다. */
+const clashOf = (sourceText, rule) => ({
+  summary: `"${sourceText}" contradicts ${rule.kind} ${rule.id} "${rule.title}"`, clash: { sourceText, ruleKind: rule.kind, ruleId: rule.id, ruleText: rule.title },
+});
+
 function seed(hub) {
   const spec = hub.addSpec({ title: "Checkout that survives a dropped connection", northStar: "A customer never pays twice and never loses a cart.", status: "review", version: 3 });
   const older = hub.addSpec({ title: "Payment retries", northStar: "Failed payments recover without support.", status: "approved", version: 5 });
@@ -300,7 +306,7 @@ function seed(hub) {
   hub.db.conflicts.push({ id: "CONF-1", sourceSpecId: spec.id, sourceNodeId: rule.id, targetSpecId: older.id, targetNodeId: target.id, kind: "rule_conflict", summary: "Payment retries caches the card on the device. This spec forbids it.", score: 0.91, status: "open", resolutionAction: "", resolutionNote: "", createdAt: hub.now(8), resolvedAt: null });
   const draft = hub.addSpec({ title: "Card on file", northStar: "Allow the app to keep card numbers." });
   const wish = hub.addNode({ specId: draft.id, kind: "Requirement", title: "One-tap payment", body: "Allow card numbers on the device." });
-  for (const [id, sourceNodeId] of [["CONF-2", null], ["CONF-3", wish.id]]) hub.db.conflicts.push({ ...hub.db.conflicts[0], id, sourceSpecId: draft.id, sourceNodeId, targetSpecId: spec.id, targetNodeId: rule.id, summary: `${id} contradicts Constraint ${rule.id}` });
+  for (const [id, sourceNodeId] of [["CONF-2", null], ["CONF-3", wish.id]]) hub.db.conflicts.push({ ...hub.db.conflicts[0], id, sourceSpecId: draft.id, sourceNodeId, targetSpecId: spec.id, targetNodeId: rule.id, ...clashOf(id, rule) });
   const at = spec.version;
   for (const [version, author, note, ago] of [[1, "human", "First draft from the planning discussion.", 2880], [2, "agent-a", "Polling missed results on slow networks, so the event stream replaces it.", 300], [3, "human", "Added the restart check after the review.", 40]]) { spec.version = version; hub.addRevision(spec, author, note, ago); }
   spec.version = at;
@@ -473,7 +479,7 @@ scenario("기획서 화면", async ({ t, hub, page, sent, clean, visit, expected
     await page.fill('dialog [name="northStar"]', "Retries work on a phone.");
     await page.click("dialog button[type=submit]");
     await page.see("dialog .similar", "87% similar");
-    await page.see("dialog .diff-summary", "adds a mobile layout");
+    await page.see("dialog .diff-summary", "only in proposal: mobile layout");
     await clean("비교 대화상자");
     await page.click("dialog .similar button", "Revise Existing Spec");
     await page.see("dialog h2", `Revise ${older.title}`);
@@ -669,6 +675,51 @@ scenario("언어 바꾸기", async ({ t, page, visit, expectedRefusals }) => {
     await page.send("Page.reload");
     await page.see("#new-spec", dictionaries.ko["action.newSpec"]);
     assert.equal(await page.evaluate(() => document.getElementById("hub-lang-select").value), "ko", "고른 언어를 기억한다");
+  });
+});
+
+/** 서버가 영어로 적는 말. 사람이 쓴 글은 시험 자료에 이 말을 쓰지 않는다. */
+const BOILERPLATE = /(?<!_)contradicts|overlaps|owned by|cannot|needs a|claims released|changed files|only in|Constraint added|->/;
+
+for (const code of ["ko", "ja"]) scenario(`서버의 말 번역: ${code}`, async ({ t, hub, page, visit, expectedRefusals }) => {
+  await t.test("충돌 설명·실시간 활동·오류 알림에 서버의 영어가 남지 않는다", async () => {
+    const words = dictionaries[code];
+    const say = (key, vars = {}) => words[key].replace(/\{(\w+)\}/g, (_, name) => vars[name]);
+    const localized = async (selector) => {
+      const text = await page.evaluate((s) => [...document.querySelectorAll(s)].map((el) => el.innerText).join("\n"), selector);
+      assert.ok(text, selector);
+      assert.doesNotMatch(text, BOILERPLATE, selector);
+    };
+    await chooseLanguage(page, code);
+    const draft = hub.db.specs.find((row) => row.title === "Card on file");
+    const { clash } = hub.db.conflicts.find((row) => row.id === "CONF-2");
+    await visit(`#/specs/${draft.id}`);
+    await page.see('[data-conflict="CONF-2"] .conflict-summary', say("clash.rule", { source: clash.sourceText, kind: words["nodeKind.Constraint"], id: clash.ruleId, rule: clash.ruleText }));
+    await localized(".conflict-card .conflict-summary");
+    expectedRefusals.push("/conflicts/CONF-2/resolve");
+    await page.click('[data-conflict="CONF-2"] button', words["resolution.amend"]);
+    await page.fill('[data-conflict="CONF-2"] input', "x");
+    await page.fill('[data-conflict="CONF-2"] textarea', "Allow it.");
+    await page.click('[data-conflict="CONF-2"] button', words["conflict.saveAmended"]);
+    await page.see(".toast", say("errorDetail.still_contradicts", { nodeId: clash.ruleId, conflictId: "CONF-2" }));
+    await localized(".toast");
+
+    await visit("#/board/HUB-5");
+    await page.see(".issue-title", "Reject a repeated webhook");
+    expectedRefusals.push("/HUB-5/claims", "/api/issues/HUB-5");
+    const post = (path, body) => page.evaluate((p, b, token) => fetch(p, { method: "POST", headers: { "Content-Type": "application/json", "X-Dotskills-Token": token }, body: JSON.stringify(b) }).then((r) => r.status), `/api/issues/HUB-5/${path}`, body, TOKEN);
+    await post("claims", { agent: "agent-b", patterns: ["src/payment/retry.rs"] });
+    await post("stamps", { stage: "R1Pass", verdict: "pass", reviewerModel: "reviewer-x", commitSha: "a", testCmd: "t", testSummary: "s" });
+    await post("constraints", { title: "Reuse the key", body: "b" });
+    await page.click(".transitions button", words["status.R1Review"]);
+    await page.see('.feed-panel [data-kind="issue.status"] p', `${words["status.R1Fix"]} → ${words["status.R1Review"]}`);
+    await page.see('.feed-panel [data-kind="stamp.recorded"] p', `${words["stampRound.R1"]} ${words["verdict.pass"]}`);
+    await page.see('.feed-panel [data-kind="constraint.added"] p', say("nodeChange.added", { kind: words["nodeKind.Constraint"], title: "Reuse the key" }));
+    await page.click(".transitions button", words["status.Done"]);
+    await page.see(".banner[data-code=proof_required]", say("errorDetail.needs_done_proof", { issueId: "HUB-5" }));
+    await localized("#drawer .banner:not([hidden])");
+    await localized(".feed-panel");
+    await localized(".issue-live .feed");
   });
 });
 

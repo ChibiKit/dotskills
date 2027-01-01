@@ -14,7 +14,7 @@ import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
 const HUB = fileURLToPath(new URL("../engine/src/hub/", import.meta.url));
 const read = (name) => fs.readFileSync(path.join(HUB, name), "utf8");
 const ENGINE = process.env.DOTSKILLS_HUB_LIVE_ENGINE;
-const VIEWS = ["app.js", "specs.js", "board.js", "artifacts.js", "i18n.js"];
+const VIEWS = ["app.js", "specs.js", "board.js", "artifacts.js", "i18n.js", "messages.js"];
 
 /** 브라우저의 전역을 시험마다 바꿔 끼운다. */
 const browser = { languages: [], language: undefined, stored: new Map(), blocked: false, events: [], html: { lang: "en" } };
@@ -30,6 +30,7 @@ fake("window", () => ({ dispatchEvent: (event) => browser.events.push([event.typ
 
 const i18n = await import("../engine/src/hub/ui/i18n.js");
 const { SUPPORTED_LOCALES, label, matchLocale, number, resolveInitialLocale, setLocale, t, trn } = i18n;
+const { clashText, comparison, errorDetail, eventText, revisionNote } = await import("../engine/src/hub/ui/messages.js");
 const dictionaries = Object.fromEntries(await Promise.all(SUPPORTED_LOCALES.map(async (code) => [code, (await import(`../engine/src/hub/ui/locales/${code}.js`)).default])));
 const { en } = dictionaries;
 const others = SUPPORTED_LOCALES.filter((code) => code !== "en");
@@ -57,11 +58,11 @@ test("사전: 키가 빠지거나 남지 않고, 값이 비지 않고, 자리표
 
 test("사전: 번역하지 않고 남긴 영어 문장이 없다", () => {
   // 두 낱말 이상인 영어가 그대로면 번역을 잊은 것이다. 이름은 예외로 적는다.
-  const names = new Set(["tab.board", "error.format", "error.replyDetail", "stamp.commit"]);
+  const names = new Set(["tab.board", "error.format", "error.short", "error.replyDetail", "stamp.commit"]);
   const words = (text) => text.replace(/\{\w+\}/g, "").match(/[A-Za-z]{2,}/g) ?? [];
   for (const code of others) assert.deepEqual(Object.keys(en).filter((key) => !names.has(key) && words(en[key]).length > 1 && dictionaries[code][key] === en[key]), [], code);
   for (const [code, script] of [["ko", /\p{Script=Hangul}/u], ["ja", /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u], ["zh-CN", /\p{Script=Han}/u], ["zh-TW", /\p{Script=Han}/u]]) {
-    assert.deepEqual(Object.keys(en).filter((key) => !/^stampRound\.R|^error\.(?:format|replyDetail)$/.test(key) && !script.test(dictionaries[code][key])), [], code);
+    assert.deepEqual(Object.keys(en).filter((key) => !/^stampRound\.R|^error\.(?:format|short|replyDetail)$/.test(key) && !script.test(dictionaries[code][key])), [], code);
   }
 });
 
@@ -88,7 +89,7 @@ test("쓰는 키는 모두 사전에 있고, 사전에 쓰지 않는 키가 없�
 });
 
 test("서버가 보내는 이름: 상태·종류·이벤트·오류 코드에 모두 번역이 있다", () => {
-  const types = read("types.rs");
+  const errors = read("error.rs");
   const names = (group, list) => {
     assert.ok(list.length > 1, group);
     assert.deepEqual(list.filter((name) => !Object.hasOwn(en, `${group}.${name}`)), [], group);
@@ -103,7 +104,7 @@ test("서버가 보내는 이름: 상태·종류·이벤트·오류 코드에 �
   names("verdict", schema("verdict"));
   names("resolution", schema("resolution_action").filter(Boolean));
   names("event", read("ui/app.js").match(/const EVENT_KINDS = \[([^\]]+)\]/)[1].match(/[a-z]+(?:\.[a-z]+)?/g));
-  names("error", [...types.matchAll(/Self::\w+(?: \{ \.\. \}|\(_\)) => "(\w+)"/g), ...read("server.rs").matchAll(/Self::\w+ => \(\d+, "(\w+)"\)/g)].map((match) => match[1]));
+  names("error", [...errors.matchAll(/Self::\w+(?: \{ \.\. \}|\(_\)) => "(\w+)"/g), ...read("server.rs").matchAll(/Self::\w+ => \(\d+, "(\w+)"\)/g)].map((match) => match[1]));
   const sections = [...read("brief.rs").matchAll(/const (?:EXTRAS|CONTEXT): &\[&str\] = &\[([^\]]+)\]/g)].flatMap((match) => match[1].match(/\w+/g));
   names("briefSection", sections);
 });
@@ -153,6 +154,68 @@ test("글 만들기: 값 끼우기, 복수형, 숫자, 모르는 이름", async 
   const live = trn("specs.nodes", 0);
   await setLocale("fr");
   assert.equal(live(), "0 bloc", "프랑스어는 0 이 단수다");
+});
+
+/** 서버가 영어로 적는 말. 다른 언어의 화면에 하나라도 나오면 번역을 거치지 않은 것이다. */
+const BOILERPLATE = /contradicts|overlaps|owned by|cannot|must|needs an?|claims released|changed files|no commit|\b(?:added|updated|deleted|proposed|created|pass|fail)\b|->|only in|shared:|InProgress/;
+
+test("서버의 까닭: 오류의 reason 마다 글이 있고, 코드는 제목만으로 충분하거나 설명이 있다", () => {
+  const errors = read("error.rs");
+  const reasons = [...errors.matchAll(/=> \(?"([a-z0-9_]+)"/g)].map((match) => match[1]);
+  const codes = [...errors.match(/fn code[\s\S]+?\n    \}/)[0].matchAll(/=> "(\w+)"/g)].map((match) => match[1]);
+  const named = reasons.filter((name) => !codes.includes(name));
+  assert.ok(named.length > 15 && codes.length > 15);
+  assert.deepEqual(named.filter((name) => !Object.hasOwn(en, `errorDetail.${name}`)), []);
+  // 값으로 글을 만들거나, 데이터베이스·운영체제가 낸 말이라 그대로 보여 주는 코드.
+  const elsewhere = new Set(["claim_conflict", "cycle_detected", "not_found", "proof_required", "invalid_path", "invalid_input", "io_error", "db_error"]);
+  const titleOnly = read("ui/messages.js").match(/TITLE_ONLY = new Set\(\[([^\]]+)\]/)[1].match(/\w+/g);
+  assert.deepEqual(codes.filter((code) => !elsewhere.has(code) && !titleOnly.includes(code) && !Object.hasOwn(en, `errorDetail.${code}`)), []);
+  assert.deepEqual(titleOnly.filter((code) => !Object.hasOwn(en, `error.${code}`)), []);
+});
+
+test("서버의 말: 이벤트·충돌·오류·개정 메모를 여덟 언어로 바꾸고, 모르는 글은 그대로 둔다", async () => {
+  browser.blocked = false;
+  const say = (message) => (typeof message === "function" ? message() : message);
+  const clash = { sourceText: "S", ruleKind: "Invariant", ruleId: "NODE-5", ruleText: "R" };
+  const held = { requested_pattern: "src/*", conflicting_pattern: "src/a.rs", conflicting_agent: "agent-a", conflicting_issue_id: "HUB-1" };
+  const events = [
+    { kind: "issue.status", summary: "Todo -> InProgress", payload: { from: "Todo", to: "InProgress" } },
+    { kind: "stamp.recorded", summary: "R2Pass pass", payload: { stage: "R2Pass", verdict: "pass" } },
+    { kind: "stamp.recorded", summary: "DoneProof fail", payload: { stage: "DoneProof", verdict: "fail" } },
+    { kind: "constraint.added", summary: "Constraint added: T", payload: { nodeKind: "Constraint", change: "added" } },
+    { kind: "spec.updated", summary: "Invariant deleted: T", payload: { nodeKind: "Invariant", change: "deleted" } },
+    { kind: "claim.conflict", summary: "src/* overlaps src/a.rs owned by agent-a for HUB-1", payload: held },
+    { kind: "claim.released", summary: "2 claims released", payload: { count: 2 } },
+    { kind: "checkpoint", summary: "no commit, 3 changed files", payload: { headSha: "", dirtyFiles: ["a", "b"], dirtyFilesOmitted: 1, note: "" } },
+    { kind: "conflict.detected", summary: "\"S\" contradicts Invariant NODE-5 \"R\"", payload: { clash } },
+    { kind: "conflict.resolved", summary: "\"S\" contradicts Invariant NODE-5 \"R\"", payload: { clash } },
+  ];
+  const errors = [
+    { code: "invalid_transition", from: "Todo", to: "Done" }, { code: "proof_required", reason: "needs_r2_pass", issueId: "HUB-1", to: "R2Pass" },
+    { code: "claim_conflict", conflict: held }, { code: "open_rule_conflict", specId: "SPEC-2", conflictIds: ["CONF-1", "CONF-2"] },
+    { code: "invalid_input", reason: "empty_field", field: "title" }, { code: "invalid_path", reason: "path_absolute", path: "/etc" },
+    { code: "still_contradicts", conflictId: "CONF-1", nodeId: "NODE-5" }, { code: "artifact", reason: "artifact_too_large", maxBytes: 1000 },
+  ].map((error) => ({ ...error, message: "server cannot" }));
+  for (const code of SUPPORTED_LOCALES) {
+    await setLocale(code);
+    const shown = [...events.map((event) => say(eventText(event))), ...errors.map((error) => say(errorDetail(error))),
+      say(clashText(clash, "raw")), say(comparison({ specId: "SPEC-1", shared: ["a"], onlyProposed: ["b"], onlyExisting: ["c"] })),
+      ...["created", "proposed", "NODE-3 updated"].map((note) => say(revisionNote(note)))];
+    for (const text of shown) assert.ok(text && !/\{\w+\}|undefined|server cannot/.test(text), `${code}: ${text}`);
+    if (code !== "en") for (const text of shown) assert.doesNotMatch(text.replaceAll(/R2Pass|DoneProof/g, ""), BOILERPLATE, code);
+  }
+  await setLocale("ko");
+  assert.equal(say(eventText(events[0])), "할 일 → 진행 중");
+  assert.equal(say(eventText(events[1])), "R2 통과");
+  assert.equal(say(eventText(events[3])), "제약 추가: T");
+  assert.equal(say(clashText(clash, "raw")), "“S” 내용이 불변 조건 NODE-5 “R”에 어긋납니다");
+  // 사람이 쓴 글, 모르는 종류, 꼴이 다른 값
+  for (const event of [{ kind: "agent.log", summary: "Todo -> Done" }, { kind: "issue.status", summary: "by hand", payload: null }, { kind: "checkpoint", summary: "note", payload: { dirtyFiles: 3 } }, { kind: "constructor", summary: "x", payload: [] }, { kind: "conflict.detected", summary: "by hand", payload: {} }]) assert.equal(say(eventText(event)), event.summary);
+  assert.equal(say(errorDetail({ code: "db_error", message: "disk full" })), "disk full");
+  assert.equal(say(errorDetail({ code: "invalid_path", reason: "path_absolute", message: "old server" })), "old server", "값이 빠지면 서버의 말을 쓴다");
+  assert.equal(errorDetail({ code: "busy", message: "database is locked" }), undefined);
+  assert.equal(say(revisionNote("created by me")), "created by me");
+  assert.equal(say(comparison({ diffSummary: "by hand" })), "by hand");
 });
 
 test("실제 서버: 사전 여덟 개를 그대로 내주고 경로 벗어나기는 404", { skip: !ENGINE && "DOTSKILLS_HUB_LIVE_ENGINE 이 필요하다", timeout: 60_000 }, async (context) => {

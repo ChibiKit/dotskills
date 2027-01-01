@@ -1,6 +1,7 @@
 // Hub shell: DOM helper, API client, router, SSE connection, dialogs and drawer.
 // Views never import this file. They receive everything through `ctx`, so there is no import cycle.
 import { LOCALES, applyStaticI18n, label, locale, number, relabel, resolveInitialLocale, setLocale, setMessage, textNode, tr } from "./i18n.js";
+import { errorDetail } from "./messages.js";
 import { createSpecsView } from "./specs.js";
 import { createBoardView } from "./board.js";
 import { createArtifactsView } from "./artifacts.js";
@@ -53,10 +54,10 @@ const empty = (title, hint, action) => h("div.empty", null, h("p.empty-title", n
 
 /* ---------- API ---------- */
 
-/** A failure worth showing. `detail` is a message or the server's own words; `code` is missing when the page itself found the problem. */
+/** A failure worth showing. `detail` is a message, the server's own words, or missing when the title says it all; `code` is missing when the page itself found the problem. */
 class HubProblem extends Error {
   constructor(detail, code) {
-    super(typeof detail === "function" ? detail() : detail);
+    super(typeof detail === "function" ? detail() : detail ?? "");
     this.detail = detail;
     this.code = code;
   }
@@ -77,7 +78,7 @@ async function api(method, url, body) {
   }
   const reply = await response.json().catch(() => null);
   if (typeof reply?.ok !== "boolean") throw new HubProblem(tr("error.replyDetail", { status: response.status }), "bad_response");
-  if (!reply.ok) throw new HubProblem(reply.error?.message ?? "", reply.error?.code ?? "unknown");
+  if (!reply.ok) throw new HubProblem(errorDetail(reply.error ?? {}), reply.error?.code ?? "unknown");
   return reply.data;
 }
 
@@ -119,7 +120,7 @@ function toast(message, tone = "ok") {
 }
 
 const errorText = (error) => (error.code && error instanceof HubProblem
-  ? tr("error.format", { title: label("error", error.code), detail: error.detail, code: error.code })
+  ? tr(error.detail ? "error.format" : "error.short", { title: label("error", error.code), detail: error.detail, code: error.code })
   : error.detail ?? error.message);
 
 /** Runs an action, reports its failure, and tells the caller whether it worked. */
@@ -185,7 +186,11 @@ function buildForm({ fields, submitLabel, onSubmit }) {
       error.hidden = true;
       submit.disabled = true;
       try {
-        await onSubmit(read(), form);
+        const values = read();
+        // The browser accepts a required field that holds only spaces.
+        const blank = fields.find((field) => field.required && !(field.name in values));
+        if (blank) throw problem(label("errorDetail", "empty_field", { field: blank.label }));
+        await onSubmit(values, form);
       } catch (failure) {
         setChildren(error, errorText(failure));
         error.hidden = false;
@@ -260,6 +265,12 @@ async function issueOptions(emptyLabel) {
   return [{ value: "", label: emptyLabel }, ...issues.map((issue) => ({ value: issue.id, label: `${issue.id} ${issue.title}` }))];
 }
 
+/** `needs` is typed by hand, so a typo is named before anything is sent. */
+function checkNeeds({ needs = [] }) {
+  const wrong = needs.find((id) => !/^HUB-[1-9]\d*$/.test(id));
+  if (wrong) throw problem(tr("issue.badNeed", { id: wrong }));
+}
+
 /** Fields shared by "New issue" and "Edit boundaries". */
 const boundaryFields = (issue = {}, keepEmpty = false) => [
   { name: "owns", label: tr("issue.owns"), type: "lines", value: issue.owns, keepEmpty, half: true, hint: tr("issue.ownsHint") },
@@ -284,6 +295,7 @@ const newIssue = () => attempt(async () => {
       ...boundaryFields(),
     ],
     onSubmit: async (values) => {
+      checkNeeds(values);
       const issue = pick(await api("POST", "/api/issues", values), "issue");
       go("board", issue.id);
       await views.board.refresh();
@@ -429,7 +441,7 @@ async function changeLanguage() {
 
 const ctx = {
   HUMAN, h, setChildren, empty, api, pick, seg, go, attempt, toast, problem, errorText, copyText,
-  buildForm, formDialog, openDialog, openDrawer, closeDrawer, boundaryFields, specOptions, issueOptions, newIssue,
+  buildForm, formDialog, openDialog, openDrawer, closeDrawer, boundaryFields, checkNeeds, specOptions, issueOptions, newIssue,
   timeEl, formatBytes, statusLabel, statusBadge,
   recentEvents: () => live.recent,
 };

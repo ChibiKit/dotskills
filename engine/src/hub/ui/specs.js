@@ -1,5 +1,6 @@
 // Spec studio: list on the left, a typed block editor in the middle, linked issues on the right.
 import { label, number, tr, trn } from "./i18n.js";
+import { clashText, comparison, revisionNote } from "./messages.js";
 
 const KINDS = [
   { kind: "Goal" }, { kind: "Requirement" }, { kind: "Invariant" }, { kind: "AcceptanceCheck" }, { kind: "NonGoal" },
@@ -84,14 +85,18 @@ export function createSpecsView(root, ctx) {
   }
 
   async function load(id) {
+    let next;
     try {
-      const next = await fetchDetail(id);
-      if (wantedId !== id) return;
-      detail = next;
+      next = await fetchDetail(id);
     } catch (error) {
       if (wantedId === id) showEmpty(tr("specs.loadFailed"), ctx.errorText(error));
       return;
     }
+    if (wantedId === id) render(next);
+  }
+
+  function render(next) {
+    detail = next;
     staleBar.hidden = true;
     renderList();
     renderEditor();
@@ -151,7 +156,7 @@ export function createSpecsView(root, ctx) {
           h("h3", null, tr("compare.closest")),
           ranked.map((item) => h("article.similar", { "data-spec": item.specId },
             h("div.similar-head", null, h("strong", null, item.title), h("span.badge", null, tr("compare.score", { percent: Math.round(item.score * 100) }))),
-            h("p.diff-summary", null, item.diffSummary),
+            h("p.diff-summary", null, comparison(item)),
             h("button.btn.btn-primary", { type: "button", onclick: () => revise(item.specId) }, tr("compare.revise"))))),
         h("div.form-actions", null,
           h("span.muted", null, tr("compare.note")),
@@ -224,9 +229,9 @@ export function createSpecsView(root, ctx) {
       open.length > 0 && h("p.conflicts-lead", null, h("strong", null, tr("conflict.blocked")), " ", tr("conflict.blockedHint")),
       open.map(renderConflict),
       incoming.map((conflict) => h("p.muted", null, h("a", { href: `#/specs/${seg(conflict.sourceSpecId)}` }, specTitle(conflict.sourceSpecId)),
-        ": ", tr("conflict.incoming", { summary: conflict.summary }))),
+        ": ", tr("conflict.incoming", { summary: clashText(conflict.clash, conflict.summary) }))),
       resolved.length > 0 && h("details", null, h("summary", null, tr("conflict.resolved", { count: number(resolved.length) })),
-        h("ul.plain", null, resolved.map((conflict) => h("li", null, conflict.summary,
+        h("ul.plain", null, resolved.map((conflict) => h("li", null, clashText(conflict.clash, conflict.summary),
           h("span.muted", null, " ", label("resolution", conflict.resolutionAction ?? ""), `: ${conflict.resolutionNote ?? ""}`))))));
   }
 
@@ -275,7 +280,7 @@ export function createSpecsView(root, ctx) {
         });
       },
     },
-    h("p.conflict-summary", null, conflict.summary),
+    h("p.conflict-summary", null, clashText(conflict.clash, conflict.summary)),
     h("p.muted", null, tr("conflict.target"), ": ", target),
     note,
     actions);
@@ -440,7 +445,7 @@ export function createSpecsView(root, ctx) {
         revisions.length
           ? h("ol.revisions", null, revisions.map((revision) => h("li", { "data-version": revision.version },
             h("div.revision-head", null, h("strong", null, `v${revision.version}`), h("span", null, revision.author), ctx.timeEl(revision.createdAt)),
-            revision.note && h("p", null, revision.note),
+            revision.note && h("p", null, revisionNote(revision.note)),
             h("details", null, h("summary", null, tr("history.blocks")), renderSnapshot(revision.snapshot)))))
           : ctx.empty(tr("history.empty"), tr("history.emptyHint")),
       ],
@@ -461,7 +466,7 @@ export function createSpecsView(root, ctx) {
     if (detail !== shown || wantedId !== shown.spec.id) return;
     // Never replace a field under the cursor; offer the newer version instead.
     if (isEditing()) staleBar.hidden = fingerprint(next) === fingerprint(shown);
-    else await load(shown.spec.id);
+    else render(next); // without another wait, in which an edit could start and be lost
   }
 
   function onEvent(event) {

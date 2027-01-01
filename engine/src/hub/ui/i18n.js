@@ -65,7 +65,11 @@ export const tr = (key, vars) => () => t(key, vars);
 export const trn = (key, count, vars) => () => t(`${key}.${new Intl.PluralRules(current).select(count) === "one" ? "one" : "other"}`, { ...vars, count: number(count) });
 
 /** A name the server sends, e.g. a status. One without a translation is shown as it came. */
-export const label = (group, name) => () => (Object.hasOwn(en, `${group}.${name}`) ? t(`${group}.${name}`) : String(name));
+export const label = (group, name, vars) => () => (Object.hasOwn(en, `${group}.${name}`) ? t(`${group}.${name}`, vars) : String(name));
+
+/** Whether `label` has a text for this name and a value for every {placeholder} in it. */
+export const sayable = (group, name, vars) => Object.hasOwn(en, `${group}.${name}`)
+  && [...en[`${group}.${name}`].matchAll(/\{(\w+)\}/g)].every(([, hole]) => vars[hole] !== undefined);
 
 export const number = (value, options) => () => value.toLocaleString(current, options);
 

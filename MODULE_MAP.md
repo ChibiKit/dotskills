@@ -39,10 +39,11 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 규칙: 결정 기억의 규칙은 `plugins/decision-memory/lib` 와 두 벌이다. 한쪽을 고치면 `engine/tests/workflow/hook_differential.rs` 가 다른 쪽도 고치라고 알린다. 다섯 호스트의 입출력은 `tests/hook-golden-contract.json` 하나로 맞춘다.
 
 ### `engine/src/hub`
-- 파일: `api.rs`, `artifacts.rs`, `brief.rs`, `budget.rs`, `checkpoint.rs`, `cli.rs`, `dag.rs`, `import_linear.rs`, `intel.rs`, `lexicon.rs`, `mod.rs`, `schema.rs`, `server.rs`, `settings.rs`, `sql.rs`, `sse.rs`, `store.rs`, `types.rs`
+- 파일: `api.rs`, `artifacts.rs`, `brief.rs`, `budget.rs`, `checkpoint.rs`, `clash.rs`, `cli.rs`, `dag.rs`, `error.rs`, `import_linear.rs`, `intel.rs`, `lexicon.rs`, `mod.rs`, `schema.rs`, `server.rs`, `settings.rs`, `sql.rs`, `sse.rs`, `store.rs`, `types.rs`
 - 역할: `dotskills hub`. 명세·이슈·소유권·검수 증거를 `.dotskills/hub.sqlite` 한 파일에 둔다.
-- 공개: `HubStore`(`store.rs`, 명세 판정은 `intel.rs`, 여덟 언어의 금지·허용 어휘는 `lexicon.rs`, 지시 요약은 `brief.rs`, 압축 직전 상태는 `checkpoint.rs`, 첨부 파일은 `artifacts.rs`, 옮겨 오기는 `import_linear.rs`), `cli::run_cli_with_serve`(서버는 콜백으로 받는다), `server::start`·`serve`(127.0.0.1 에서만 연다).
-- 의존: `cli` 와 `server` → `api`·`sse` 가 같은 `store`·`intel`·`brief`·`checkpoint`·`artifacts` 를 부른다 → `sql` → `dag`·`types`. 표는 `schema.rs` 에만 있다.
+- 공개: `HubStore`(`store.rs`, 명세 판정은 `intel.rs`, 충돌을 설명하는 글은 `clash.rs`, 여덟 언어의 금지·허용 어휘는 `lexicon.rs`, 지시 요약은 `brief.rs`, 압축 직전 상태는 `checkpoint.rs`, 첨부 파일은 `artifacts.rs`, 옮겨 오기는 `import_linear.rs`), `cli::run_cli_with_serve`(서버는 콜백으로 받는다), `server::start`·`serve`(127.0.0.1 에서만 연다).
+- 의존: `cli` 와 `server` → `api`·`sse` 가 같은 `store`·`intel`·`brief`·`checkpoint`·`artifacts` 를 부른다 → `sql` → `dag`·`types`·`error`. 표는 `schema.rs` 에만 있다.
+- 낱말 견주기: 비슷한 명세 찾기는 조사를 넉넉히 떼고, 승인을 막는 규칙 충돌은 뜻이 분명한 조사만 떼어 통째로 견준다(`lexicon.rs` 의 `related` 와 `same_rule_word`). 둘을 합치지 않는다.
 - 검색: 낱말 색인 `hub_fts` 와 세 글자 색인 `hub_fts_trigram` 을 트리거가 함께 채운다. 표를 바꾸면 `SCHEMA_VERSION` 을 올리고 `schema.rs` 의 `upgrade` 한 트랜잭션에서 옮긴다. 모르는 버전은 열지 않는다.
 - 설정: 한도·비율·기본 포트는 `settings.rs` 에만 적는다(환경변수 → `hub.config.json` → 기본값). 브리프 예산은 `budget.rs` 가 정한다. 주소·CSP·요청 크기는 보안 값이라 설정으로 열지 않는다.
 - 요청 검사: Host·토큰·Origin·크기는 `server.rs` 가 본문을 읽기 전에 본다. `api.rs` 는 길 안내만 한다.
@@ -50,9 +51,10 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 분할 계획: `store.rs` 가 800줄에 닿으면 산출물과 이벤트를, `types.rs` 는 소유권 경로를, `cli.rs` 는 인자 읽기를, `server.rs` 는 요청 머리 읽기를 떼어 낸다.
 
 ### `engine/src/hub/ui`
-- 파일: `app.js`, `artifacts.js`, `board.js`, `i18n.js`, `specs.js`
+- 파일: `app.js`, `artifacts.js`, `board.js`, `i18n.js`, `messages.js`, `specs.js`
 - 역할: 엔진에 `include_str!` 로 들어가는 웹 화면. `index.html`·`styles.css` 와 함께 `server.rs` 가 내준다. 빌드 도구와 외부 자원을 쓰지 않는다.
 - 금지: HTML 문자열을 만들지 않는다. 사용자 글은 언제나 텍스트 노드로 넣는다. 새 이벤트 종류는 `app.js` 의 `EVENT_KINDS` 에도 적는다(`tests/hub-ui.test.mjs` 가 확인한다).
+- 서버의 말: 이벤트·규칙 충돌·오류·개정 메모는 `messages.js` 가 서버의 코드와 값으로 글을 만든다. 영어 문장(`message`·`summary`)은 모르는 것에만 그대로 쓴다. 오류의 까닭을 더하면(`error.rs` 의 `reason`) 사전의 `errorDetail.` 에도 적는다(`tests/hub-ui-i18n.test.mjs` 가 확인한다).
 - 언어: 화면 글은 코드에 적지 않고 `i18n.js` 의 `tr`·`trn`·`label` 로 쓴다. 이들은 함수를 돌려주고 `h()` 가 그 자리를 기억해, 언어를 바꾸면 화면을 다시 그리지 않고 글자만 바꾼다. 쓰던 글과 열린 서랍이 남는다.
 - 분할 계획: `specs.js` 는 충돌 카드와 개정 이력을, `board.js` 는 이슈 서랍을, `app.js` 는 폼과 대화상자를 떼어 낸다.
 

@@ -93,9 +93,9 @@ pub(super) fn timestamp(text: Option<&str>) -> HubResult<String> {
     Ok(time.to_rfc3339_opts(SecondsFormat::Millis, true))
 }
 
-pub(super) fn required(name: &str, value: &str) -> HubResult<()> {
+pub(super) fn required(field: &'static str, value: &str) -> HubResult<()> {
     if value.trim().is_empty() {
-        return Err(HubError::invalid(format!("{name} must not be empty")));
+        return Err(InputProblem::EmptyField { field }.into());
     }
     Ok(())
 }
@@ -136,7 +136,7 @@ pub(super) fn is_sha256(text: &str) -> bool {
 /// 끝난 이슈는 내용도, 붙은 노드도 바꿀 수 없다.
 pub(super) fn ensure_open(issue: &Issue) -> HubResult<()> {
     if issue.status == IssueStatus::Done {
-        return Err(HubError::invalid(format!("{} is Done and cannot be edited", issue.id)));
+        return Err(InputProblem::IssueDone { id: issue.id }.into());
     }
     Ok(())
 }
@@ -446,7 +446,19 @@ row!(claim_row -> Claim { id, issue_id, agent, pattern, mode, active, claimed_at
 row!(stamp_row -> Stamp {
     id, issue_id, stage, commit_sha, test_cmd, test_summary, reviewer_model, author_model, artifact_sha256, verdict, notes, created_at
 });
-row!(event_row -> Event { seq, issue_id, spec_id, agent, kind, summary, created_at; payload = "payload_json" });
+row!(stored_event -> Event { seq, issue_id, spec_id, agent, kind, summary, created_at; payload = "payload_json" });
+
+/// 규칙 충돌 이벤트는 글을 나눈 `clash` 를 함께 싣는다.
+pub(super) fn event_row(r: &Row<'_>) -> rusqlite::Result<Event> {
+    let mut event = stored_event(r)?;
+    if event.kind.starts_with("conflict.") {
+        if let (Some(clash), Value::Object(payload)) = (RuleClash::parse(&event.summary), &mut event.payload) {
+            payload.insert("clash".into(), json!(clash));
+        }
+    }
+    Ok(event)
+}
+
 row!(artifact_row -> Artifact {
     id, issue_id, spec_id, title, mime_type, rel_path, sha256, size_bytes, created_by, created_at
 });

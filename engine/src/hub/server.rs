@@ -88,13 +88,16 @@ pub fn bad(message: impl Into<String>) -> ApiError {
 }
 
 pub fn not_found(what: &str, id: &str) -> ApiError {
-    ApiError::new(ErrorKind::NotFound, format!("{what} not found: {id}"))
+    let mut error = ApiError::new(ErrorKind::NotFound, format!("{what} not found: {id}"));
+    error.error["entity"] = json!(what);
+    error.error["id"] = json!(id);
+    error
 }
 
 impl From<HubError> for ApiError {
     fn from(error: HubError) -> Self {
         let status = match &error {
-            HubError::InvalidPath { .. } | HubError::InvalidInput { .. } => 400,
+            HubError::InvalidPath { .. } | HubError::InvalidInput(_) => 400,
             HubError::NotFound { .. } => 404,
             HubError::InvalidTransition { .. }
             | HubError::ClaimConflict(_)
@@ -276,6 +279,7 @@ fn asset(name: &str) -> ApiResult<Response> {
         "styles.css" => ("text/css", include_str!("ui/styles.css")),
         "app.js" => ("text/javascript", include_str!("ui/app.js")),
         "i18n.js" => ("text/javascript", include_str!("ui/i18n.js")),
+        "messages.js" => ("text/javascript", include_str!("ui/messages.js")),
         "specs.js" => ("text/javascript", include_str!("ui/specs.js")),
         "board.js" => ("text/javascript", include_str!("ui/board.js")),
         "artifacts.js" => ("text/javascript", include_str!("ui/artifacts.js")),

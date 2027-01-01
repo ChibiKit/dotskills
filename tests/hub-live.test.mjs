@@ -298,6 +298,13 @@ test("실제 서버: 일본어 보드와 한국어 기획서", { skip: !(ENGINE 
     return words;
   };
   const clean = async (label) => assert.deepEqual(await page.evaluate(layoutProblems), [], label);
+  const say = (words, key, vars) => words[key].replace(/\{(\w+)\}/g, (_, name) => vars[name]);
+  /** 서버가 영어로 적는 말이 화면에 남지 않았는지 본다. 오류 코드의 이름은 괄호 안에 그대로 둔다. */
+  const localized = async (selector) => {
+    const text = await page.evaluate((s) => [...document.querySelectorAll(s)].map((el) => el.innerText).join("\n"), selector);
+    assert.ok(text, selector);
+    assert.doesNotMatch(text, /(?<!_)contradicts|overlaps|owned by|cannot|needs an?|must|released|changed files|no commit|only in|shared:|\b(?:added|updated|proposed|created)\b|->/, selector);
+  };
 
   await t.test("일본어: 보드, 실시간 활동, 이슈 서랍", async () => {
     const issue = (title, goal, owns, agent, priority) => hub("issue", "create", "--title", title, "--goal", goal, "--owns", owns, "--assignee", agent, "--priority", priority, "--verify-cmd", "cargo test").id;
@@ -318,11 +325,32 @@ test("실제 서버: 일본어 보드와 한국어 기획서", { skip: !(ENGINE 
     for (const status of ["Todo", "InProgress", "R1Review", "R1Fix", "R2Pass", "Done"]) await page.see(`.column[data-status="${status}"] h3`, words[`status.${status}`]);
     await page.see(`.card[data-issue="${active}"]`, "再接続後に待ち行列を再送する");
     await page.see('.feed-panel .event[data-kind="claim.acquired"]', words["event.claim.acquired"].split("{")[0].trim());
+    const feed = (kind, text) => page.see(`.feed-panel .event[data-kind="${kind}"] p`, text);
+    await feed("issue.status", `${words["status.Todo"]} → ${words["status.InProgress"]}`);
+    await feed("stamp.recorded", `${words["stampRound.R2"]} ${words["verdict.pass"]}`);
     await clean("일본어 보드");
     await page.shot("ja-board.png");
     await page.evaluate((id) => { location.hash = `#/board/${id}`; }, active);
     await page.see(".block h3", words["issue.boundaries"]);
     await clean("일본어 이슈 서랍");
+
+    await page.click(".transitions button", words["status.Done"]);
+    await page.see(".banner[data-code=invalid_transition]", say(words, "errorDetail.invalid_transition", { from: words["status.InProgress"], to: words["status.Done"] }));
+    await localized(".banner[data-code=invalid_transition]");
+    await page.click('[data-form="claim"] summary');
+    await page.fill('[data-form="claim"] [name="agent"]', "agent-b");
+    await page.fill('[data-form="claim"] [name="patterns"]', "/etc/passwd");
+    await page.click('[data-form="claim"] button[type=submit]');
+    await page.see('[data-form="claim"] .form-error', say(words, "errorDetail.path_absolute", { path: "/etc/passwd" }));
+    hub("issue", "add-constraint", active, "--title", "同じ編集を二度送らない", "--body", "編集の番号を確かめる。");
+    hub("checkpoint", active, "--auto", "--agent", "agent-a");
+    const clash = spawnSync(ENGINE, ["hub", "claim", "--root", root, "--json", "--issue", review, "--agent", "agent-b", "--owns", "src/sync/*"], { encoding: "utf8" });
+    assert.equal(JSON.parse(clash.stderr).code, "claim_conflict");
+    await feed("constraint.added", say(words, "nodeChange.added", { kind: words["nodeKind.Constraint"], title: "同じ編集を二度送らない" }));
+    await feed("checkpoint", words["eventText.noCommit"]);
+    await feed("claim.conflict", say(words, "clash.files", { requested: "src/sync/*", held: "src/sync/queue.rs", agent: "agent-a", issue: active }));
+    await localized(".feed-panel");
+    await localized(".issue-live .feed");
     await page.key("Escape");
   });
 
@@ -349,6 +377,39 @@ test("실제 서버: 일본어 보드와 한국어 기획서", { skip: !(ENGINE 
     await clean("한국어 비교 대화상자");
     await page.key("Escape");
     assert.equal(hub("spec", "list").length, 1, "비교만 하고 만들지 않는다");
+
+    // 기획서가 어긋나는 까닭과 막힌 승인
+    block("Constraint", "외부 결제사", "승인 없는 외부 결제사 연동을 금지한다.");
+    const rule = hub("spec", "show", spec).nodes.find((node) => node.kind === "Constraint").id;
+    const draft = hub("spec", "propose", "--title", "해외 결제", "--north-star", "승인 없는 외부 결제사 연동을 허용한다.").spec.id;
+    await page.evaluate((id) => { location.hash = `#/specs/${id}`; }, draft);
+    await page.see(".conflict-card .conflict-summary", say(words, "clash.rule", { source: "해외 결제: 승인 없는 외부 결제사 연동을 허용한다.", kind: words["nodeKind.Constraint"], id: rule, rule: "외부 결제사: 승인 없는 외부 결제사 연동을 금지한다." }));
+    await localized(".conflict-card");
+    await clean("한국어 충돌");
+    await page.shot("ko-conflict.png");
+    await page.click(".conflict-card button", words["resolution.amend"]);
+    await page.fill(".conflict-card input", "그대로 둔다");
+    await page.fill(".conflict-card textarea", "외부 결제사 연동을 모두 허용한다.");
+    await page.click(".conflict-card button", words["conflict.saveAmended"]);
+    await page.see(".toast", say(words, "errorDetail.still_contradicts", { nodeId: rule, conflictId: "CONF-1" }));
+    await localized(".toast");
+    await page.click(".history");
+    await page.see(".revisions", words["revisionNote.proposed"]);
+    await localized(".revisions");
+    await page.key("Escape");
   });
-  assert.deepEqual(page.errors.filter((text) => !/409.*\/api\/specs/.test(text)), []);
+
+  await t.test("고양이 규칙은 고양시 기획서의 승인을 막지 않는다", async () => {
+    const approve = (id) => page.evaluate(async (key) => {
+      const headers = { "X-Dotskills-Token": document.querySelector('meta[name="dotskills-token"]').content, "Content-Type": "application/json" };
+      return (await fetch(`/api/specs/${key}`, { method: "PATCH", headers, body: JSON.stringify({ status: "approved" }) })).status;
+    }, id);
+    const pets = hub("spec", "create", "--title", "건물 안내", "--north-star", "방문객이 헤매지 않는다.").id;
+    hub("spec", "add-node", pets, "--kind", "Invariant", "--title", "고양이 출입 금지", "--body", "고양이 출입 금지");
+    const city = hub("spec", "propose", "--title", "지역", "--north-star", "고양시 출입 허용");
+    assert.deepEqual([city.conflicts, await approve(city.spec.id)], [[], 200]);
+    const cats = hub("spec", "propose", "--title", "동물", "--north-star", "고양이 출입 허용");
+    assert.deepEqual([cats.conflicts.length, await approve(cats.spec.id)], [1, 409]);
+  });
+  assert.deepEqual(page.errors.filter((text) => !/409.*\/api\/specs|409.*\/resolve|409.*\/api\/issues|400.*\/claims/.test(text)), []);
 });

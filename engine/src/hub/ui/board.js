@@ -1,5 +1,6 @@
 // Board & Live: Kanban or hierarchy on the left, the live agent feed on the right, issue details in a drawer.
 import { label, number, tr, trn } from "./i18n.js";
+import { eventText } from "./messages.js";
 
 const COLUMNS = ["Todo", "InProgress", "R1Review", "R1Fix", "R2Pass", "Done"];
 const STAGES = ["R1Pass", "R1Fail", "R2Pass", "R2Fail", "DoneProof"];
@@ -131,7 +132,7 @@ export function createBoardView(root, ctx) {
     },
     h("span.card-top", null, h("span.mono.muted", null, issue.id), priorityBadge(issue)),
     h("span.card-title", null, issue.title),
-    conflict && h("span.badge.conflict", { title: conflict.summary }, tr("issue.fileConflict")),
+    conflict && h("span.badge.conflict", { title: eventText(conflict) }, tr("issue.fileConflict")),
     h("span.chips", null, ownChips(issue, 2)),
     h("span.card-stamps", null, stampBadges(issue.stamps)),
     h("span.card-foot", null, h("span.agent", null, issue.assignee || tr("issue.unassigned")),
@@ -228,9 +229,10 @@ export function createBoardView(root, ctx) {
   function showBanner(error, status) {
     if (!drawer) return;
     const { banner } = drawer;
+    const detail = "detail" in error ? error.detail : error.message;
     ctx.setChildren(banner,
       h("strong", null, label("error", error.code ?? "unknown")),
-      h("p", null, error.detail ?? error.message),
+      detail && h("p", null, detail),
       error.code === "proof_required" && h("button.btn", { type: "button", onclick: () => openForm("stamp") }, tr("stamp.recordFor", { status: ctx.statusLabel(status) })));
     banner.dataset.code = error.code;
     banner.hidden = false;
@@ -269,7 +271,7 @@ export function createBoardView(root, ctx) {
       issue.goal && h("p.issue-goal", null, issue.goal),
       h("div.issue-meta", null, priorityBadge(issue), h("span", null, issue.assignee || tr("issue.unassigned")), issue.externalRef && h("span.mono.muted", null, issue.externalRef),
         issue.specId && h("a", { href: `#/specs/${seg(issue.specId)}` }, tr("issue.openSpec")), issue.parentId && h("a", { href: `#/board/${seg(issue.parentId)}` }, tr("issue.parentLink", { id: issue.parentId }))),
-      conflict && h("div.banner", { "data-code": "claim_conflict" }, h("strong", null, tr("issue.fileConflict")), h("p", null, conflict.summary)),
+      conflict && h("div.banner", { "data-code": "claim_conflict" }, h("strong", null, tr("issue.fileConflict")), h("p", null, eventText(conflict))),
       h("div.segmented.transitions", { role: "group", "aria-label": tr("issue.moveTo") }, [...COLUMNS, "Canceled"].map((status) =>
         h("button", { type: "button", "aria-pressed": String(status === issue.status), onclick: () => status !== issue.status && transition(issue, status) }, ctx.statusLabel(status)))),
       h("div.issue-actions", null,
@@ -351,6 +353,7 @@ export function createBoardView(root, ctx) {
     submitLabel: tr("issue.saveBoundaries"),
     fields: ctx.boundaryFields(issue, true),
     onSubmit: async (values) => {
+      ctx.checkNeeds(values);
       await api("PATCH", `/api/issues/${seg(issue.id)}`, values);
       await reloadAll();
     },
@@ -397,7 +400,7 @@ export function createBoardView(root, ctx) {
   function renderEvent(event) {
     return h("li.event", { "data-kind": event.kind },
       h("div.event-head", null, h("span.dot"), h("span.grow", null, h("strong", null, event.agent || "hub"), " ", label("event", event.kind)), ctx.timeEl(event.createdAt)),
-      event.summary && h("p", null, event.summary),
+      event.summary && h("p", null, eventText(event)),
       event.issueId ? h("a.mono", { href: `#/board/${seg(event.issueId)}` }, event.issueId) : event.specId && h("a.mono", { href: `#/specs/${seg(event.specId)}` }, event.specId));
   }
 

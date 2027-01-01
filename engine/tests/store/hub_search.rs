@@ -102,6 +102,45 @@ fn particles_do_not_hide_a_rule_conflict() {
     assert_eq!(store.update_spec(result.spec.unwrap().id, &approve).unwrap_err().code(), "open_rule_conflict");
 }
 
+/// 규칙 하나를 둔 허브에 명세를 제안하고 승인까지 불렀을 때의 충돌 수와 승인 결과.
+fn approval(rule: &str, title: &str, north_star: &str) -> (usize, Result<SpecStatus, &'static str>) {
+    let (_dir, mut store) = hub();
+    let _ = propose(&mut store, "One", "Alpha", json!([{ "kind": "Invariant", "title": rule, "body": "" }]));
+    let result = propose(&mut store, title, north_star, json!([]));
+    let approve = SpecPatch { status: Some(SpecStatus::Approved), ..SpecPatch::default() };
+    let status = store.update_spec(result.spec.unwrap().id, &approve).map(|spec| spec.status).map_err(|error| error.code());
+    assert_eq!(store.list_conflicts(None, None).unwrap().len(), result.conflicts.len());
+    (result.conflicts.len(), status)
+}
+
+/// `이` 는 조사이기도 하고 낱말의 끝이기도 하다. 떼어 견주면 고양이 규칙이 고양시 명세의 승인을 막는다.
+#[test]
+fn different_nouns_never_block_an_approval() {
+    for (rule, title, north_star) in [
+        ("고양이 출입 금지", "지역", "고양시 출입 허용"),
+        ("고양이 출입 금지", "지역", "고양시에서 출입 허용"),
+        ("고양이 출입 금지", "지역", "고양에서 출입 허용"),
+        ("고양이는 출입 금지", "지역", "고양시는 출입 허용"),
+        ("고양시 출입 금지", "동물", "고양이 출입 허용"),
+        ("전문가 상담 금지", "글", "전문을 상담 허용"),
+    ] {
+        assert_eq!(approval(rule, title, north_star), (0, Ok(SpecStatus::Approved)), "{rule} / {north_star}");
+    }
+}
+
+#[test]
+fn the_same_noun_still_blocks_an_approval() {
+    for (rule, north_star) in [
+        ("네트워크 호출 금지", "네트워크 호출 허용"),
+        ("네트워크를 호출 금지", "네트워크에서 호출 허용"),
+        ("네트워크는 호출을 금지", "네트워크를 호출까지 허용"),
+        ("고양이 출입 금지", "고양이 출입 허용"),
+        ("고양이는 출입 금지", "고양이를 출입 허용"),
+    ] {
+        assert_eq!(approval(rule, "제안", north_star), (1, Err("open_rule_conflict")), "{rule} / {north_star}");
+    }
+}
+
 /// 충돌 판정은 승인을 막으므로 복합어의 일부가 같다는 이유로 넓어지면 안 된다.
 #[test]
 fn compound_matching_does_not_widen_rule_conflicts() {

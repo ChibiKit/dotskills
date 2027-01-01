@@ -14,7 +14,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-
 const CSP: &str = "sandbox allow-scripts; default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'";
 
 struct Reply {
@@ -208,6 +207,7 @@ fn index_carries_a_fresh_token_and_assets_are_fixed() {
         ("styles.css", "text/css", include_str!("../../src/hub/ui/styles.css")),
         ("app.js", "text/javascript", include_str!("../../src/hub/ui/app.js")),
         ("i18n.js", "text/javascript", include_str!("../../src/hub/ui/i18n.js")),
+        ("messages.js", "text/javascript", include_str!("../../src/hub/ui/messages.js")),
         ("specs.js", "text/javascript", include_str!("../../src/hub/ui/specs.js")),
         ("board.js", "text/javascript", include_str!("../../src/hub/ui/board.js")),
         ("artifacts.js", "text/javascript", include_str!("../../src/hub/ui/artifacts.js")),

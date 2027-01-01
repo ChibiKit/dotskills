@@ -62,6 +62,10 @@ pub struct SimilarSpec {
     /// 짧은 쪽 핵심어 가운데 겹친 비율(0~1). 순서는 검색 순위를 따른다.
     pub score: f64,
     pub diff_summary: String,
+    /// `diff_summary` 를 이루는 핵심어.
+    pub shared: Vec<String>,
+    pub only_proposed: Vec<String>,
+    pub only_existing: Vec<String>,
 }
 
 #[must_use]
@@ -235,7 +239,7 @@ impl HubStore {
             let superseded_node_id = match how {
                 Resolution::Supersede => {
                     let node = found.target_node_id.ok_or_else(|| {
-                        HubError::invalid(format!("{id} has no target node to supersede; use keep-existing or amend"))
+                        HubError::from(InputProblem::NoRuleToSupersede { id })
                     })?;
                     let by = found.source_node_id.map_or_else(|| found.source_spec_id.to_string(), |id| id.to_string());
                     tx.execute(
@@ -301,10 +305,7 @@ fn amend(tx: &Connection, found: &Conflict, AmendedText(text): AmendedText<'_>, 
             // 어긋난 노드를 지워도 이 칸은 빈다. 그때 멀쩡한 North Star 를 덮어쓰지 않는다.
             let now = spec(tx, id)?;
             if now.north_star != text && clashes(&lexicon.of_spec(&now.title, &now.north_star)).is_none() {
-                return Err(HubError::invalid(format!(
-                    "the North Star no longer causes {}; resolve it with keep-existing or pass the current northStar",
-                    found.id
-                )));
+                return Err(InputProblem::NorthStarChanged { id: found.id }.into());
             }
             change.north_star = Some(text.into());
         }
@@ -375,6 +376,7 @@ fn conflict(conn: &Connection, id: ConflictId) -> HubResult<Conflict> {
 }
 
 fn conflict_row(r: &Row<'_>) -> rusqlite::Result<Conflict> {
+    let summary: String = r.get("summary")?;
     Ok(Conflict {
         id: r.get("id")?,
         source_spec_id: r.get("source_spec_id")?,
@@ -382,7 +384,8 @@ fn conflict_row(r: &Row<'_>) -> rusqlite::Result<Conflict> {
         target_spec_id: r.get("target_spec_id")?,
         target_node_id: r.get("target_node_id")?,
         kind: r.get("kind")?,
-        summary: r.get("summary")?,
+        clash: RuleClash::parse(&summary),
+        summary,
         score: r.get("score")?,
         status: r.get("status")?,
         resolution_action: r.get::<_, String>("resolution_action")?.parse().ok(),
@@ -416,7 +419,13 @@ fn detect_conflicts(tx: &Connection, spec: &Spec, agent: &str) -> HubResult<Vec<
         for rule in &rules {
             let target = lexicon.of_node(rule);
             let Some(score) = lexicon.contradiction(statement, &target) else { continue };
-            let summary = format!("\"{}\" contradicts {} {} \"{}\"", statement.text, rule.kind, rule.id, target.text);
+            let clash = RuleClash {
+                source_text: statement.text.clone(),
+                rule_kind: rule.kind,
+                rule_id: rule.id,
+                rule_text: target.text.clone(),
+            };
+            let summary = clash.to_string();
             let known: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM spec_conflicts WHERE source_spec_id=?1 AND source_node_id IS ?2
                  AND target_node_id=?3 AND kind='rule_conflict' AND (status='open' OR summary=?4))",
@@ -512,17 +521,18 @@ fn similar(conn: &Connection, title: &str, north_star: &str) -> HubResult<Vec<Si
         let have = lexicon.keywords(&format!("{} {}", found.title, found.north_star));
         let same_title = words(&found.title) == words(title);
         let Some(score) = lexicon.similarity(&wanted, &have).or(same_title.then_some(1.0)) else { continue };
-        let pick = |from: &BTreeSet<String>, other: &BTreeSet<String>, shared: bool| {
-            let picked: Vec<&str> = from.iter().filter(|w| other.iter().any(|o| related(w, o)) == shared).map(String::as_str).collect();
-            if picked.is_empty() { "-".to_owned() } else { picked.join(", ") }
+        let pick = |from: &BTreeSet<String>, other: &BTreeSet<String>, both: bool| -> Vec<String> {
+            from.iter().filter(|w| other.iter().any(|o| related(w, o)) == both).cloned().collect()
         };
+        let (shared, only_proposed, only_existing) = (pick(&wanted, &have, true), pick(&wanted, &have, false), pick(&have, &wanted, false));
+        let text = |words: &[String]| if words.is_empty() { "-".to_owned() } else { words.join(", ") };
         let diff_summary = format!(
             "shared: {}; only in proposal: {}; only in {id}: {}",
-            pick(&wanted, &have, true),
-            pick(&wanted, &have, false),
-            pick(&have, &wanted, false)
+            text(&shared),
+            text(&only_proposed),
+            text(&only_existing)
         );
-        out.push(SimilarSpec { spec_id: id, title: found.title, score, diff_summary });
+        out.push(SimilarSpec { spec_id: id, title: found.title, score, diff_summary, shared, only_proposed, only_existing });
         if out.len() == limits.similar_limit().get() {
             break;
         }
