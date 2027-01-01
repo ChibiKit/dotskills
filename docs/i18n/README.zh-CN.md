@@ -17,7 +17,7 @@
 
 </div>
 
-![安装程序配置 Claude Code、Codex CLI、Antigravity、OpenCode 和 Grok CLI。五者都调用共用的 Node.js 钩子处理程序，后者使用带 SQLite FTS5 存储的 Rust 引擎，并读取决策记忆。](../diagrams/architecture.svg)
+![安装程序配置 Claude Code、Codex CLI、Antigravity、OpenCode 和 Grok CLI。五者都调用共用的 Node.js 钩子处理程序。处理程序使用带 context.db、模块地图索引和 runtime.db 的 Rust 引擎、两级决策记忆，以及项目中的 GUIDE.md 和 JOURNAL.md。](../diagrams/architecture.svg)
 
 > 本文译自[英文 README](../../README.md)。如有出入，以英文版为准。Wiki 为英文。
 
@@ -26,16 +26,21 @@
 编程智能体会忘记已经定下的事，让日志占满上下文，还会留下用完的工作树。如果同时用几个智能体，
 每个都得手动配置。dotskills 在你的电脑上一次做完这些事，并应用到找到的所有智能体。
 
-| 任务 | 使用前 | 使用后 |
+| 任务 | 不用 dotskills | 使用 dotskills |
 |---|---|---|
-| 阅读很长的测试或构建日志 | 日志占用上下文，直到宿主自身的上限 | 智能体只收到错误和简短摘要，全文在保存期内（默认 48 小时）可以搜索 |
-| 回想以前的决定 | 翻旧对话或笔记 | 相关决定会加到你的提示中 |
+| 阅读很长的测试或构建日志 | 日志占用上下文，直到宿主自身的上限 | `context-mode` 只把错误和简短摘要交给智能体，全文默认在 48 小时内可以用 SQLite FTS5 搜索 |
+| 遵守以前的决定 | 翻旧对话或笔记 | `decision-memory` 分两步提醒：会话开始时给出一行摘要，调用工具前只给出与该调用匹配的记录。关键记录每个会话会拦下调用一次 |
 | 更改决定 | 旧决定反复出现 | `--replaces` 让旧决定失效，`dm.mjs check` 列出仍在引用它的未完成清单项 |
+| 找到该打开的文件 | 读完整张模块地图 | `map query --with-guide` 最多返回三个文件。在本仓库中，要读的内容减少了 97.9% |
+| 了解项目的用途 | 从 README 和代码里自己拼凑 | 一张不超过 3 KB 的 `GUIDE.md` 说明卡，写明用途、入口文件、验证方法、不变条件和常见错误 |
+| 改动后选择测试 | 全部运行，或者凭感觉挑 | `test-affected` 列出改动可能影响的测试。拿不准时选中全部测试 |
+| 检查对 dotskills 自身的提交 | 每次都运行钩子、技能、说明卡和 CLI 测试 | `eval-gate` 只在提交涉及这些部分时才运行 |
+| 选择 AI 模型 | 依赖智能体的记忆 | 可选插件 `master-prompt` 要求当天核实四项：是否真的可用、商业许可、硬件与单价、语言和领域是否合适 |
 | 开始新的 Claude Code 会话 | 重新解释试过什么 | 如果项目里有 `JOURNAL.md`，钩子会恢复其中的内容 |
 | 推送后清理 | 手动删除已合并的工作树 | 只删除已合并且干净的工作树，拿不准的会保留 |
-| 配置多个智能体 | 逐个修改宿主的钩子设置 | 一次 `install` 配置所有找到的宿主，`uninstall` 可以还原 |
+| 配置多个智能体 | 逐个修改宿主的钩子设置 | 一次 `install` 配置所有找到的宿主，最多五个。每个设置文件都一步替换完成，`uninstall` 可以还原 |
 
-实测对比见[基准测试](#使用前后对比)。
+实测对比见[基准测试](#不用-dotskills-vs-使用-dotskills)。
 
 核心没有遥测，核心插件也不会把你的数据发到别处。目前大部分技能正文和命令输出是韩文。
 技能可以用任何语言的提示来使用，[回复语言](#回复语言)也可以自己指定。
@@ -91,9 +96,10 @@ node scripts/cli.mjs doctor              # check the result
 
 安装后的命令会一直引用这个文件夹，请克隆到不会移动或删除的位置。重启智能体并打开一个 Git 仓库，核心插件就可以用了。
 
-想用 `dotskills` 代替 `node scripts/cli.mjs`，请把 `~/.dotskills/bin` 加入 `PATH`。这个程序就是引擎，
-所以只有安装时有 Rust 才会存在。`dotskills uninstall` 会还原安装，并保留你的决策、日志和设置。
-升级方法和各系统的说明见 [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started)。
+把 `~/.dotskills/bin` 加入 `PATH` 后，在任何文件夹都能用 `dotskills <command>` 运行所有命令。这个程序就是引擎，
+所以只有安装时有 Rust 才会存在。没有 Rust 时，请在克隆的文件夹中运行 `npm link`，得到的是同一个命令，
+只是没有 `context`、`tmp-clean` 和 `map` 搜索。卸载会保留你的决策、日志和设置。
+卸载、升级方法和各系统的说明见 [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started)。
 
 ## 主要功能
 
@@ -137,7 +143,7 @@ dotskills install
 - `verify-harness` 会阻止把 API 密钥、令牌或个人主目录路径写进源文件的编辑。**在非 Python 项目中，它还会阻止编写 Python 文件。**
   这一行为[可以更改](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard)。
 - `maintenance` 只删除干净、已合并且没有被使用的工作树。在项目根目录放一个空的 `.dotskills-protect` 文件，就会对该项目关闭清理。
-- `node scripts/cli.mjs hook-mode rust` 把决策钩子交给 Rust 引擎处理，`node scripts/cli.mjs hook-mode js` 可以立即切回。默认是 `js`。
+- `dotskills hook-mode rust` 把决策钩子交给 Rust 引擎处理，`dotskills hook-mode js` 可以立即切回。默认是 `js`。
 
 所有钩子及其限制见 [Hooks and Guardrails](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails)。
 
@@ -181,13 +187,10 @@ dotskills context stats
 ```sh
 dotskills map index
 dotskills map query hook bridge --with-guide
-
-node scripts/cli.mjs guide check --root <project>
-node scripts/cli.mjs test-affected --root <project> --base main --explain
-node scripts/cli.mjs eval-gate --base main --dry-run
+dotskills guide check --root <project>
+dotskills test-affected --root <project> --base main --explain
+dotskills eval-gate --base main --dry-run
 ```
-
-后三条命令和 `hook-mode` 请在克隆的文件夹中运行。引擎程序 `dotskills` 目前还不支持它们。
 
 - `map` 在本地索引中记录每个文件的用途。查询最多返回三个文件，不必读完整张地图。
 - `guide` 检查 `GUIDE.md`，也就是一张不超过 3 KB 的项目说明卡。
@@ -228,54 +231,63 @@ flowchart LR
 
 ## 基准测试
 
-![context-mode 将测试日志减少 93.5%，构建日志减少 94.2%，JSON 响应减少 96.1%。清理没有误删受保护的文件夹。](../diagrams/benchmark-savings.svg)
+![不用与使用 dotskills 的对比：测试日志减少 93.5%，构建日志减少 94.2%，JSON 响应减少 96.1%，查找模块减少 97.9%。对只改文档的提交，eval-gate 会跳过测试。生产环境单体仓库中每轮 token 数减少 53% 到 60%。](../diagrams/benchmark-savings.svg)
 
-| `context-mode` 样本 | 原始 | 摘要 | 减少 |
-|---|---:|---:|---:|
-| 测试日志，2 个失败 | 24,957 B | 1,618 B | 93.5% |
-| 构建日志，1 个错误 | 15,246 B | 887 B | 94.2% |
-| JSON 响应，1 个异常项 | 27,332 B | 1,065 B | 96.1% |
+### 不用 dotskills vs 使用 dotskills
 
-样本是重复内容很多的生成日志，压缩效果好。内容多样的输出减少得没有这么多。想自己测量，请在克隆的文件夹中运行下面的命令。
-它需要 Rust，不会改动你的设置或记录：
+| 任务 | 不用 dotskills | 使用 dotskills | 差异 |
+|---|---|---|---:|
+| 阅读有 2 个失败的测试日志 | 24,957 B | `context-mode` 摘要：1,618 B | −93.5% |
+| 阅读有 1 个错误的构建日志 | 15,246 B | `context-mode` 摘要：887 B | −94.2% |
+| 阅读有 1 个异常项的 JSON 响应 | 27,332 B | `context-mode` 摘要：1,065 B | −96.1% |
+| 在本仓库中查找模块 | 读完 `MODULE_MAP.md`：16,668 B，约 4,167 个 token | `map query --with-guide`：358 B，约 90 个 token，25.2 ms | −97.9% |
+| 在有 10 个测试的生成项目中选择测试 | 10 个全部运行 | `test-affected` 在只改文档时选 0 个，改一个模块选 1 个，改共享模块选 3 个 | 取决于改动 |
+| 检查只改文档的 dotskills 提交 | 每次提交都运行全部四组测试（钩子、技能、说明卡、CLI）：5,196.5 ms（在改了技能的提交上用 `eval-gate` 测得） | 只改了文档，`eval-gate` 跳过测试：162.8 ms | −96.9% |
+| 配置五个宿主 | 逐个修改宿主的钩子设置 | 一次 `install`，每个设置文件最多写入一次 | 未计时 |
+| 在生产环境单体仓库中工作 96 天 | 每轮 446K–531K 个 token | 12 月下旬每轮 210K 个 token | −53% 到 −60%，[实地观测](#实地测量96-天生产日志) |
+
+- **日志。** 样本是重复内容很多的生成数据，压缩效果好。内容多样的输出减少得没有这么多。Codex 保留原始输出，在这里没有节省。
+- **地图。** 大小是五次查询的中位数，返回结果为 115 到 505 B。时间测的是得到这个大小的那次查询。
+- **`eval-gate`。** 两个时间都是运行 `eval-gate` 测得的，只是提交不同。5,196.5 ms 的提交改了技能，四组测试（五个测试文件）全部运行，
+  相当于每次提交都完整检查的开销。162.8 ms 的提交只改了文档，因此跳过了测试。
+- **测量条件。** 以 1.46.0 版在 Windows 11 x64、64 GB 内存、Node.js 26.15.1、Rust 1.101.0 上测量。测试选择的数量用 1.46.1 重新统计。
+  时间为中位数，因机器而异。除最后一行外，token 数按字节数除以 4 估算。
+
+### `test-affected` 能跳过多少
+
+- **在生成项目中，** 10 个测试可跳过 7 到 10 个。只要有一个 JavaScript 文件用计算出的名称加载模块，改动任何 JavaScript 模块都会
+  运行全部 10 个测试，即使改动没有影响到那个文件，因为这个名称可能指向任何模块。
+- **在 dotskills 自身，一个也没有跳过。** 最近 20 个提交每次都选中了全部测试，因为其中有文件用计算出的名称加载模块。
+  它宁可全部运行，也不漏掉测试。
+- **在生产环境单体仓库中，** 跳过率还没有测量，下面的实地测量也不包含这一项。
+
+想自己测量，请在克隆的文件夹中运行下面的命令。它需要 Rust，不会改动你的设置或记录。全部结果见
+[Wiki](https://github.com/ChibiKit/dotskills/wiki/Benchmarks)。
 
 ```sh
 node benchmarks/run-bench.mjs
 ```
 
-### 使用前后对比
+## 实地测量（96 天生产日志）
 
-| 任务 | 使用前 | dotskills 1.46.0 | 差异 |
-|---|---|---|---:|
-| 阅读有 2 个失败的测试日志 | 24,957 B 进入上下文 | 摘要 1,618 B，全文可用 SQLite FTS5 搜索 | −93.5% |
-| 在本仓库中查找模块 | 读完 `MODULE_MAP.md`：16,668 B，约 4,167 个 token | `map query --with-guide`：358 B，约 90 个 token，25.2 ms | −97.9% |
-| 在有 10 个测试的生成项目中选择测试 | 10 个全部运行 | `test-affected` 在只改文档时选 0 个，改一个模块选 1 个，改共享模块选 3 个 | 取决于改动 |
-| 用 `eval-gate` 检查 dotskills 提交 | 改了技能时运行钩子、技能、说明卡和 CLI 测试：5,196.5 ms | 只改了文档时跳过：162.8 ms | −96.9% |
-| 配置五个宿主 | 逐个修改宿主的钩子设置 | 一次 `install`，每个设置文件最多写入一次 | 未计时 |
+会话日志来自一个大型生产环境单体仓库，时间从 2026 年 9 月下旬到 12 月下旬：共 96 天，10,000 多个提交，1M 多行代码。
+每轮平均 token 数从使用 dotskills 之前的 446K–531K，降到全面并行工作的 12 月下旬的 210K，减少 53% 到 60%。
 
-地图一行是五次查询的中位数，返回结果为 115 到 505 B。时间测的是大小为中位数的那一次查询。`eval-gate` 一行比较的是改了技能的提交和只改了文档的提交，并非同一提交在使用前后的对比。在生成项目中，只要有一个文件用计算出的名称加载模块，10 个测试就会全部选中。
-**dotskills 本身就是这种项目：截至 1.46.0 的最近 20 个提交，`test-affected` 每次都选中了全部测试。** 能省多少取决于代码加载模块的方式。
+| 时期 | 每轮 token | 每会话轮数 | 每提交 token | 并行会话 | 提交 | token 总数 |
+|---|---:|---:|---:|---:|---:|---:|
+| 使用 dotskills 之前 | 446K–531K | — | — | — | — | — |
+| 12 月上旬 | 301K | — | — | — | — | — |
+| 12 月中旬 | 242K | 142 | 10.30M | 167 | 556 | 5.72B |
+| 12 月下旬 | 210K | 55 | 7.48M | 479 | 734 | 5.49B |
 
-### 从 1.44.4 到 1.46.0
+K 表示千，M 表示百万，B 表示十亿。“—”表示没有公布数值。
 
-| 项目 | 1.44.4 | 1.46.0 | 变化 |
-|---|---:|---:|---:|
-| 会话开始时的钩子命令数，核心插件 | 4 | 1 | −75% |
-| 会话开始到所有钩子结束 | 153.2 ms | 85.0 ms | −44.5% |
-| 重复的决策检查，1,000 条决策和 500 个未完成项 | 19.16 ms | 3.74 ms | −80.5% |
-| `node scripts/cli.mjs --help` | 73.9 ms | 55.7 ms | −24.6% |
-| 六个大型 `SKILL.md` 合计 | 95,617 B | 9,717 B | −89.8% |
-| 会话状态文件数，生成数据，5% 为近期文件 | 37,801 | 1,891 | −95.0% |
-| `context.db`，生成数据，260 条已存输出 | 93.9 MB | 16.5 MB | −82.4% |
-| Rust 钩子状态存储，30 个进程，15,000 次操作 | — | 锁冲突错误 0 次，中位数 0.08 ms | 新增 |
+从 12 月中旬到下旬，每会话轮数减少 61%，每提交 token 减少 27%，token 总数减少 4%。并行会话增加到 2.9 倍，提交增加 32%。
+`context-mode` 让 87.3 MB 的命令输出和测试日志没有进入上下文。
 
-最后三行来自引擎自带的测试，使用生成数据。状态文件减少，是因为 7 天未使用的会话会被删除。`context.db` 变小，是因为索引不再重复保存正文，
-而且 20 MiB 的上限只保留最近使用的 79 条输出。
-
-测量环境：Windows 11 x64，64 GB 内存，Node.js 26.15.1，Rust 1.101.0。时间为中位数，因机器而异。token 数按字节数除以 4 估算。
-全部结果和命令见 [Wiki](https://github.com/ChibiKit/dotskills/wiki/Benchmarks)。
-
-96 天生产日志的实地测量结果见[英文 README](../../README.md#field-measurements-96-day-production-log)。
+- **这不是受控实验。** 数据来自实际工作，工作内容的变化和多个模型分担任务也会影响结果。
+- **没有 11 月的数据，** 因为清理旧日志后剩下的会话太少。
+- **提示缓存命中率** 在 12 月下旬从 98.4% 降到 95.5%，当时工作被拆成了更多并行会话。
 
 ## 回复语言
 

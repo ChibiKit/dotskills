@@ -1,28 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 612" width="960" height="612" role="img" aria-labelledby="architecture-title architecture-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 732" width="960" height="732" role="img" aria-labelledby="architecture-title architecture-desc">
   <title id="architecture-title">One install, five hosts</title>
-  <desc id="architecture-desc">The installer sets up Claude Code, Codex CLI, Antigravity, OpenCode and Grok CLI. All five call shared Node.js hook handlers, which use a Rust engine with a SQLite FTS5 store, and a decision memory.</desc>
+  <desc id="architecture-desc">The installer sets up Claude Code, Codex CLI, Antigravity, OpenCode and Grok CLI. All five call shared Node.js hook handlers. The handlers use a Rust engine with context.db, the module map index and runtime.db, the two-tier decision memory, and GUIDE.md and JOURNAL.md in your project. hook-mode rust optionally moves the decision hooks to the engine.</desc>
   <defs>
     <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
       <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
     </marker>
   </defs>
-  <rect x="0.5" y="0.5" width="959" height="611" rx="8" fill="#f5f5f5" stroke="#bfc0c0"/>
+  <rect x="0.5" y="0.5" width="959" height="731" rx="8" fill="#f5f5f5" stroke="#bfc0c0"/>
   <text x="40" y="52" font-family="'Instrument Serif', Georgia, 'Times New Roman', serif" font-size="28" font-weight="400" fill="#2d3142" text-anchor="start">One install, five hosts</text>
   <path d="M384,152 V168 Q384,176 376,176 H128 Q120,176 120,184 V224" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
   <path d="M432,152 V188 Q432,196 424,196 H308 Q300,196 300,204 V224" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <line x1="480" y1="152" x2="480" y2="224" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M480,152 V224" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
   <path d="M528,152 V188 Q528,196 536,196 H652 Q660,196 660,204 V224" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
   <path d="M576,152 V168 Q576,176 584,176 H832 Q840,176 840,184 V224" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <line x1="120" y1="292" x2="120" y2="336" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <line x1="300" y1="292" x2="300" y2="336" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <line x1="480" y1="292" x2="480" y2="336" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <line x1="660" y1="292" x2="660" y2="336" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <line x1="840" y1="292" x2="840" y2="336" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <line x1="180" y1="404" x2="180" y2="456" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <line x1="320" y1="492" x2="400" y2="492" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <line x1="800" y1="404" x2="800" y2="456" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <text x="360" y="480" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="11" font-weight="400" fill="#5a6580" text-anchor="middle" letter-spacing="0.6">STORES</text>
-  <text x="788" y="434" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="11" font-weight="400" fill="#5a6580" text-anchor="end" letter-spacing="0.6">READS</text>
+  <path d="M120,292 V336" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M300,292 V336" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M480,292 V336" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M660,292 V336" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M840,292 V336" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M300,404 V448" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M120,516 V568" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M300,516 V568" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M480,516 V568" fill="none" stroke="#4f5d75" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <path d="M660,404 V568" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M840,404 V568" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M560,482 H653" fill="none" stroke="#4f5d75" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
   <rect x="320" y="84" width="320" height="68" rx="6" fill="#f1e7e4" stroke="#bf4520" stroke-width="1"/>
   <text x="480" y="115" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="middle">dotskills install</text>
   <text x="480" y="134" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="400" fill="#4f5d75" text-anchor="middle">finds hosts, registers hooks</text>
@@ -43,18 +45,28 @@
   <text x="840" y="274" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="400" fill="#4f5d75" text-anchor="middle">skills, hooks/</text>
   <rect x="40" y="336" width="880" height="68" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
   <text x="480" y="367" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="middle">Shared hook handlers</text>
-  <text x="480" y="386" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="400" fill="#4f5d75" text-anchor="middle">Node.js; the host decides which ones run</text>
-  <rect x="40" y="456" width="280" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-  <text x="180" y="489" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="middle">Rust engine</text>
-  <text x="180" y="508" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="400" fill="#4f5d75" text-anchor="middle">context, tmp-clean</text>
-  <rect x="400" y="456" width="240" height="72" rx="6" fill="#ebebec" stroke="#4f5d75" stroke-width="1"/>
-  <text x="520" y="489" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="middle">Command output</text>
-  <text x="520" y="508" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="400" fill="#4f5d75" text-anchor="middle">SQLite FTS5</text>
-  <rect x="680" y="456" width="240" height="72" rx="6" fill="#ebebec" stroke="#4f5d75" stroke-width="1"/>
-  <text x="800" y="489" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="middle">Decision memory</text>
-  <text x="800" y="508" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="400" fill="#4f5d75" text-anchor="middle">dm.mjs, SQLite FTS5</text>
-  <line x1="40" y1="556" x2="920" y2="556" stroke="#bfc0c0" stroke-width="1"/>
-  <line x1="40" y1="580" x2="76" y2="580" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <text x="86" y="584" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">every host</text>
-  <text x="196" y="584" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">any host with a shell can also run dm.mjs</text>
+  <text x="480" y="386" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="400" fill="#4f5d75" text-anchor="middle">Node.js; one process at session start in Claude Code and Codex CLI</text>
+  <rect x="40" y="448" width="520" height="68" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+  <text x="300" y="479" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="middle">Rust engine</text>
+  <text x="300" y="498" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="400" fill="#4f5d75" text-anchor="middle">context, map, tmp-clean; decision hooks with hook-mode rust</text>
+  <rect x="40" y="568" width="160" height="68" rx="6" fill="#ebebec" stroke="#4f5d75" stroke-width="1"/>
+  <text x="120" y="599" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="middle">context.db</text>
+  <text x="120" y="618" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="400" fill="#4f5d75" text-anchor="middle">full output, FTS5</text>
+  <rect x="220" y="568" width="160" height="68" rx="6" fill="#ebebec" stroke="#4f5d75" stroke-width="1"/>
+  <text x="300" y="599" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="middle">Module map</text>
+  <text x="300" y="618" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="400" fill="#4f5d75" text-anchor="middle">maps/*.sqlite, FTS5</text>
+  <rect x="400" y="568" width="160" height="68" rx="6" fill="#ebebec" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5 4"/>
+  <text x="480" y="599" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="middle">runtime.db</text>
+  <text x="480" y="618" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="400" fill="#4f5d75" text-anchor="middle">hook state, WAL</text>
+  <rect x="580" y="568" width="160" height="68" rx="6" fill="#ebebec" stroke="#4f5d75" stroke-width="1"/>
+  <text x="660" y="599" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="middle">decision-memory</text>
+  <text x="660" y="618" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="400" fill="#4f5d75" text-anchor="middle">two tiers, SQLite</text>
+  <rect x="760" y="568" width="160" height="68" rx="6" fill="#ebebec" stroke="#4f5d75" stroke-width="1"/>
+  <text x="840" y="599" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="middle">Your project</text>
+  <text x="840" y="618" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="400" fill="#4f5d75" text-anchor="middle">GUIDE.md, JOURNAL.md</text>
+  <line x1="40" y1="668" x2="920" y2="668" stroke="#bfc0c0" stroke-width="1"/>
+  <path d="M40,700 H76" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <text x="86" y="704" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">always</text>
+  <path d="M160,700 H196" fill="none" stroke="#4f5d75" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <text x="206" y="704" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">optional: dotskills hook-mode rust. The default is js, and hook-mode js switches back at once.</text>
 </svg>

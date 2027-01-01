@@ -122,7 +122,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `mod.rs`
 
 ### `engine/tests/workflow`
-- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`
+- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
 - 크레이트 하나. 훅·점검표·프로젝트 시작.
 
 ### `engine/tests/workflow/gitrepo`

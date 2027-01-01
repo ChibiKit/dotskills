@@ -1,6 +1,7 @@
 // 계산한 이름으로 불러오는 모듈이 있으면 전체로 넓히는지, Node 시험 실행기가 찾는 이름을 모두 시험으로 보는지 본다.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { JS, PYTHON, full, repository, scoped } from "./support/affected-repo.mjs";
 
 const NODE = 'import test from "node:test";\n';
@@ -40,6 +41,40 @@ test("다른 파일이 계산한 이름으로 불러올 수 있는 JS 모듈도 
   }
   scoped(plan({ "lib/pkg/a.py": "A = 2\n" }), ["pytests/test_b.py"]);
   assert.equal(plan({ "docs/guide.md": "y\n" }).mode, "none");
+});
+
+// 계산한 이름의 import 가 그래프에 안 보이는 길로 실행되는 세 경우. bad.mjs 를 고치면 전체 실행은 실패하는데 그래프로 좁힌 시험은 통과한다.
+const LOAD = "if (!(await import(name)).ok) throw new Error(\"bad\");\n";
+const BOOT = `const part = "bad", name = \`./\${part}.mjs\`;\n${LOAD}`;
+const HIDDEN = [
+  {
+    name: "node --import 로 미리 불러오는 파일", script: "node --import=./boot.mjs --test", args: ["--import=./boot.mjs"], loader: "boot.mjs",
+    files: { "boot.mjs": BOOT, "tests/b.test.mjs": `${NODE}test("b", () => {});\n` },
+  },
+  {
+    name: "시험이 계산한 이름으로 실행하는 파일", script: "node --test", loader: "boot.mjs",
+    files: { "boot.mjs": BOOT, "tests/b.test.mjs": `${NODE}import { execFileSync } from "node:child_process";\ntest("b", () => { execFileSync(process.execPath, [["bo", "ot.mjs"].join("")], { stdio: "pipe" }); });\n` },
+  },
+  {
+    name: "변수에 옮겨 담은 환경변수", script: "set MOD=./bad.mjs&& node --test", env: { MOD: "./bad.mjs" }, loader: "load.mjs",
+    files: { "load.mjs": `const name = process.env.MOD;\nif (name) ${LOAD}`, "tests/b.test.mjs": `${NODE}import "../load.mjs";\ntest("b", () => {});\n` },
+  },
+];
+for (const { name, script, args = [], env, loader, files } of HIDDEN) test(`계산한 이름의 import 가 그래프에 안 보이는 길로 실행돼도 전체를 고른다: ${name}`, (t) => {
+  const { root, write, plan } = repository(t, {
+    "package.json": JSON.stringify({ scripts: { test: script } }), "bad.mjs": "export const ok = true;\n",
+    "tests/a.test.mjs": `${NODE}import "../bad.mjs";\ntest("a", () => {});\n`, "tests/c.test.mjs": `${NODE}test("c", () => {});\n`, ...files,
+  });
+  const clean = { ...process.env, ...env };
+  delete clean.NODE_TEST_CONTEXT;
+  const passes = () => spawnSync(process.execPath, [...args, "--test"], { cwd: root, env: clean, windowsHide: true }).status === 0;
+  const broken = { "bad.mjs": "export const ok = false;\n" };
+  assert.equal(passes(), true);
+  write(broken);
+  assert.equal(passes(), false);
+  const answer = plan(broken);
+  full(answer, "dynamic_import");
+  assert.ok(answer.details[0].why.startsWith(`${loader} loads`), answer.details[0].why);
 });
 
 test("Node 시험 실행기가 찾는 이름을 모두 시험으로 본다", (t) => {

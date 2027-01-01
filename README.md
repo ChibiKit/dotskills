@@ -17,7 +17,7 @@ English | [한국어](docs/i18n/README.ko.md) | [日本語](docs/i18n/README.ja.
 
 </div>
 
-![The installer sets up Claude Code, Codex CLI, Antigravity, OpenCode and Grok CLI. All five call shared Node.js hook handlers, which use a Rust engine with a SQLite FTS5 store and read the decision memory.](docs/diagrams/architecture.svg)
+![The installer sets up Claude Code, Codex CLI, Antigravity, OpenCode and Grok CLI. All five call shared Node.js hook handlers. They use a Rust engine with context.db, the module map index and runtime.db, the two-tier decision memory, and GUIDE.md and JOURNAL.md in your project.](docs/diagrams/architecture.svg)
 
 ## Why dotskills
 
@@ -25,16 +25,21 @@ Coding agents forget decisions, fill their context with logs and leave worktrees
 behind. If you use more than one agent, you also configure each of them by hand.
 dotskills handles this once, on your machine, for every agent it finds.
 
-| Task | Before | After |
+| Task | Without dotskills | With dotskills |
 |---|---|---|
-| Read a long test or build log | The log takes up context, up to the host's own limit | The agent gets the errors and a short summary. You can search the full text while it is stored, 48 hours by default |
-| Recall a past decision | Search old chats or notes | Related decisions are added to your prompt |
+| Read a long test or build log | The log takes up context, up to the host's own limit | `context-mode` gives the agent the errors and a short summary. The full text stays searchable with SQLite FTS5, for 48 hours by default |
+| Follow past decisions | Search old chats or notes | `decision-memory` works in two steps: one-line summaries at session start, then only the records that match a tool call. Critical ones stop the call once per session |
 | Change a decision | The old one keeps coming back | `--replaces` retires it, and `dm.mjs check` lists open checklist items that still cite it |
+| Find the file to open | Read the whole module map | `map query --with-guide` returns up to three files. In this repository that is 97.9% less to read |
+| Learn what a project is for | Piece it together from the README and the code | One `GUIDE.md` card of at most 3 KB: purpose, entry points, checks, invariants and common mistakes |
+| Choose tests after a change | Run everything, or guess | `test-affected` lists the tests the change can reach. When it is not sure, it selects every test |
+| Check a commit to dotskills itself | Run the hook, skill, guide and CLI suites every time | `eval-gate` runs them only if the commit touches them |
+| Choose an AI model | Rely on what the agent remembers | The optional `master-prompt` asks for four checks on the same day: availability, commercial license, hardware and unit cost, and language and domain fit |
 | Start a new Claude Code session | Explain again what was tried | A hook restores the project's `JOURNAL.md`, if it has one |
 | Clean up after a push | Remove merged worktrees by hand | Merged, clean worktrees are removed. Uncertain ones are kept |
-| Set up several agents | Edit each host's hook settings | One `install` covers every host it finds, and `uninstall` reverses it |
+| Set up several agents | Edit each host's hook settings | One `install` covers every host it finds, up to five. Each settings file is replaced in one step, and `uninstall` reverses it |
 
-The full comparison is under [Benchmarks](#without-and-with-dotskills).
+The measured comparison is under [Benchmarks](#without-dotskills-vs-with-dotskills).
 
 The core has no telemetry, and core plugins do not send your data anywhere. Most skill text
 and command output is currently in Korean. Skills work with prompts in any language, and you
@@ -93,10 +98,11 @@ node scripts/cli.mjs doctor              # check the result
 
 Restart your agent and open a Git repository. The core plugins are ready.
 
-To type `dotskills` instead of `node scripts/cli.mjs`, add `~/.dotskills/bin` to your `PATH`.
-That program is the engine, so it is there only if Rust was available. `dotskills uninstall`
-reverses the install and keeps your decisions, journals and settings. Upgrades and per-OS notes
-are in [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started).
+Add `~/.dotskills/bin` to your `PATH` to run every command as `dotskills <command>` from any folder. That
+program is the engine, so it is there only if Rust was available. Without Rust, run `npm link` in the clone.
+You get the same command without `context`, `tmp-clean` and the `map` search. Uninstalling keeps your decisions,
+journals and settings. How to uninstall, upgrades and per-OS notes are in
+[Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started).
 
 ## Key Features
 
@@ -144,7 +150,7 @@ remembering a rule. They add decisions to a prompt, shorten tool output or refus
   [change that](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard).
 - `maintenance` removes a worktree only when it is clean, merged and not in use. An empty
   `.dotskills-protect` file in a project root turns cleanup off for that project.
-- `node scripts/cli.mjs hook-mode rust` moves the decision hooks to the Rust engine, and `node scripts/cli.mjs hook-mode js` moves them
+- `dotskills hook-mode rust` moves the decision hooks to the Rust engine, and `dotskills hook-mode js` moves them
   back at once. The default is `js`.
 
 All hooks and their limits are in
@@ -193,13 +199,10 @@ anything you did not ask for.
 ```sh
 dotskills map index
 dotskills map query hook bridge --with-guide
-
-node scripts/cli.mjs guide check --root <project>
-node scripts/cli.mjs test-affected --root <project> --base main --explain
-node scripts/cli.mjs eval-gate --base main --dry-run
+dotskills guide check --root <project>
+dotskills test-affected --root <project> --base main --explain
+dotskills eval-gate --base main --dry-run
 ```
-
-Run the last three, and `hook-mode`, from the clone. The engine's `dotskills` program does not pass them on yet.
 
 - `map` keeps a local search index of what each file is for. A query returns up to three files instead of the
   whole map.
@@ -247,82 +250,68 @@ extra agents.
 
 ## Benchmarks
 
-![context-mode reduced a test log by 93.5%, a build log by 94.2% and a JSON response by 96.1%. Cleanup deleted no protected folders by mistake.](docs/diagrams/benchmark-savings.svg)
+![Without and with dotskills: a test log shrinks by 93.5%, a build log by 94.2%, a JSON response by 96.1% and a module lookup by 97.9%. eval-gate skips its suites for documentation-only commits. Tokens per turn in a production monorepo fell by 53% to 60%.](docs/diagrams/benchmark-savings.svg)
 
-| `context-mode` sample | Raw | Summary | Reduction |
-|---|---:|---:|---:|
-| Test log, 2 failures | 24,957 B | 1,618 B | 93.5% |
-| Build log, 1 error | 15,246 B | 887 B | 94.2% |
-| JSON response, 1 bad item | 27,332 B | 1,065 B | 96.1% |
+### Without dotskills vs with dotskills
 
-The samples are generated, repetitive logs, which compress well. Varied output shrinks less.
-To repeat the measurement, run this in a clone. It needs Rust and does not touch your settings
-or records:
+| Task | Without dotskills | With dotskills | Difference |
+|---|---|---|---:|
+| Read a test log with 2 failures | 24,957 B | `context-mode` summary: 1,618 B | −93.5% |
+| Read a build log with 1 error | 15,246 B | `context-mode` summary: 887 B | −94.2% |
+| Read a JSON response with 1 bad item | 27,332 B | `context-mode` summary: 1,065 B | −96.1% |
+| Find a module in this repository | Read `MODULE_MAP.md`: 16,668 B, about 4,167 tokens | `map query --with-guide`: 358 B, about 90 tokens, in 25.2 ms | −97.9% |
+| Choose tests in a generated project with 10 tests | Run all 10 | `test-affected` selects 0 for documentation, 1 for one module, 3 for a shared module | Depends on the change |
+| Check a dotskills commit that changes only documentation | Run all four suites (hooks, skills, guide, CLI) on every commit: 5,196.5 ms, measured as `eval-gate` on a commit that changes a skill | Only documentation changed, so `eval-gate` skips them: 162.8 ms | −96.9% |
+| Set up five hosts | Edit the hook settings of each host | One `install`, which writes each settings file at most once | Not timed |
+| Work in a production monorepo, 96 days | 446K–531K tokens per turn | 210K tokens per turn in late December | −53% to −60%, [observed](#field-measurements-96-day-production-log) |
+
+- **Logs.** The samples are generated and repetitive, so they compress well. Varied output shrinks less. Codex keeps the
+  original output and saves nothing here.
+- **Map.** The size is the median of five queries, which returned 115 to 505 B. The time is for the query with that size.
+- **`eval-gate`.** Both times are `eval-gate` runs, on two different commits. The 5,196.5 ms commit changed a skill, so all four suites
+  (five test files) ran. That is the cost of checking every commit in full. The 162.8 ms commit changed only documentation,
+  so the suites were skipped.
+- **Conditions.** Measured with version 1.46.0 on Windows 11 x64 with 64 GB RAM, Node.js 26.15.1 and Rust 1.101.0. Test
+  selection was counted again with 1.46.1. Times are medians and depend on the machine. Tokens are estimated as bytes
+  divided by 4, except in the last row.
+
+### What `test-affected` skips
+
+- **In the generated project,** it skips 7 to 10 of 10 tests. Once any JavaScript file loads a module by a computed name,
+  a change to any JavaScript module runs all 10, even if it does not reach that file. The name could be any module.
+- **In dotskills itself, it skips nothing.** For each of the 20 latest commits it selected every test, because some of its
+  files load modules by computed names. It runs everything rather than miss a test.
+- **In the production monorepo,** the skip rate has not been measured yet. The field measurements below do not include it.
+
+To repeat the measurements, run this in a clone. It needs Rust and does not touch your settings or records. The
+[wiki](https://github.com/ChibiKit/dotskills/wiki/Benchmarks) has every result.
 
 ```sh
 node benchmarks/run-bench.mjs
 ```
 
-### Without and with dotskills
-
-| Task | Without | With dotskills 1.46.0 | Difference |
-|---|---|---|---:|
-| Read a test log with 2 failures | 24,957 B in the context | 1,618 B summary. The full text stays searchable in SQLite FTS5 | −93.5% |
-| Find a module in this repository | Read `MODULE_MAP.md`: 16,668 B, about 4,167 tokens | `map query --with-guide`: 358 B, about 90 tokens, in 25.2 ms | −97.9% |
-| Choose tests in a generated project with 10 tests | Run all 10 | `test-affected` selects 0 for documentation, 1 for one module, 3 for a shared module | Depends on the change |
-| Check a dotskills commit with `eval-gate` | A skill changed, so the hook, skill, guide and CLI suites run: 5,196.5 ms | Only documentation changed, so they are skipped: 162.8 ms | −96.9% |
-| Set up five hosts | Edit the hook settings of each host | One `install`, which writes each settings file at most once | Not timed |
-
-The map figure is the median of five queries, which returned 115 to 505 B. The time is for the query with that median size. The `eval-gate` row compares a commit that changes a skill with one that changes only documentation, not one commit before and after. In the generated project, all 10 tests are
-selected as soon as one file loads a module by a computed name. **dotskills itself is such a project: for each of its
-last 20 commits up to 1.46.0, `test-affected` selected every test.** How much you save depends on how your code
-imports modules.
-
-### From 1.44.4 to 1.46.0
-
-| Measure | 1.44.4 | 1.46.0 | Change |
-|---|---:|---:|---:|
-| Session-start hook commands, core plugins | 4 | 1 | −75% |
-| Session start until all hooks finish | 153.2 ms | 85.0 ms | −44.5% |
-| Repeated decision check, 1,000 decisions, 500 open tasks | 19.16 ms | 3.74 ms | −80.5% |
-| `node scripts/cli.mjs --help` | 73.9 ms | 55.7 ms | −24.6% |
-| Six large `SKILL.md` files together | 95,617 B | 9,717 B | −89.8% |
-| Session state files, generated, 5% recent | 37,801 | 1,891 | −95.0% |
-| `context.db`, generated, 260 stored outputs | 93.9 MB | 16.5 MB | −82.4% |
-| Rust hook state, 30 processes, 15,000 operations | — | 0 busy errors, median 0.08 ms | New |
-
-The last three rows come from the engine's own tests with generated data. The state files shrink because sessions
-unused for 7 days are deleted. `context.db` shrinks because its index no longer stores the text twice and because the
-20 MiB limit keeps only the 79 most recently used outputs.
-
-Measured on Windows 11 x64 with 64 GB RAM, Node.js 26.15.1 and Rust 1.101.0. Times are medians and depend on the
-machine. Tokens are estimated as bytes divided by 4. The
-[wiki](https://github.com/ChibiKit/dotskills/wiki/Benchmarks) has every result and the commands.
-
 ## Field measurements (96-day production log)
 
-Longitudinal session logs from late September through late December 2026 cover a large
-production monorepo (96 days, 10,000+ commits, 1M+ LOC). Average tokens per turn fell from
-446K–531K before adoption to 301K in early December, 242K in mid-December, and 210K in late
-December with full parallel work (53%–60% below the early range).
+Session logs from late September through late December 2026 cover a large production monorepo: 96 days,
+10,000+ commits and 1M+ lines of code. Average tokens per turn fell from 446K–531K before dotskills to 210K in late
+December, with full parallel work. That is 53% to 60% less.
 
-| Measure | Mid December | Late December | Change |
-|---|---:|---:|---:|
-| Average turns per session | 142 | 55 | -61% |
-| Total tokens per commit | 10.30M | 7.48M | -27% |
-| Parallel sessions | 167 | 479 | 2.9× |
-| Commits | 556 | 734 | +32% |
-| Total token consumption | 5.72B | 5.49B | -4% |
+| Period | Tokens per turn | Turns per session | Tokens per commit | Parallel sessions | Commits | Total tokens |
+|---|---:|---:|---:|---:|---:|---:|
+| Before dotskills | 446K–531K | — | — | — | — | — |
+| Early December | 301K | — | — | — | — | — |
+| Mid December | 242K | 142 | 10.30M | 167 | 556 | 5.72B |
+| Late December | 210K | 55 | 7.48M | 479 | 734 | 5.49B |
 
-`context-mode` offloaded 87.3 MB of large command and test logs from the context window using
-SQLite.
+K, M and B stand for thousand, million and billion tokens. A dash means that no value was published.
 
-**Caveats.** These are observational measurements from real production use, not a controlled
-synthetic benchmark. They reflect workload changes and multi-model load distribution alongside
-`dotskills`. November is omitted from
-the table because old-log cleanup left too small a surviving sample. Finer-grained parallel
-sessions in late December slightly lowered prompt cache hit rate (98.4% to 95.5%), while
-per-turn and per-commit efficiency still improved substantially.
+From mid to late December, turns per session fell by 61%, tokens per commit by 27% and total tokens by 4%. Parallel sessions
+grew 2.9 times and commits by 32%. `context-mode` kept 87.3 MB of command and test logs out of the context.
+
+- **Not a controlled test.** These figures come from real work. Changes in the workload and the use of several models
+  also affect them.
+- **November is missing** because a cleanup of old logs left too few sessions.
+- **The prompt cache hit rate fell** from 98.4% to 95.5% in late December, when the work was split into more parallel sessions.
 
 ## Reply Language
 

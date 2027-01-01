@@ -5,7 +5,7 @@
  *   node benchmarks/run-bench.mjs                  엔진을 임시 폴더에 빌드해 잰다(cargo 필요, CARGO_TARGET_DIR 을 따른다)
  *   node benchmarks/run-bench.mjs --engine <파일>   이미 있는 엔진 실행 파일로 잰다
  *   node benchmarks/run-bench.mjs --json           JSON 으로 낸다
- *   node benchmarks/run-bench.mjs --baseline <폴더>  옛 판의 체크아웃과도 견준다. 예: git worktree add <폴더> v1.44.4
+ *   node benchmarks/run-bench.mjs --baseline <폴더>  다른 판의 체크아웃과도 견준다. 예: git worktree add <폴더> <태그>
  *
  * 합성 데이터만 쓴다. 홈·데이터 폴더를 임시 폴더로 돌려 실제 설정과 기록을 읽지도 쓰지도 않고, 끝나면 지운다.
  * 바이트 수와 삭제 건수는 항상 같다. 시간은 PC 와 그때의 부하에 따라 달라진다.
@@ -220,9 +220,9 @@ function markdown({ environment: host, context, decisions, cleanup, tools, versi
     timing("Session-start hook with the decision brief", decisions.hook),
     timing("Empty Node.js process, for comparison", decisions.node),
     timing("`dotskills map query --with-guide`, the query with the median answer size", tools.map.time),
-    timing("`node scripts/cli.mjs --help`", tools.help),
-    timing("`eval-gate`, only documentation changed", tools.evalGate.skip),
-    timing(`\`eval-gate\`, a skill changed, ${tools.evalGate.suites} suites run`, tools.evalGate.trigger),
+    timing("`cli.mjs --help`", tools.help),
+    timing("`eval-gate`, only documentation changed, suites skipped", tools.evalGate.skip),
+    timing(`\`eval-gate\`, a skill changed, all ${tools.evalGate.suites} suites (${tools.evalGate.testFiles} test files) run`, tools.evalGate.trigger),
     timing(`\`tmp-clean --dry-run\`, ${count(cleanup.folders)} folders and ${count(cleanup.files)} files`, cleanup.scan),
     "",
     "| Cleanup safety | Result |",

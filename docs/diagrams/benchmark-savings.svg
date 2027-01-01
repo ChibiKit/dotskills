@@ -1,17 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" aria-labelledby="benchmark-savings-title benchmark-savings-desc">
-  <title id="benchmark-savings-title">Measured context savings and cleanup safety</title>
-  <desc id="benchmark-savings-desc">context-mode reduced a test log by 93.5%, a build log by 94.2%, a JSON response by 96.1%. Cleanup deleted 0 protected folders by mistake.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 720" width="960" height="720" role="img" aria-labelledby="benchmark-savings-title benchmark-savings-desc">
+  <title id="benchmark-savings-title">Without dotskills vs with dotskills</title>
+  <desc id="benchmark-savings-desc">context-mode reduced a test log by 93.5%, a build log by 94.2% and a JSON response by 96.1%. map query reduced a module lookup by 97.9%. eval-gate took 5,196.5 ms on a commit that changes a skill, where all 4 suites run, and 162.8 ms on a documentation-only commit, where it skips them: 96.9% less. Tokens per turn in a production monorepo fell from 446K–531K to 210K, 53% to 60% less.</desc>
   <defs>
     <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
       <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
     </marker>
   </defs>
-  <rect x="0.5" y="0.5" width="959" height="559" rx="8" fill="#f5f5f5" stroke="#bfc0c0"/>
-  <text x="40" y="52" font-family="'Instrument Serif', Georgia, 'Times New Roman', serif" font-size="28" font-weight="400" fill="#2d3142" text-anchor="start">What stays in context</text>
+  <rect x="0.5" y="0.5" width="959" height="719" rx="8" fill="#f5f5f5" stroke="#bfc0c0"/>
+  <text x="40" y="52" font-family="'Instrument Serif', Georgia, 'Times New Roman', serif" font-size="28" font-weight="400" fill="#2d3142" text-anchor="start">Without dotskills vs with dotskills</text>
   <rect x="40" y="70" width="12" height="12" rx="2" fill="#7f8798"/>
-  <text x="60" y="81" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">raw output</text>
-  <rect x="152" y="70" width="12" height="12" rx="2" fill="#bf4520"/>
-  <text x="172" y="81" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">summary the agent sees</text>
+  <text x="60" y="81" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">without dotskills</text>
+  <rect x="184" y="70" width="12" height="12" rx="2" fill="#bf4520"/>
+  <text x="204" y="81" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">with dotskills</text>
+  <text x="920" y="81" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="end">bytes the agent reads</text>
   <text x="40" y="120" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="start">Test log, 2 failures</text>
   <rect x="40" y="132" width="547.9" height="20" rx="2" fill="#7f8798"/>
   <text x="597.9" y="147" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">24,957 B</text>
@@ -30,10 +31,26 @@
   <rect x="40" y="348" width="23.4" height="20" rx="2" fill="#bf4520"/>
   <text x="73.4" y="363" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" fill="#2d3142" text-anchor="start">1,065 B</text>
   <text x="920" y="356" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="34" font-weight="600" fill="#2d3142" text-anchor="end">−96.1%</text>
-  <line x1="40" y1="396" x2="920" y2="396" stroke="#bfc0c0" stroke-width="1"/>
-  <text x="40" y="468" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="72" font-weight="600" fill="#2d3142" text-anchor="start">0</text>
-  <text x="104" y="438" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="600" fill="#2d3142" text-anchor="start">protected folders deleted by mistake</text>
-  <text x="104" y="464" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="400" fill="#4f5d75" text-anchor="start">100 of 100 protected folders kept; 400 of 400 unprotected old folders removed</text>
-  <line x1="40" y1="500" x2="920" y2="500" stroke="#bfc0c0" stroke-width="1"/>
-  <text x="40" y="530" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">node benchmarks/run-bench.mjs, generated samples. Codex keeps the raw output, so it does not get this reduction.</text>
+  <text x="40" y="408" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="start">Find a module in this repository</text>
+  <rect x="40" y="420" width="365.9" height="20" rx="2" fill="#7f8798"/>
+  <text x="415.9" y="435" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">16,668 B</text>
+  <rect x="40" y="444" width="7.9" height="20" rx="2" fill="#bf4520"/>
+  <text x="57.9" y="459" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" fill="#2d3142" text-anchor="start">358 B</text>
+  <text x="920" y="452" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="34" font-weight="600" fill="#2d3142" text-anchor="end">−97.9%</text>
+  <line x1="40" y1="492" x2="920" y2="492" stroke="#bfc0c0" stroke-width="1"/>
+  <text x="40" y="524" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="start">eval-gate: skill commit vs docs-only commit</text>
+  <text x="40" y="564" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="34" font-weight="600" fill="#2d3142" text-anchor="start">−96.9%</text>
+  <rect x="40" y="583" width="12" height="12" rx="2" fill="#7f8798"/>
+  <text x="60" y="594" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">5,196.5 ms, skill commit: all 4 suites run</text>
+  <rect x="40" y="607" width="12" height="12" rx="2" fill="#bf4520"/>
+  <text x="60" y="618" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" fill="#2d3142" text-anchor="start">162.8 ms, docs-only commit: suites skipped</text>
+  <text x="490" y="524" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#2d3142" text-anchor="start">Tokens per turn, production monorepo</text>
+  <text x="490" y="564" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="34" font-weight="600" fill="#2d3142" text-anchor="start">−53% to −60%</text>
+  <rect x="490" y="583" width="12" height="12" rx="2" fill="#7f8798"/>
+  <text x="510" y="594" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">446K–531K</text>
+  <rect x="490" y="607" width="12" height="12" rx="2" fill="#bf4520"/>
+  <text x="510" y="618" font-family="'Geist Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="400" fill="#2d3142" text-anchor="start">210K, observed over 96 days</text>
+  <line x1="40" y1="644" x2="920" y2="644" stroke="#bfc0c0" stroke-width="1"/>
+  <text x="40" y="694" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">Both eval-gate times are eval-gate runs. The gray one is the cost of running all suites on every commit.</text>
+  <text x="40" y="672" font-family="Geist, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#4f5d75" text-anchor="start">Generated samples and this repository, except the monorepo. Codex keeps the original output, so it does not get the log savings.</text>
 </svg>

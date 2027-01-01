@@ -26,7 +26,7 @@ reads card contents for this pointer.
 
 ## Pull request evals
 
-Run `node scripts/cli.mjs eval-gate --base HEAD^ --head HEAD --json` at the
+Run `dotskills eval-gate --base HEAD^ --head HEAD --json` at the
 repository root. Defaults compare the head with its first parent. The refs
 select paths only. Check out the code to test before running the gate.
 Use `--dry-run` to see the selection without launching tests.
@@ -56,7 +56,7 @@ covers the whole repository that contains `--root`.
 | `none` | `docs_only`, `no_changes`, `scoped` | No test covers the change. `scoped` here means only tests were deleted. |
 | `full` | `shared_config_changed` | A manifest, lockfile, runner config, CI workflow, shared helper or fixture changed. |
 | `full` | `graph_unreadable` | A manifest or source is not valid, Cargo failed or a symbolic link or submodule could hide an import. |
-| `full` | `dynamic_import` | A JavaScript or TypeScript module may be affected and some file calls `import()` or `require()` with a name that is not a plain string. |
+| `full` | `dynamic_import` | A JavaScript or TypeScript module may be affected and some file calls `import()` or `require()` with a name that is not a plain string, even if the change does not reach that file. |
 | `full` | `unknown_change` | No known test covers a changed file, or another language loads the crate. |
 | `full` | `git_diff_failed` | The revisions could not be compared. |
 

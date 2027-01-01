@@ -17,7 +17,7 @@
 
 </div>
 
-![安裝程式會設定 Claude Code、Codex CLI、Antigravity、OpenCode 和 Grok CLI。五者都呼叫共用的 Node.js 掛鉤處理程式，處理程式使用附有 SQLite FTS5 儲存區的 Rust 引擎，並讀取決策記憶。](../diagrams/architecture.svg)
+![安裝程式會設定 Claude Code、Codex CLI、Antigravity、OpenCode 和 Grok CLI。五者都呼叫共用的 Node.js 掛鉤處理程式。處理程式使用附有 context.db、模組地圖索引和 runtime.db 的 Rust 引擎、兩階段的決策記憶，以及專案裡的 GUIDE.md 和 JOURNAL.md。](../diagrams/architecture.svg)
 
 > 本文譯自[英文 README](../../README.md)。內容若有出入，以英文版為準。Wiki 為英文。
 
@@ -26,16 +26,21 @@
 程式設計代理會忘記已經決定的事，讓記錄檔塞滿上下文，還會留下用完的工作樹。同時用好幾個代理時，
 每一個都得手動設定。dotskills 在你的電腦上一次處理好這些事，並套用到找到的所有代理。
 
-| 工作 | 使用前 | 使用後 |
+| 工作 | 不用 dotskills | 使用 dotskills |
 |---|---|---|
-| 閱讀很長的測試或建置記錄 | 記錄佔用上下文，直到宿主本身的上限 | 代理只收到錯誤和簡短摘要，全文在保存期限內（預設 48 小時）可以搜尋 |
-| 回想過去的決定 | 翻找舊對話或筆記 | 相關決定會加到你的提示裡 |
+| 閱讀很長的測試或建置記錄 | 記錄佔用上下文，直到宿主本身的上限 | `context-mode` 只把錯誤和簡短摘要交給代理，全文預設在 48 小時內可以用 SQLite FTS5 搜尋 |
+| 遵守過去的決定 | 翻找舊對話或筆記 | `decision-memory` 分兩步提醒：工作階段開始時給一行摘要，呼叫工具前只給符合該呼叫的記錄。關鍵記錄每個工作階段會擋下呼叫一次 |
 | 更改決定 | 舊決定一再出現 | `--replaces` 讓舊決定失效，`dm.mjs check` 會列出仍在引用它的未完成清單項目 |
+| 找到該開啟的檔案 | 讀完整張模組地圖 | `map query --with-guide` 最多回傳三個檔案。在本儲存庫中，要讀的內容減少了 97.9% |
+| 了解專案的用途 | 從 README 和程式碼自行拼湊 | 一張不超過 3 KB 的 `GUIDE.md` 說明卡，寫明用途、入口檔案、驗證方式、不變條件和常見錯誤 |
+| 變更後選擇測試 | 全部執行，或憑感覺挑 | `test-affected` 列出變更可能影響的測試。無法確定時選取全部測試 |
+| 檢查對 dotskills 本身的提交 | 每次都執行掛鉤、技能、說明卡和 CLI 測試 | `eval-gate` 只在提交涉及這些部分時才執行 |
+| 選擇 AI 模型 | 依賴代理的記憶 | 選用外掛 `master-prompt` 要求當天查證四項：是否真的可用、商業授權、硬體與單價、語言和領域是否合適 |
 | 開始新的 Claude Code 工作階段 | 重新說明試過什麼 | 專案裡如果有 `JOURNAL.md`，掛鉤會還原其中的內容 |
 | 推送後清理 | 手動刪除已合併的工作樹 | 只刪除已合併且乾淨的工作樹，無法確定的會保留 |
-| 設定多個代理 | 逐一修改各宿主的掛鉤設定 | 一次 `install` 就設定好所有找到的宿主，`uninstall` 可以還原 |
+| 設定多個代理 | 逐一修改各宿主的掛鉤設定 | 一次 `install` 就設定好所有找到的宿主，最多五個。每個設定檔都一步替換完成，`uninstall` 可以還原 |
 
-實測比較請見[效能評測](#使用前後比較)。
+實測比較請見[效能評測](#不用-dotskills-vs-使用-dotskills)。
 
 核心沒有遙測，核心外掛也不會把你的資料傳到別處。目前大部分技能內文和指令輸出是韓文。
 技能可以用任何語言的提示來使用，[回覆語言](#回覆語言)也可以自己指定。
@@ -91,9 +96,10 @@ node scripts/cli.mjs doctor              # check the result
 
 安裝後的指令會一直參照這個資料夾，請複製到不會搬動或刪除的位置。重新啟動代理並開啟一個 Git 儲存庫，就能使用核心外掛。
 
-想用 `dotskills` 代替 `node scripts/cli.mjs`，請把 `~/.dotskills/bin` 加入 `PATH`。這個程式就是引擎，
-所以只有安裝時有 Rust 才會存在。`dotskills uninstall` 會還原安裝，並保留你的決策、日誌和設定。
-升級方式和各作業系統的說明請見 [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started)。
+把 `~/.dotskills/bin` 加入 `PATH` 後，在任何資料夾都能用 `dotskills <command>` 執行所有指令。這個程式就是引擎，
+所以只有安裝時有 Rust 才會存在。沒有 Rust 時，請在複製下來的資料夾執行 `npm link`，得到的是同一個指令，
+只是沒有 `context`、`tmp-clean` 和 `map` 搜尋。解除安裝會保留你的決策、日誌和設定。
+解除安裝、升級方式和各作業系統的說明請見 [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started)。
 
 ## 主要功能
 
@@ -137,7 +143,7 @@ dotskills install
 - `verify-harness` 會阻擋把 API 金鑰、權杖或個人家目錄路徑寫進原始檔的編輯。**在非 Python 專案中，它也會阻擋撰寫 Python 檔案。**
   這個行為[可以更改](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard)。
 - `maintenance` 只刪除乾淨、已合併且沒有人在使用的工作樹。在專案根目錄放一個空的 `.dotskills-protect` 檔案，就會對該專案停用清理。
-- `node scripts/cli.mjs hook-mode rust` 把決策掛鉤交給 Rust 引擎處理，`node scripts/cli.mjs hook-mode js` 可以立即切回。預設是 `js`。
+- `dotskills hook-mode rust` 把決策掛鉤交給 Rust 引擎處理，`dotskills hook-mode js` 可以立即切回。預設是 `js`。
 
 所有掛鉤及其限制請見 [Hooks and Guardrails](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails)。
 
@@ -181,13 +187,10 @@ dotskills context stats
 ```sh
 dotskills map index
 dotskills map query hook bridge --with-guide
-
-node scripts/cli.mjs guide check --root <project>
-node scripts/cli.mjs test-affected --root <project> --base main --explain
-node scripts/cli.mjs eval-gate --base main --dry-run
+dotskills guide check --root <project>
+dotskills test-affected --root <project> --base main --explain
+dotskills eval-gate --base main --dry-run
 ```
-
-後三個指令和 `hook-mode` 請在複製下來的資料夾執行。引擎程式 `dotskills` 目前還不支援它們。
 
 - `map` 在本機索引中記錄每個檔案的用途。查詢最多回傳三個檔案，不必讀完整張地圖。
 - `guide` 檢查 `GUIDE.md`，也就是一張不超過 3 KB 的專案說明卡。
@@ -228,54 +231,63 @@ flowchart LR
 
 ## 效能評測
 
-![context-mode 將測試記錄減少 93.5%，建置記錄減少 94.2%，JSON 回應減少 96.1%。清理沒有誤刪受保護的資料夾。](../diagrams/benchmark-savings.svg)
+![不用與使用 dotskills 的比較：測試記錄減少 93.5%，建置記錄減少 94.2%，JSON 回應減少 96.1%，尋找模組減少 97.9%。對只改文件的提交，eval-gate 會略過測試。正式環境單一儲存庫中每輪 token 數減少 53% 到 60%。](../diagrams/benchmark-savings.svg)
 
-| `context-mode` 樣本 | 原始 | 摘要 | 減少 |
-|---|---:|---:|---:|
-| 測試記錄，2 個失敗 | 24,957 B | 1,618 B | 93.5% |
-| 建置記錄，1 個錯誤 | 15,246 B | 887 B | 94.2% |
-| JSON 回應，1 個異常項目 | 27,332 B | 1,065 B | 96.1% |
+### 不用 dotskills vs 使用 dotskills
 
-樣本是重複內容很多的產生記錄，壓縮效果好。內容多樣的輸出不會減少這麼多。想自己測量，請在複製下來的資料夾執行下面的指令。
-它需要 Rust，不會更動你的設定或記錄：
+| 工作 | 不用 dotskills | 使用 dotskills | 差異 |
+|---|---|---|---:|
+| 閱讀有 2 個失敗的測試記錄 | 24,957 B | `context-mode` 摘要：1,618 B | −93.5% |
+| 閱讀有 1 個錯誤的建置記錄 | 15,246 B | `context-mode` 摘要：887 B | −94.2% |
+| 閱讀有 1 個異常項目的 JSON 回應 | 27,332 B | `context-mode` 摘要：1,065 B | −96.1% |
+| 在本儲存庫中尋找模組 | 讀完 `MODULE_MAP.md`：16,668 B，約 4,167 個 token | `map query --with-guide`：358 B，約 90 個 token，25.2 ms | −97.9% |
+| 在有 10 個測試的產生專案中選擇測試 | 10 個全部執行 | `test-affected` 在只改文件時選 0 個，改一個模組選 1 個，改共用模組選 3 個 | 視變更而定 |
+| 檢查只改文件的 dotskills 提交 | 每次提交都執行全部四組測試（掛鉤、技能、說明卡、CLI）：5,196.5 ms（在改了技能的提交上用 `eval-gate` 量得） | 只改了文件，`eval-gate` 略過測試：162.8 ms | −96.9% |
+| 設定五個宿主 | 逐一修改各宿主的掛鉤設定 | 一次 `install`，每個設定檔最多寫入一次 | 未計時 |
+| 在正式環境單一儲存庫中工作 96 天 | 每輪 446K–531K 個 token | 12 月下旬每輪 210K 個 token | −53% 到 −60%，[實地觀測](#實地測量96-天正式環境記錄) |
+
+- **記錄。** 樣本是重複內容很多的產生資料，壓縮效果好。內容多樣的輸出不會減少這麼多。Codex 保留原始輸出，在這裡沒有節省。
+- **地圖。** 大小是五次查詢的中位數，回傳結果為 115 到 505 B。時間量的是得到這個大小的那次查詢。
+- **`eval-gate`。** 兩個時間都是執行 `eval-gate` 量得的，只是提交不同。5,196.5 ms 的提交改了技能，四組測試（五個測試檔）全部執行，
+  相當於每次提交都完整檢查的成本。162.8 ms 的提交只改了文件，因此略過了測試。
+- **測量條件。** 以 1.46.0 版在 Windows 11 x64、64 GB 記憶體、Node.js 26.15.1、Rust 1.101.0 上測量。測試選擇的數量用 1.46.1 重新統計。
+  時間為中位數，會因機器而異。除最後一列外，token 數以位元組數除以 4 估算。
+
+### `test-affected` 能略過多少
+
+- **在產生的專案中，** 10 個測試可略過 7 到 10 個。只要有一個 JavaScript 檔案用計算出的名稱載入模組，變更任何 JavaScript 模組都會
+  執行全部 10 個測試，即使變更沒有影響到那個檔案，因為這個名稱可能指向任何模組。
+- **在 dotskills 本身，一個也沒有略過。** 最近 20 個提交每次都選了全部測試，因為其中有檔案用計算出的名稱載入模組。
+  它寧可全部執行，也不漏掉測試。
+- **在正式環境單一儲存庫中，** 略過率還沒有測量，下面的實地測量也不包含這一項。
+
+想自己測量，請在複製下來的資料夾執行下面的指令。它需要 Rust，不會更動你的設定或記錄。全部結果請見
+[Wiki](https://github.com/ChibiKit/dotskills/wiki/Benchmarks)。
 
 ```sh
 node benchmarks/run-bench.mjs
 ```
 
-### 使用前後比較
+## 實地測量（96 天正式環境記錄）
 
-| 工作 | 使用前 | dotskills 1.46.0 | 差異 |
-|---|---|---|---:|
-| 閱讀有 2 個失敗的測試記錄 | 24,957 B 進入上下文 | 摘要 1,618 B，全文可用 SQLite FTS5 搜尋 | −93.5% |
-| 在本儲存庫中尋找模組 | 讀完 `MODULE_MAP.md`：16,668 B，約 4,167 個 token | `map query --with-guide`：358 B，約 90 個 token，25.2 ms | −97.9% |
-| 在有 10 個測試的產生專案中選擇測試 | 10 個全部執行 | `test-affected` 在只改文件時選 0 個，改一個模組選 1 個，改共用模組選 3 個 | 視變更而定 |
-| 用 `eval-gate` 檢查 dotskills 提交 | 改了技能時執行掛鉤、技能、說明卡和 CLI 測試：5,196.5 ms | 只改了文件時略過：162.8 ms | −96.9% |
-| 設定五個宿主 | 逐一修改各宿主的掛鉤設定 | 一次 `install`，每個設定檔最多寫入一次 | 未計時 |
+工作階段記錄來自一個大型正式環境單一儲存庫，時間從 2026 年 9 月下旬到 12 月下旬：共 96 天，10,000 多個提交，1M 多行程式碼。
+每輪平均 token 數從使用 dotskills 之前的 446K–531K，降到全面平行工作的 12 月下旬的 210K，減少 53% 到 60%。
 
-地圖一列是五次查詢的中位數，回傳結果為 115 到 505 B。時間量的是大小為中位數的那一次查詢。`eval-gate` 一列比較的是改了技能的提交和只改了文件的提交，並非同一提交在使用前後的對比。在產生的專案中，只要有一個檔案用計算出的名稱載入模組，10 個測試就會全部選取。
-**dotskills 本身就是這種專案：到 1.46.0 為止的最近 20 個提交，`test-affected` 每次都選了全部測試。** 能省多少取決於程式碼載入模組的方式。
+| 時期 | 每輪 token | 每工作階段輪數 | 每提交 token | 平行工作階段 | 提交 | token 總數 |
+|---|---:|---:|---:|---:|---:|---:|
+| 使用 dotskills 之前 | 446K–531K | — | — | — | — | — |
+| 12 月上旬 | 301K | — | — | — | — | — |
+| 12 月中旬 | 242K | 142 | 10.30M | 167 | 556 | 5.72B |
+| 12 月下旬 | 210K | 55 | 7.48M | 479 | 734 | 5.49B |
 
-### 從 1.44.4 到 1.46.0
+K 表示千，M 表示百萬，B 表示十億。「—」表示沒有公布數值。
 
-| 項目 | 1.44.4 | 1.46.0 | 變化 |
-|---|---:|---:|---:|
-| 工作階段開始時的掛鉤指令數，核心外掛 | 4 | 1 | −75% |
-| 工作階段開始到所有掛鉤結束 | 153.2 ms | 85.0 ms | −44.5% |
-| 重複的決策檢查，1,000 筆決策和 500 個未完成項目 | 19.16 ms | 3.74 ms | −80.5% |
-| `node scripts/cli.mjs --help` | 73.9 ms | 55.7 ms | −24.6% |
-| 六個大型 `SKILL.md` 合計 | 95,617 B | 9,717 B | −89.8% |
-| 工作階段狀態檔案數，產生的資料，5% 為近期檔案 | 37,801 | 1,891 | −95.0% |
-| `context.db`，產生的資料，260 筆已存輸出 | 93.9 MB | 16.5 MB | −82.4% |
-| Rust 掛鉤狀態儲存，30 個程序，15,000 次操作 | — | 鎖定錯誤 0 次，中位數 0.08 ms | 新增 |
+從 12 月中旬到下旬，每工作階段輪數減少 61%，每提交 token 減少 27%，token 總數減少 4%。平行工作階段增加到 2.9 倍，提交增加 32%。
+`context-mode` 讓 87.3 MB 的指令輸出和測試記錄沒有進入上下文。
 
-最後三列來自引擎內建的測試，使用產生的資料。狀態檔案減少，是因為 7 天未使用的工作階段會被刪除。`context.db` 變小，是因為索引不再重複儲存內文，
-而且 20 MiB 的上限只保留最近使用的 79 筆輸出。
-
-測量環境：Windows 11 x64，64 GB 記憶體，Node.js 26.15.1，Rust 1.101.0。時間為中位數，會因機器而異。token 數以位元組數除以 4 估算。
-全部結果和指令請見 [Wiki](https://github.com/ChibiKit/dotskills/wiki/Benchmarks)。
-
-96 天正式環境紀錄的實地測量結果請見[英文 README](../../README.md#field-measurements-96-day-production-log)。
+- **這不是受控實驗。** 數據來自實際工作，工作內容的變化和多個模型分擔工作也會影響結果。
+- **沒有 11 月的資料，** 因為清理舊記錄後剩下的工作階段太少。
+- **提示快取命中率** 在 12 月下旬從 98.4% 降到 95.5%，當時工作被拆成了更多平行工作階段。
 
 ## 回覆語言
 

@@ -25,6 +25,7 @@ export function benchTools({ root, base, engine, run, times, check }) {
   const map = { mapBytes, queries: sized.length, min: sized[0].bytes, median: middle.bytes, max: sized.at(-1).bytes, time: times(20, () => query(middle.words).ms) };
   map.savedPercent = (1 - map.median / mapBytes) * 100;
 
+  // 두 시간 모두 eval-gate 를 부른 것이고 커밋만 다르다. trigger(스킬 변경, 모든 묶음 실행)는 커밋마다 시험을 다 돌릴 때의 비용, skip(문서만 변경)은 건너뛸 때의 비용이다.
   const commit = (file) => { fs.appendFileSync(path.join(clone, file), "\n"); git(clone, "commit", "--quiet", "-am", `bench: ${file}`); };
   const gate = () => { const result = run(process.execPath, [cli, "eval-gate", "--json"], { cwd: clone }); return { ms: result.ms, ...JSON.parse(result.stdout) }; };
   commit("CHANGELOG.md");
@@ -33,7 +34,7 @@ export function benchTools({ root, base, engine, run, times, check }) {
   commit("skills/visual-briefing/SKILL.md");
   const ran = gate();
   check("eval-gate 는 스킬이 바뀌면 돌고 통과함", ran.triggered && ran.failed === 0 && ran.passed > 0);
-  const evalGate = { skip, trigger: times(3, () => gate().ms), suites: ran.passed };
+  const evalGate = { skip, trigger: times(3, () => gate().ms), suites: ran.passed, testFiles: ran.cases.flatMap(({ files }) => files).length };
 
   return { map, affected: benchAffected({ base, cli, git, run, check }), evalGate, guideBytes: size("GUIDE.md"), help: times(20, () => run(process.execPath, [cli, "--help"]).ms) };
 }

@@ -11,3 +11,4 @@ mod hook_golden;
 mod kind;
 mod kind_id_suffix;
 mod project_init_rollback;
+mod scripts_cli;

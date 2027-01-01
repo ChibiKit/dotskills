@@ -1,11 +1,14 @@
-//! 설치·점검·이관 명령을 저장소의 `scripts/cli.mjs` 에 넘긴다.
+//! 엔진이 직접 처리하지 않는 명령을 저장소의 `scripts/cli.mjs` 에 넘긴다.
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-const COMMANDS: [&str; 6] = ["install", "enable", "disable", "doctor", "uninstall", "migrate"];
+/// `scripts/cli.mjs` 의 명령 표에서 엔진이 처리하는 `map` 을 뺀 것과 도움말. `engine/tests/workflow/scripts_cli.rs` 가 두 표를 견준다.
+const COMMANDS: [&str; 13] = [
+    "install", "enable", "disable", "doctor", "uninstall", "migrate", "guide", "test-affected", "eval-gate", "hook-mode", "--help", "-h", "help",
+];
 
 fn repository() -> Option<PathBuf> {
     let home = env::var_os("DOTSKILLS_HOME")
