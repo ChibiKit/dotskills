@@ -4,7 +4,10 @@ use super::{
     artifacts,
     budget::BudgetRequest,
     intel::{ProposeSpec, Resolution, ResolveConflict, ReviseSpec},
-    server::{bad, not_found, ApiResult, Method, Request, Response},
+    replay::Replays,
+    reply::Response,
+    request::{Method, Request},
+    server::{bad, not_found, ApiError, ApiResult, ErrorKind, ARTIFACT_BODY_LIMIT},
     sse::{self, EventBus},
     store::*,
     types::*,
@@ -20,6 +23,7 @@ use std::{
 pub struct Hub {
     db_path: PathBuf,
     pub bus: EventBus,
+    replays: Replays,
     pub heartbeat: Duration,
     pub poll: Duration,
     started: Instant,
@@ -28,7 +32,7 @@ pub struct Hub {
 impl Hub {
     pub fn open(db_path: PathBuf, heartbeat: Duration, poll: Duration) -> HubResult<Self> {
         let _ = HubStore::open(&db_path)?;
-        Ok(Self { db_path, bus: EventBus::default(), heartbeat, poll, started: Instant::now() })
+        Ok(Self { db_path, bus: EventBus::default(), replays: Replays::default(), heartbeat, poll, started: Instant::now() })
     }
 
     /// 연결 하나는 스레드 하나가 쓰므로 요청마다 연다.
@@ -44,6 +48,14 @@ impl Hub {
             self.bus.notify(seq);
         }
         out
+    }
+
+    /// 읽은 판에서 바뀌지 않았을 때만 쓴다.
+    fn write_at<T>(&self, base: Option<Base>, work: impl FnOnce(&mut HubStore) -> HubResult<T>) -> ApiResult<T> {
+        self.write(|store| store.at_version(base, work)).map_err(|error| match (base, error) {
+            (Some(_), HubError::StaleBrief { current }) => current.parse().map_or_else(|_| HubError::StaleBrief { current }.into(), ApiError::stale_version),
+            (_, error) => error.into(),
+        })
     }
 }
 
@@ -90,13 +102,17 @@ struct ConstraintInput {
     created_by: String,
 }
 
+/// 어떤 경로와 메서드를 받는지는 `routes` 가 먼저 가린다. 여기서 빠진 짝은 표에만 적고 잇지 않은 것이다.
 pub fn route(hub: &Hub, request: &Request, path: &[&str]) -> ApiResult<Response> {
     use Method::{Delete, Get, Patch, Post};
-    let Some((&"api", path)) = path.split_first() else { return Err(not_found("route", "outside /api")) };
+    let missing = || ApiError::new(ErrorKind::Internal, "the route has no handler");
+    let Some((&"api", path)) = path.split_first() else { return Err(missing()) };
     match (request.method, path) {
         (Get, ["health"]) => Response::ok(json!({
             "version": env!("CARGO_PKG_VERSION"),
             "dbPath": hub.db_path.to_string_lossy(),
+            // 산출물을 올리는 요청 본문 전체의 상한(바이트). Base64 와 나머지 필드를 포함한다.
+            "artifactLimit": ARTIFACT_BODY_LIMIT,
             "uptimeMs": hub.started.elapsed().as_millis() as u64,
         })),
 
@@ -104,18 +120,19 @@ pub fn route(hub: &Hub, request: &Request, path: &[&str]) -> ApiResult<Response>
         (Post, ["specs"]) => {
             let mut new: NewSpec = request.json()?;
             new.created_by = signed(new.created_by);
-            Response::ok(hub.write(|store| store.create_spec(&new))?)
+            hub.replays.once(request, || Response::ok(hub.write(|store| store.create_spec(&new))?))
         }
         (Post, ["specs", "propose"]) => {
             let mut new: ProposeSpec = request.json()?;
             new.created_by = signed(new.created_by);
-            Response::ok(hub.write(|store| store.propose_spec(&new))?)
+            hub.replays.once(request, || Response::ok(hub.write(|store| store.propose_spec(&new))?))
         }
         (Get, ["specs", spec]) => Response::ok(hub.store()?.spec_detail(id("spec", spec)?)?),
         (Patch, ["specs", spec]) => {
-            let (spec, mut patch): (_, SpecPatch) = (id("spec", spec)?, request.json()?);
+            let (mut patch, base) = request.json_with_base::<SpecPatch>()?;
+            let spec = id("spec", spec)?;
             patch.author = signed(patch.author);
-            Response::ok(hub.write(|store| store.update_spec(spec, &patch))?)
+            Response::ok(hub.write_at(base.map(|version| Base::Spec(spec, version)), |store| store.update_spec(spec, &patch))?)
         }
         (Post, ["specs", spec, "revise"]) => {
             let (spec, mut change): (_, ReviseSpec) = (id("spec", spec)?, request.json()?);
@@ -136,8 +153,9 @@ pub fn route(hub: &Hub, request: &Request, path: &[&str]) -> ApiResult<Response>
             Response::ok(hub.write(|store| store.generate_issues(spec))?)
         }
         (Patch, ["nodes", node]) => {
-            let (node, patch): (_, NodePatch) = (id("node", node)?, request.json()?);
-            Response::ok(hub.write(|store| store.update_node(node, &patch, HUMAN))?)
+            let (patch, base) = request.json_with_base::<NodePatch>()?;
+            let node = id("node", node)?;
+            Response::ok(hub.write_at(base.map(|version| Base::Node(node, version)), |store| store.update_node(node, &patch, HUMAN))?)
         }
         (Delete, ["nodes", node]) => {
             let node: NodeId = id("node", node)?;
@@ -162,7 +180,7 @@ pub fn route(hub: &Hub, request: &Request, path: &[&str]) -> ApiResult<Response>
         (Post, ["issues"]) => {
             let mut new: NewIssue = request.json()?;
             new.created_by = signed(new.created_by);
-            Response::ok(hub.write(|store| store.create_issue(&new))?)
+            hub.replays.once(request, || Response::ok(hub.write(|store| store.create_issue(&new))?))
         }
         (Get, ["issues", issue]) => Response::ok(hub.store()?.issue_detail(id("issue", issue)?)?),
         (Patch, ["issues", issue]) => {
@@ -212,6 +230,6 @@ pub fn route(hub: &Hub, request: &Request, path: &[&str]) -> ApiResult<Response>
         }
         (Get, ["artifacts", artifact, "raw"]) => artifacts::raw(hub, artifact),
         (Get, ["events"]) => sse::list(hub, request),
-        _ => Err(not_found("route", &format!("/api/{}", path.join("/")))),
+        _ => Err(missing()),
     }
 }

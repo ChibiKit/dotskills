@@ -3,6 +3,7 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use std::fmt;
+use std::path::Path;
 use std::str::FromStr;
 
 pub use super::clash::RuleClash;
@@ -151,6 +152,17 @@ text_enum!(StampStage {
     DoneProof = "DoneProof",
 });
 text_enum!(StampVerdict { Pass = "pass", Fail = "fail" });
+
+impl StampStage {
+    /// 실패 단계에 통과 판정은 어긋난다. 통과 단계의 `fail` 은 받되 증거로 세지 않는다. 화면의 `stampVerdict` 와 같아야 한다.
+    pub fn accepts(self, verdict: StampVerdict) -> bool {
+        match (self, verdict) {
+            (Self::R1Fail | Self::R2Fail, StampVerdict::Pass) => false,
+            (Self::R1Fail | Self::R2Fail, StampVerdict::Fail) => true,
+            (Self::R1Pass | Self::R2Pass | Self::DoneProof, StampVerdict::Pass | StampVerdict::Fail) => true,
+        }
+    }
+}
 text_enum!(ConflictKind { Similar = "similar", RuleConflict = "rule_conflict", SupersedeNeeded = "supersede_needed" });
 text_enum!(ConflictStatus { Open = "open", Resolved = "resolved" });
 text_enum!(ResolutionAction { Supersede = "supersede", KeepExisting = "keep-existing", Amend = "amend" });
@@ -180,6 +192,14 @@ impl ArtifactMime {
             Self::Text => "txt",
             Self::Markdown => "md",
         }
+    }
+
+    /// 파일 이름의 확장자로 정한다. 마지막 점 뒤만 보고 대소문자는 가리지 않는다. `.md` 처럼 점 앞이 비었거나 점이 없으면 확장자가 없다.
+    /// 별칭은 `jpeg` 뿐이다. 화면의 `ui/artifacts.js` 와 같아야 한다.
+    pub fn from_file_name(path: &Path) -> Option<Self> {
+        let extension = path.extension()?.to_str()?.to_lowercase();
+        let known = if extension == "jpeg" { "jpg" } else { extension.as_str() };
+        Self::ALL.iter().copied().find(|mime| mime.extension() == known)
     }
 }
 

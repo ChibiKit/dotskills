@@ -1,8 +1,13 @@
 //! 루프백 전용 HTTP/1.1 서버. 요청을 읽기 전에 Host·토큰·Origin·크기를 확인하고, 통과한 요청만 `api` 로 넘긴다.
 //! 연결 하나에 요청 하나만 처리한다(`Connection: close`). SSE 연결만 오래 유지한다.
-use super::{api, artifacts, sse, types::HubError};
-use serde::de::DeserializeOwned;
-use serde_json::{json, Map, Value};
+use super::{
+    api, artifacts,
+    reply::{Outbox, Response, JSON},
+    request::{is_head, parse_head, Method, Request},
+    routes, sse,
+    types::HubError,
+};
+use serde_json::{json, Value};
 use std::{
     fmt,
     io::{self, Read, Write},
@@ -18,12 +23,12 @@ use std::{
 
 pub const JSON_BODY_LIMIT: usize = 2 * 1024 * 1024;
 pub const ARTIFACT_BODY_LIMIT: usize = 20 * 1024 * 1024;
+/// 요청 줄부터 구분자 앞까지의 상한.
 const HEAD_LIMIT: usize = 16 * 1024;
+const DELIMITER: &[u8] = b"\r\n\r\n";
 const MAX_CONNECTIONS: usize = 128;
-const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 /// 막힌 읽기가 종료 신호를 확인하는 간격.
 const TICK: Duration = Duration::from_millis(200);
-const JSON: &str = "application/json; charset=utf-8";
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
@@ -70,12 +75,26 @@ pub struct ApiError {
     status: u16,
     /// 응답의 `error` 값. 명령줄이 내는 오류 JSON 과 꼴이 같다.
     error: Value,
+    /// `Allow` 헤더의 값. 405 에만 있다.
+    allow: Option<String>,
 }
 
 impl ApiError {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         let (status, code) = kind.parts();
-        Self { status, error: json!({ "code": code, "message": message.into() }) }
+        Self { status, error: json!({ "code": code, "message": message.into() }), allow: None }
+    }
+
+    /// 405 에는 언제나 받는 메서드를 함께 알린다(RFC 9110 15.5.6).
+    pub(super) fn method_not_allowed(allow: String) -> Self {
+        Self { allow: Some(allow), ..Self::new(ErrorKind::MethodNotAllowed, "this path does not support the method") }
+    }
+
+    /// 명세가 `baseVersion` 뒤로 바뀌었다. 화면에 글이 있는 코드 가운데 "다시 읽으라"는 뜻의 것을 쓰고, 지금 판은 `currentVersion` 으로 알린다.
+    pub(super) fn stale_version(current: i64) -> Self {
+        let code = HubError::StaleBrief { current: String::new() }.code();
+        let message = format!("the spec is now at version {current}; read it again before saving");
+        Self { status: 409, error: json!({ "code": code, "message": message, "currentVersion": current }), allow: None }
     }
 
     pub fn message(&self) -> &str {
@@ -111,7 +130,7 @@ impl From<HubError> for ApiError {
             HubError::Io { .. } | HubError::Db { .. } => 500,
             HubError::Busy { .. } => 503,
         };
-        Self { status, error: error.to_json() }
+        Self { status, error: error.to_json(), allow: None }
     }
 }
 
@@ -127,138 +146,15 @@ impl From<serde_json::Error> for ApiError {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Method {
-    Get,
-    Post,
-    Patch,
-    Put,
-    Delete,
-}
-
-impl Method {
-    fn parse(text: &str) -> Option<Self> {
-        Some(match text {
-            "GET" => Self::Get,
-            "POST" => Self::Post,
-            "PATCH" => Self::Patch,
-            "PUT" => Self::Put,
-            "DELETE" => Self::Delete,
-            _ => return None,
-        })
-    }
-
-    fn mutates(self) -> bool {
-        match self {
-            Self::Get => false,
-            Self::Post | Self::Patch | Self::Put | Self::Delete => true,
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct Request {
-    pub method: Method,
-    /// 디코딩한 경로 조각. 조각 안의 `/` 나 `..` 는 구분자로 다시 해석하지 않는다.
-    pub segments: Vec<String>,
-    query: Vec<(String, String)>,
-    headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
-}
-
-impl Request {
-    pub fn headers<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
-        self.headers.iter().filter(move |(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str())
-    }
-
-    /// 빈 값(`?status=`)은 없는 것으로 본다.
-    pub fn query(&self, name: &str) -> Option<&str> {
-        self.query.iter().find(|(key, value)| key == name && !value.is_empty()).map(|(_, value)| value.as_str())
-    }
-
-    pub fn query_int(&self, name: &str, default: i64, range: std::ops::RangeInclusive<i64>) -> ApiResult<i64> {
-        let Some(raw) = self.query(name) else { return Ok(default) };
-        raw.parse().ok().filter(|value| range.contains(value)).ok_or_else(|| bad(format!("{name} must be an integer in {range:?}")))
-    }
-
-    pub fn json<T: DeserializeOwned>(&self) -> ApiResult<T> {
-        let body: &[u8] = if self.body.is_empty() { b"{}" } else { &self.body };
-        serde_json::from_slice(body).map_err(|error| bad(format!("invalid JSON body: {error}")))
-    }
-
-    /// 어느 브리프를 보고 보낸 요청인지(`briefHash`)를 떼어 내고 나머지를 읽는다.
-    pub fn json_with_brief<T: DeserializeOwned>(&self) -> ApiResult<(T, Option<String>)> {
-        let mut body: Map<String, Value> = self.json()?;
-        let hash = match body.remove("briefHash") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(hash)) => Some(hash),
-            Some(_) => return Err(bad("briefHash must be a string")),
-        };
-        let rest = serde_json::from_value(body.into()).map_err(|error| bad(format!("invalid JSON body: {error}")))?;
-        Ok((rest, hash))
-    }
-}
-
-#[derive(Debug)]
-pub struct Response {
-    status: u16,
-    content_type: String,
-    headers: Vec<(&'static str, String)>,
-    body: Vec<u8>,
-}
-
-impl Response {
-    pub fn ok(data: impl serde::Serialize) -> ApiResult<Self> {
-        let body = serde_json::to_vec(&json!({ "ok": true, "data": serde_json::to_value(data)? }))?;
-        Ok(Self::bytes(JSON, body))
-    }
-
-    pub fn bytes(content_type: impl Into<String>, body: Vec<u8>) -> Self {
-        Self { status: 200, content_type: content_type.into(), headers: Vec::new(), body }
-    }
-
-    pub fn header(mut self, name: &'static str, value: impl Into<String>) -> Self {
-        self.headers.push((name, value.into()));
-        self
-    }
-
-    fn write(&self, mut out: impl Write) -> io::Result<()> {
-        let mut head = format!(
-            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n",
-            self.status, reason(self.status), self.content_type, self.body.len()
-        );
-        for (name, value) in &self.headers {
-            head.push_str(&format!("{name}: {value}\r\n"));
-        }
-        head.push_str("\r\n");
-        out.write_all(head.as_bytes())?;
-        out.write_all(&self.body)?;
-        out.flush()
-    }
-}
-
 impl From<ApiError> for Response {
     fn from(error: ApiError) -> Self {
         let body = json!({ "ok": false, "error": error.error }).to_string().into_bytes();
-        Self { status: error.status, ..Self::bytes(JSON, body) }
-    }
-}
-
-fn reason(status: u16) -> &'static str {
-    match status {
-        200 => "OK",
-        400 => "Bad Request",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        408 => "Request Timeout",
-        409 => "Conflict",
-        411 => "Length Required",
-        413 => "Payload Too Large",
-        422 => "Unprocessable Content",
-        431 => "Request Header Fields Too Large",
-        503 => "Service Unavailable",
-        _ => "Internal Server Error",
+        let mut response = Self::bytes(JSON, body);
+        response.status = error.status;
+        match error.allow {
+            Some(allow) => response.header("Allow", allow),
+            None => response,
+        }
     }
 }
 
@@ -375,7 +271,7 @@ impl Port {
 #[derive(Clone, Debug)]
 pub struct ServerConfig {
     pub port: Port,
-    /// 산출물은 이 파일 옆 `hub-artifacts` 에 둔다.
+    /// 산출물은 이 파일 옆 `hub-artifacts` 아래에 둔다. 자리는 `artifacts` 가 정한다.
     pub db_path: PathBuf,
     pub heartbeat: Duration,
     /// 다른 프로세스(CLI)가 쓴 이벤트를 SSE 가 확인하는 간격.
@@ -396,7 +292,6 @@ impl ServerConfig {
         }
     }
 }
-
 
 struct Shared {
     hub: api::Hub,
@@ -427,7 +322,7 @@ impl ServerHandle {
         self.shared.token.as_str()
     }
 
-    /// 새 연결을 막고, 처리 중인 요청과 SSE 스레드가 끝날 때까지 기다린다.
+    /// 새 연결을 막고, 처리 중인 요청과 SSE 스레드가 끝날 때까지 기다린다. 보내던 응답은 잠깐(`reply` 의 `GRACE`)만 더 기다린다.
     pub fn shutdown(mut self) {
         self.stop();
     }
@@ -496,7 +391,9 @@ fn open_browser(url: &str) -> io::Result<()> {
     } else {
         ("xdg-open", &[])
     };
-    std::process::Command::new(program).args(args).arg(url).spawn().map(drop)
+    let mut helper = std::process::Command::new(program).args(args).arg(url).spawn()?;
+    // 끝난 도우미를 거두지 않으면 서버가 도는 동안 리눅스에 좀비로 남는다.
+    thread::Builder::new().name("hub-browser".into()).spawn(move || helper.wait()).map(drop)
 }
 
 fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>) {
@@ -510,9 +407,10 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>) {
             break;
         }
         workers.retain(|worker| !worker.is_finished());
-        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
         if workers.len() >= MAX_CONNECTIONS {
-            let _ = Response::from(ApiError::new(ErrorKind::Busy, "too many connections")).write(&stream);
+            let busy = Response::from(ApiError::new(ErrorKind::Busy, "too many connections"));
+            // shortcut: 요청을 읽지 않고 거절하므로 HEAD 인지 모른 채 본문을 보낸다. 연결 수 상한을 작업 스레드 안에서 세게 되면 함께 고친다.
+            let _ = Outbox::response(&stream, &shared.stop).and_then(|out| busy.write(out, false));
             continue;
         }
         let state = Arc::clone(shared);
@@ -528,33 +426,41 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>) {
 fn handle(shared: &Shared, stream: &TcpStream) {
     let _ = stream.set_nodelay(true);
     let conn = Conn { stream, shared };
-    let request = match conn.read_request() {
+    let mut received = Vec::new();
+    let request = conn.read_request(&mut received);
+    let head_only = is_head(&received);
+    let reply = |response: Response| Outbox::response(stream, &shared.stop).and_then(|out| response.write(out, head_only));
+    let request = match request {
         Ok(Some(request)) => request,
         Ok(None) => return,
         Err(error) => {
-            if Response::from(error).write(stream).is_ok() {
+            if reply(error.into()).is_ok() {
                 conn.discard_unread();
             }
             return;
         }
     };
     let parts: Vec<&str> = request.segments.iter().map(String::as_str).collect();
-    let result = match (request.method, parts.as_slice()) {
-        (Method::Get, ["api", "events", "stream"]) => match sse::cursor(&request) {
-            Ok(cursor) => {
-                // 쓰기 오류는 구독자가 떠났다는 뜻이다.
-                let _ = sse::stream(&shared.hub, cursor, stream);
-                return;
-            }
-            Err(error) => Err(error),
-        },
-        (Method::Get, []) => Ok(index(&shared.token)),
-        (Method::Get, ["assets", name]) => asset(name),
-        (Method::Get, ["assets", "locales", name]) => locale(name),
-        (Method::Get, ["artifacts", id, "raw"]) => artifacts::raw(&shared.hub, id),
-        (_, parts) => api::route(&shared.hub, &request, parts),
+    let result = routes::check(request.method, &parts).and_then(|()| match (request.method, parts.as_slice()) {
+        (Method::Get, ["api", "events", "stream"]) => sse::cursor(&request).map(Served::Events),
+        (Method::Get, []) => Ok(Served::Whole(index(&shared.token))),
+        (Method::Get, ["assets", name]) => asset(name).map(Served::Whole),
+        (Method::Get, ["assets", "locales", name]) => locale(name).map(Served::Whole),
+        (Method::Get, ["artifacts", id, "raw"]) => artifacts::raw(&shared.hub, id).map(Served::Whole),
+        (_, parts) => api::route(&shared.hub, &request, parts).map(Served::Whole),
+    });
+    // 쓰기 오류는 상대가 떠났거나 더 받지 않는다는 뜻이다.
+    let _ = match result {
+        Ok(Served::Whole(response)) => reply(response),
+        Ok(Served::Events(cursor)) => Outbox::stream(stream, &shared.stop).and_then(|out| sse::stream(&shared.hub, cursor, out, head_only)),
+        Err(error) => reply(error.into()),
     };
-    let _ = result.unwrap_or_else(Response::from).write(stream);
+}
+
+/// 한 번에 다 쓰는 응답이거나, 이 번호 뒤부터 이어 보내는 이벤트다.
+enum Served {
+    Whole(Response),
+    Events(i64),
 }
 
 struct Conn<'a> {
@@ -582,20 +488,21 @@ impl Conn<'_> {
         }
     }
 
-    /// 아무것도 보내지 않고 닫은 연결은 `None`.
-    fn read_request(&self) -> ApiResult<Option<Request>> {
+    /// 아무것도 보내지 않고 닫은 연결은 `None`. `data` 에는 거절하더라도 받은 바이트가 남는다.
+    fn read_request(&self, data: &mut Vec<u8>) -> ApiResult<Option<Request>> {
         let deadline = Instant::now() + self.shared.head_timeout;
-        let mut data = Vec::new();
         let mut chunk = [0u8; 16 * 1024];
         let head_end = loop {
             let count = self.read_some(&mut chunk, deadline)?;
             if count == 0 {
                 return if data.is_empty() { Ok(None) } else { Err(bad("connection closed inside the request head")) };
             }
-            let from = data.len().saturating_sub(3);
+            let from = data.len().saturating_sub(DELIMITER.len() - 1);
             data.extend_from_slice(&chunk[..count]);
-            let end = data[from..].windows(4).position(|window| window == b"\r\n\r\n").map(|at| from + at);
-            if end.unwrap_or(data.len()) > HEAD_LIMIT {
+            let end = data[from..].windows(DELIMITER.len()).position(|window| window == DELIMITER).map(|at| from + at);
+            // 아직 끝나지 않았으면, 구분자의 앞부분일 수 있는 끝 바이트는 머리 길이로 세지 않는다.
+            let unfinished = (1..DELIMITER.len()).rev().find(|length| data.ends_with(&DELIMITER[..*length])).unwrap_or(0);
+            if end.unwrap_or(data.len() - unfinished) > HEAD_LIMIT {
                 return Err(ApiError::new(ErrorKind::HeadersTooLarge, "request head is too large"));
             }
             if let Some(end) = end {
@@ -604,9 +511,9 @@ impl Conn<'_> {
         };
         let mut request = parse_head(&data[..head_end])?;
         let length = self.authorize(&request)?;
-        let mut body = data.split_off(head_end + 4);
+        let mut body = data.split_off(head_end + DELIMITER.len());
         if length > body.len() && request.headers("expect").any(|value| value.eq_ignore_ascii_case("100-continue")) {
-            (&mut &*self.stream).write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+            Outbox::response(self.stream, &self.shared.stop)?.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
         }
         let deadline = Instant::now() + self.shared.body_timeout;
         // `length` 는 이미 상한 이하다. 선언보다 많이 온 바이트는 버린다.
@@ -680,61 +587,4 @@ impl Conn<'_> {
         let mut sink = [0u8; 16 * 1024];
         while matches!(self.read_some(&mut sink, deadline), Ok(count) if count > 0) {}
     }
-}
-
-fn parse_head(raw: &[u8]) -> ApiResult<Request> {
-    let text = std::str::from_utf8(raw).map_err(|_| bad("request head is not UTF-8"))?;
-    let mut lines = text.split("\r\n");
-    let request_line = lines.next().unwrap_or_default();
-    if text.split("\r\n").any(|line| line.contains(|c: char| c.is_control() && c != '\t')) {
-        return Err(bad("control character in the request head"));
-    }
-    let [method, target, version] = request_line.split(' ').collect::<Vec<_>>()[..] else {
-        return Err(bad("malformed request line"));
-    };
-    if !matches!(version, "HTTP/1.1" | "HTTP/1.0") {
-        return Err(bad("unsupported HTTP version"));
-    }
-    let method = Method::parse(method).ok_or_else(|| ApiError::new(ErrorKind::MethodNotAllowed, "method is not supported"))?;
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let path = path.strip_prefix('/').ok_or_else(|| bad("request target must start with /"))?;
-    let segments = if path.is_empty() { Vec::new() } else { path.split('/').map(|part| decode(part, false)).collect::<ApiResult<_>>()? };
-    let query = query
-        .split('&')
-        .filter(|pair| !pair.is_empty())
-        .map(|pair| {
-            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            Ok((decode(key, true)?, decode(value, true)?))
-        })
-        .collect::<ApiResult<_>>()?;
-    let headers = lines
-        .map(|line| {
-            let (name, value) = line.split_once(':').ok_or_else(|| bad("malformed header"))?;
-            // 이름 앞뒤 공백과 줄 접기는 프록시마다 해석이 달라 거절한다.
-            if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)) {
-                return Err(bad("malformed header name"));
-            }
-            Ok((name.to_owned(), value.trim().to_owned()))
-        })
-        .collect::<ApiResult<_>>()?;
-    Ok(Request { method, segments, query, headers, body: Vec::new() })
-}
-
-fn decode(text: &str, plus_is_space: bool) -> ApiResult<String> {
-    let mut out = Vec::with_capacity(text.len());
-    let mut bytes = text.bytes();
-    while let Some(byte) = bytes.next() {
-        out.push(match byte {
-            b'%' => {
-                let mut digit = || bytes.next().and_then(|byte| char::from(byte).to_digit(16));
-                match (digit(), digit()) {
-                    (Some(high), Some(low)) => (high * 16 + low) as u8,
-                    _ => return Err(bad("invalid percent encoding")),
-                }
-            }
-            b'+' if plus_is_space => b' ',
-            other => other,
-        });
-    }
-    String::from_utf8(out).ok().filter(|text| !text.contains('\0')).ok_or_else(|| bad("percent encoding is not valid UTF-8 text"))
 }

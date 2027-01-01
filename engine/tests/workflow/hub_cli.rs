@@ -383,7 +383,7 @@ fn import_keeps_equal_comments_on_different_issues_and_blank_descriptions() {
     assert_eq!(h.ok("spec show SPEC-1")["spec"]["northStar"], "Board");
 }
 #[test]
-fn artifact_replaces_a_file_left_by_a_dead_run() {
+fn artifact_keeps_a_file_left_by_a_dead_run_and_moves_on() {
     let h = Hub::init();
     let source = h.0.path().join("note.txt");
     std::fs::write(&source, "new").unwrap();
@@ -392,11 +392,13 @@ fn artifact_replaces_a_file_left_by_a_dead_run() {
     std::fs::write(dir.join("ART-1.txt"), "left over").unwrap();
     let mut args = h.args("artifact add --title note --file");
     args.push(source.display().to_string());
-    run_cli(&args).unwrap();
-    assert_eq!(std::fs::read(dir.join("ART-1.txt")).unwrap(), b"new");
+    assert!(run_cli(&args).unwrap_err().contains("io_error"), "누가 남겼는지 모르는 파일은 덮어쓰지 않고 알린다");
+    let saved: Value = serde_json::from_str(&run_cli(&args).unwrap()).unwrap();
+    assert_eq!(std::fs::read(h.0.path().join(".dotskills").join(saved["relPath"].as_str().unwrap())).unwrap(), b"new");
+    assert_eq!(std::fs::read(dir.join("ART-1.txt")).unwrap(), b"left over");
     args.extend(["--issue".into(), "HUB-9".into()]);
     assert!(run_cli(&args).unwrap_err().contains("not_found"));
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "실패한 저장은 파일을 남기지 않는다");
 }
 #[test]
 fn checkpoint_is_an_event_that_the_next_brief_restores() {

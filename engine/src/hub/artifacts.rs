@@ -1,15 +1,17 @@
-//! 산출물 파일. 이름은 번호와 형식으로만 정하고, 명령줄과 HTTP 가 같은 길로 쓰고 읽는다.
+//! 산출물 파일. 이름은 번호와 형식으로, 폴더는 데이터베이스마다 따로 정하고, 명령줄과 HTTP 가 같은 길로 쓰고 읽는다.
 use super::{
     api::{id, Hub},
-    server::{bad, ApiError, ApiResult, ErrorKind, Request, Response},
-    store::{HubStore, NewArtifact, ARTIFACT_DIR},
+    reply::Response,
+    request::Request,
+    server::{bad, ApiError, ApiResult, ErrorKind},
+    store::{HubStore, NewArtifact, ARTIFACT_DIR, DEFAULT_DB},
     types::*,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Write,
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -31,7 +33,7 @@ pub struct ArtifactMeta {
 impl HubStore {
     pub fn save_artifact(&mut self, meta: &ArtifactMeta, content: &[u8]) -> HubResult<Artifact> {
         if content.len() > MAX_BYTES {
-            return Err(InputProblem::ArtifactTooLarge { max_bytes: MAX_BYTES }.into());
+            return Err(too_large());
         }
         let new = NewArtifact {
             title: meta.title.clone(),
@@ -43,16 +45,19 @@ impl HubStore {
             created_by: meta.created_by.clone(),
         };
         let base = base(self.path());
-        let mut written = None;
+        let folder = own_folder(self.path());
+        let (mut written, mut taken) = (None, false);
         let added = self.add_artifact(&new, |row| {
-            fs::create_dir_all(base.join(ARTIFACT_DIR))?;
-            confined(&base)?;
-            let path = base.join(&row.rel_path);
-            // 번호는 다시 쓰이지 않으므로, 이미 있는 파일은 커밋 전에 죽은 실행이 남긴 것이다.
-            if path.symlink_metadata().is_ok() {
-                fs::remove_file(&path)?;
+            for folder in [ARTIFACT_DIR, &folder] {
+                fs::create_dir_all(base.join(folder))?;
+                confined(&base, folder)?;
             }
-            let mut file = fs::File::create_new(&path)?;
+            let path = base.join(&row.rel_path);
+            // 이미 있는 파일은 누구의 것인지 알 수 없다. 같은 폴더의 다른 데이터베이스나 커밋 전에 죽은 실행이 남겼을 수 있다.
+            let mut file = fs::File::create_new(&path).map_err(|error| {
+                taken = error.kind() == io::ErrorKind::AlreadyExists;
+                if taken { HubError::Io { message: format!("{} already exists and this database did not record it, so it was kept; try again to save under the next free number", row.rel_path) } } else { error.into() }
+            })?;
             written = Some(path);
             file.write_all(content)?;
             Ok(())
@@ -60,24 +65,56 @@ impl HubStore {
         if let (Err(_), Some(path)) = (&added, written) {
             let _ = fs::remove_file(path);
         }
+        if taken {
+            // 충돌을 알린 뒤에도 같은 번호에서 계속 막히지 않게, 파일이 있는 번호를 지나간다.
+            let folder = base.join(folder);
+            self.skip_artifact_numbers(|id| ArtifactMime::ALL.iter().any(|mime| folder.join(file_name(id, *mime)).symlink_metadata().is_ok()))?;
+        }
         added
     }
 
-    /// 저장된 경로 글자를 믿지 않고 번호와 형식으로 파일을 찾는다.
+    /// 파일은 번호와 형식, 그리고 행에 적힌 폴더로 찾는다. 기록된 크기·해시와 다르면 다른 데이터베이스가 덮어쓴 것일 수 있어 내주지 않는다.
     pub fn read_artifact(&self, id: ArtifactId) -> HubResult<(Artifact, Vec<u8>)> {
         let artifact = self.get_artifact(id)?;
         let base = base(self.path());
         let missing = || HubError::not_found("artifact file", id);
-        if !base.join(ARTIFACT_DIR).is_dir() {
+        let folder = recorded_folder(&artifact);
+        if !base.join(folder).is_dir() {
             return Err(missing());
         }
-        confined(&base)?;
+        confined(&base, folder)?;
         let path = self.artifact_path(&artifact);
         if !path.symlink_metadata().map_err(|_| missing())?.is_file() {
             return Err(HubError::InvalidPath { path: path.display().to_string(), problem: PathProblem::NotRegularFile });
         }
-        Ok((artifact, fs::read(path)?))
+        let content = fs::read(path)?;
+        if format!("{:x}", Sha256::digest(&content)) != artifact.sha256 {
+            return Err(HubError::Io {
+                message: format!("the stored file of {id} does not match its recorded SHA-256; another database in the same folder may have replaced it"),
+            });
+        }
+        Ok((artifact, content))
     }
+
+    pub fn artifact_path(&self, artifact: &Artifact) -> PathBuf {
+        base(self.path()).join(recorded_folder(artifact)).join(file_name(artifact.id, artifact.mime_type))
+    }
+}
+
+/// 올릴 파일을 읽는다. 상한을 넘는 파일은 내용을 읽기 전에 거절하고, 읽는 사이 커지거나 길이를 알 수 없는 파일도 상한까지만 읽는다.
+pub fn read_source(path: &Path) -> HubResult<Vec<u8>> {
+    let file = fs::File::open(path)?;
+    let length = file.metadata()?.len();
+    if length > MAX_BYTES as u64 {
+        return Err(too_large());
+    }
+    let mut content = Vec::with_capacity(length as usize + 1);
+    file.take(MAX_BYTES as u64 + 1).read_to_end(&mut content)?;
+    Ok(content)
+}
+
+fn too_large() -> HubError {
+    InputProblem::ArtifactTooLarge { max_bytes: MAX_BYTES }.into()
 }
 
 fn base(db: &Path) -> PathBuf {
@@ -87,10 +124,44 @@ fn base(db: &Path) -> PathBuf {
     }
 }
 
+fn file_name(id: ArtifactId, mime: ArtifactMime) -> String {
+    format!("{id}.{}", mime.extension())
+}
+
+const OWN_PREFIX: &str = "db-";
+const OWN_DIGITS: usize = 16;
+
+/// 이 데이터베이스가 새 파일을 두는 폴더. 번호는 데이터베이스마다 따로 세므로 같은 폴더를 함께 쓰면 서로 덮어쓴다.
+/// 기본 이름은 v2.0.0 과 같은 `hub-artifacts` 를, 다른 이름은 그 아래 파일 이름의 해시로 정한 폴더를 쓴다.
+fn own_folder(db: &Path) -> String {
+    let name = db.file_name().unwrap_or_default();
+    if Path::new(DEFAULT_DB).file_name() == Some(name) {
+        return ARTIFACT_DIR.into();
+    }
+    let hash = format!("{:x}", Sha256::digest(name.as_encoded_bytes()));
+    format!("{ARTIFACT_DIR}/{OWN_PREFIX}{}", &hash[..OWN_DIGITS])
+}
+
+/// 행에 적을 경로.
+pub(super) fn rel_path(db: &Path, id: ArtifactId, mime: ArtifactMime) -> String {
+    format!("{}/{}", own_folder(db), file_name(id, mime))
+}
+
+/// 저장할 때 적어 둔 폴더. 데이터베이스의 이름이 바뀌어도 제 파일을 찾는다.
+/// `own_folder` 가 만드는 꼴만 받아들이고, 다른 글자는 모두 v2.0.0 이 쓰던 `hub-artifacts` 로 본다.
+fn recorded_folder(artifact: &Artifact) -> &str {
+    let folder = artifact.rel_path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let own = folder.strip_prefix(ARTIFACT_DIR).and_then(|rest| rest.strip_prefix('/')).and_then(|rest| rest.strip_prefix(OWN_PREFIX));
+    match own {
+        Some(hash) if hash.len() == OWN_DIGITS && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) => folder,
+        Some(_) | None => ARTIFACT_DIR,
+    }
+}
+
 /// 저장 폴더가 링크로 바뀌어 다른 곳을 가리키면 거절한다.
-fn confined(base: &Path) -> HubResult<()> {
-    let dir = base.join(ARTIFACT_DIR).canonicalize()?;
-    if dir != base.canonicalize()?.join(ARTIFACT_DIR) {
+fn confined(base: &Path, folder: &str) -> HubResult<()> {
+    let dir = base.join(folder).canonicalize()?;
+    if dir != base.canonicalize()?.join(folder) {
         return Err(HubError::InvalidPath {
             path: dir.display().to_string(),
             problem: PathProblem::FolderMoved,

@@ -1,5 +1,5 @@
 //! `dotskills hub` 의 인자를 읽어 `HubStore` 를 부르고 결과를 JSON 으로 낸다. 규칙과 SQL 은 모두 저장소에 있다.
-use super::artifacts::ArtifactMeta;
+use super::artifacts::{read_source, ArtifactMeta};
 use super::brief::{BriefFormat, BriefTarget};
 use super::budget::BudgetRequest;
 use super::checkpoint::Worktree;
@@ -426,21 +426,14 @@ fn artifact(store: &mut HubStore, a: &Args) -> Result<Value> {
                 spec_id: a.parsed("spec")?,
                 created_by: a.author().into(),
             };
-            out(store.save_artifact(&meta, &fs::read(source)?)?)
+            out(store.save_artifact(&meta, &read_source(source)?)?)
         }
         other => Err(err("unknown_command", format!("artifact {other}"))),
     }
 }
 
 fn mime(named: Option<&str>, source: &Path) -> Result<ArtifactMime> {
-    let found = match named {
-        Some(name) => name.parse().ok(),
-        None => {
-            let ext = source.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-            let ext = if ext == "jpeg" { "jpg" } else { &ext };
-            ArtifactMime::ALL.iter().copied().find(|m| m.extension() == ext)
-        }
-    };
+    let found = named.map_or_else(|| ArtifactMime::from_file_name(source), |name| name.parse().ok());
     found.ok_or_else(|| err("invalid_mime", "unsupported artifact type"))
 }
 

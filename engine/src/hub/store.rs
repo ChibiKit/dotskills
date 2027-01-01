@@ -1,6 +1,7 @@
 //! 허브 데이터베이스를 읽고 쓰는 길. 쓰기는 모두 `BEGIN IMMEDIATE` 한 번으로 끝나고 이벤트를 함께 남긴다.
 //!
 //! 연결 하나는 스레드 하나가 쓴다. 여러 스레드는 저마다 `HubStore::open` 을 부른다.
+use super::artifacts;
 use super::brief;
 use super::intel;
 use super::dag::Dag;
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 /// 저장소 루트 기준 데이터베이스 위치.
 pub const DEFAULT_DB: &str = ".dotskills/hub.sqlite";
-/// 데이터베이스가 있는 폴더 기준 산출물 폴더.
+/// 데이터베이스가 있는 폴더 기준 산출물 폴더. 그 아래 어디에 두는지는 `artifacts` 가 정한다.
 pub const ARTIFACT_DIR: &str = "hub-artifacts";
 
 /// 요청 본문으로 바로 읽을 수 있는 입력. 모르는 필드는 조용히 버리지 않고 거절한다.
@@ -177,6 +178,9 @@ pub struct SpecDetail {
 #[derive(Debug, Clone, Serialize)]
 pub struct IssueDetail {
     pub issue: Issue,
+    /// 이 내용을 보고 고친다는 표시. `PATCH` 의 `briefHash` 로 돌려보낸다.
+    #[serde(rename = "briefHash")]
+    pub brief_hash: String,
     pub nodes: Vec<Node>,
     pub claims: Vec<Claim>,
     pub stamps: Vec<Stamp>,
@@ -210,9 +214,35 @@ impl IssuePatch {
     }
 }
 
+/// 명세의 몇 번째 판을 보고 고치는가. 노드는 자기가 속한 명세의 판을 따른다.
+///
+/// shortcut: 승인되지 않은 명세의 노드만 고치면 판이 오르지 않아, 그동안 겹친 노드 편집은 잡지 못한다. 잡아야 하면 노드에 판을 둔다.
+#[derive(Debug, Clone, Copy)]
+pub enum Base {
+    Spec(SpecId, i64),
+    Node(NodeId, i64),
+}
+
+impl Base {
+    /// 판이 다르면 `StaleBrief` 에 지금 판을 담는다.
+    fn check(self, conn: &Connection) -> HubResult<()> {
+        let (id, seen) = match self {
+            Self::Spec(id, seen) => (id, seen),
+            Self::Node(id, seen) => {
+                let owner = node(conn, id)?.spec_id;
+                (owner.ok_or_else(|| HubError::invalid(format!("{id} belongs to no spec, so baseVersion cannot be checked")))?, seen)
+            }
+        };
+        let current = spec(conn, id)?.version;
+        if current == seen { Ok(()) } else { Err(HubError::StaleBrief { current: current.to_string() }) }
+    }
+}
+
 pub struct HubStore {
     pub(super) conn: Connection,
     path: PathBuf,
+    /// 다음 쓰기가 지켜야 할 판. `at_version` 이 걸고 `write` 가 같은 트랜잭션에서 확인한다.
+    base: Option<Base>,
 }
 
 impl HubStore {
@@ -223,7 +253,7 @@ impl HubStore {
         }
         let mut conn = Connection::open(&path)?;
         schema::initialize(&mut conn)?;
-        Ok(Self { conn, path })
+        Ok(Self { conn, path, base: None })
     }
 
     pub fn open_root(root: impl AsRef<Path>) -> HubResult<Self> {
@@ -237,9 +267,20 @@ impl HubStore {
     /// 거절하면서도 기록은 남겨야 할 때는 `T` 를 `HubResult` 로 두고 `Ok(Err(..))` 를 돌려준다.
     pub(super) fn write<T>(&mut self, work: impl FnOnce(&Transaction<'_>) -> HubResult<T>) -> HubResult<T> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(base) = self.base.take() {
+            base.check(&tx)?;
+        }
         let out = work(&tx)?;
         tx.commit()?;
         Ok(out)
+    }
+
+    /// `work` 의 첫 쓰기를, 읽은 뒤로 판이 바뀌지 않았을 때만 한다. `base` 가 없으면 그냥 쓴다.
+    pub fn at_version<T>(&mut self, base: Option<Base>, work: impl FnOnce(&mut Self) -> HubResult<T>) -> HubResult<T> {
+        self.base = base;
+        let out = work(self);
+        self.base = None;
+        out
     }
 
     /// 여러 번 나눠 읽어도 한 시점의 내용만 보게 한다.
@@ -382,8 +423,10 @@ impl HubStore {
 
     pub fn issue_detail(&self, id: IssueId) -> HubResult<IssueDetail> {
         self.read(|conn| {
+            let issue = issue(conn, id)?;
             Ok(IssueDetail {
-                issue: issue(conn, id)?,
+                brief_hash: brief::current_hash(conn, &issue)?,
+                issue,
                 nodes: nodes_of_issue(conn, id)?,
                 claims: claims(conn, Some(id), true)?,
                 stamps: stamps(conn, id)?,
@@ -588,6 +631,9 @@ impl HubStore {
         if !new.artifact_sha256.is_empty() && !is_sha256(&new.artifact_sha256) {
             return Err(InputProblem::BadArtifactHash.into());
         }
+        if !new.stage.accepts(new.verdict) {
+            return Err(HubError::invalid(format!("{} records a failed check, so its verdict must be fail", new.stage)));
+        }
         self.write(|tx| {
             brief::guard(tx, id, brief_hash)?;
             let issue = issue(tx, id)?;
@@ -650,10 +696,11 @@ impl HubStore {
         if !is_sha256(&new.sha256) || new.size_bytes < 0 {
             return Err(HubError::invalid("sha256 must be 64 hex digits and sizeBytes must not be negative"));
         }
+        let db = self.path.clone();
         self.write(|tx| {
             check_owner(tx, new.spec_id, new.issue_id)?;
             let id = ArtifactId::from_number(next_number(tx, ArtifactId::PREFIX)?);
-            let rel_path = format!("{ARTIFACT_DIR}/{id}.{}", new.mime_type.extension());
+            let rel_path = artifacts::rel_path(&db, id, new.mime_type);
             let artifact = tx.query_row(
                 "INSERT INTO artifacts(id,issue_id,spec_id,title,mime_type,rel_path,sha256,size_bytes,created_by,created_at)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) RETURNING *",
@@ -670,8 +717,12 @@ impl HubStore {
         })
     }
 
-    pub fn artifact_path(&self, artifact: &Artifact) -> PathBuf {
-        self.path.with_file_name(ARTIFACT_DIR).join(format!("{}.{}", artifact.id, artifact.mime_type.extension()))
+    /// `taken` 인 번호를 지나 빈 번호 하나까지 쓴 것으로 친다.
+    pub(super) fn skip_artifact_numbers(&mut self, taken: impl Fn(ArtifactId) -> bool) -> HubResult<()> {
+        self.write(|tx| {
+            while taken(ArtifactId::from_number(next_number(tx, ArtifactId::PREFIX)?)) {}
+            Ok(())
+        })
     }
 
     pub fn get_artifact(&self, id: ArtifactId) -> HubResult<Artifact> {

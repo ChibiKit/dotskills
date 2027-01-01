@@ -16,30 +16,30 @@ use std::{
 
 const CSP: &str = "sandbox allow-scripts; default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'";
 
-struct Reply {
-    status: u16,
-    head: String,
-    body: Vec<u8>,
+pub(super) struct Reply {
+    pub(super) status: u16,
+    pub(super) head: String,
+    pub(super) body: Vec<u8>,
 }
 
 impl Reply {
-    fn header(&self, name: &str) -> Option<&str> {
+    pub(super) fn header(&self, name: &str) -> Option<&str> {
         self.head.lines().filter_map(|line| line.split_once(": ")).find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value)
     }
 
-    fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         serde_json::from_slice(&self.body).unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&self.body)))
     }
 
     #[track_caller]
-    fn data(&self) -> Value {
+    pub(super) fn data(&self) -> Value {
         let body = self.json();
         assert_eq!((self.status, &body["ok"]), (200, &json!(true)), "{body}");
         body["data"].clone()
     }
 
     #[track_caller]
-    fn fails(&self, status: u16, code: &str) -> Value {
+    pub(super) fn fails(&self, status: u16, code: &str) -> Value {
         let body = self.json();
         assert_eq!((self.status, &body["ok"], &body["error"]["code"]), (status, &json!(false), &json!(code)), "{body}");
         assert!(body["error"]["message"].as_str().is_some_and(|message| !message.is_empty()));
@@ -47,19 +47,19 @@ impl Reply {
     }
 }
 
-struct Server {
-    dir: tempfile::TempDir,
-    handle: Option<ServerHandle>,
-    port: u16,
-    token: String,
+pub(super) struct Server {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) handle: Option<ServerHandle>,
+    pub(super) port: u16,
+    pub(super) token: String,
 }
 
 impl Server {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::with(|_| {})
     }
 
-    fn with(change: impl FnOnce(&mut ServerConfig)) -> Self {
+    pub(super) fn with(change: impl FnOnce(&mut ServerConfig)) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut config = ServerConfig::new(dir.path().join(".dotskills/hub.sqlite"));
         config.heartbeat = Duration::from_millis(300);
@@ -69,7 +69,7 @@ impl Server {
         Self { port: handle.addr().port(), token: handle.token().to_owned(), handle: Some(handle), dir }
     }
 
-    fn raw(&self, bytes: &[u8]) -> Reply {
+    pub(super) fn raw(&self, bytes: &[u8]) -> Reply {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
         stream.write_all(bytes).unwrap();
@@ -81,46 +81,46 @@ impl Server {
     }
 
     /// `extra` 는 `\r\n` 으로 끝나는 헤더 줄들.
-    fn send(&self, method: &str, path: &str, extra: &str, body: &str) -> Reply {
+    pub(super) fn send(&self, method: &str, path: &str, extra: &str, body: &str) -> Reply {
         self.raw(format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{extra}Content-Length: {}\r\n\r\n{body}", self.port, body.len()).as_bytes())
     }
 
-    fn call(&self, method: &str, path: &str, body: Value) -> Reply {
+    pub(super) fn call(&self, method: &str, path: &str, body: Value) -> Reply {
         self.send(method, path, &format!("X-Dotskills-Token: {}\r\n", self.token), &body.to_string())
     }
 
-    fn get(&self, path: &str) -> Reply {
+    pub(super) fn get(&self, path: &str) -> Reply {
         self.send("GET", path, "", "")
     }
 
-    fn post(&self, path: &str, body: Value) -> Reply {
+    pub(super) fn post(&self, path: &str, body: Value) -> Reply {
         self.call("POST", path, body)
     }
 
-    fn patch(&self, path: &str, body: Value) -> Reply {
+    pub(super) fn patch(&self, path: &str, body: Value) -> Reply {
         self.call("PATCH", path, body)
     }
 
     #[track_caller]
-    fn issue(&self, title: &str) -> String {
+    pub(super) fn issue(&self, title: &str) -> String {
         id(&self.post("/api/issues", json!({ "title": title, "goal": "ship it" })).data())
     }
 
     /// 같은 저장소를 쓰는 명령줄.
     #[track_caller]
-    fn cli(&self, args: &[&str]) -> Value {
+    pub(super) fn cli(&self, args: &[&str]) -> Value {
         let root = self.dir.path().to_str().unwrap();
         let args: Vec<String> = ["--root", root].iter().chain(args).chain(&["--json"]).map(|arg| (*arg).to_owned()).collect();
         let out = cli::run_cli_with_serve(&args, |_| unreachable!("serve")).unwrap_or_else(|error| panic!("{error}"));
         serde_json::from_str(&out).unwrap()
     }
 
-    fn db(&self) -> rusqlite::Connection {
+    pub(super) fn db(&self) -> rusqlite::Connection {
         rusqlite::Connection::open(self.dir.path().join(".dotskills/hub.sqlite")).unwrap()
     }
 
     /// 헤더까지 읽은 SSE 연결.
-    fn subscribe(&self, query: &str, extra: &str) -> BufReader<TcpStream> {
+    pub(super) fn subscribe(&self, query: &str, extra: &str) -> BufReader<TcpStream> {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         write!(stream, "GET /api/events/stream{query} HTTP/1.1\r\nHost: localhost:{}\r\n{extra}\r\n", self.port).unwrap();
@@ -137,12 +137,12 @@ impl Server {
 }
 
 #[track_caller]
-fn id(value: &Value) -> String {
+pub(super) fn id(value: &Value) -> String {
     value["id"].as_str().unwrap_or_else(|| panic!("no id: {value}")).to_owned()
 }
 
 /// 다음 프레임의 (id, event, data). 하트비트는 건너뛴다.
-fn next_event(reader: &mut BufReader<TcpStream>) -> (i64, String, Value) {
+pub(super) fn next_event(reader: &mut BufReader<TcpStream>) -> (i64, String, Value) {
     let (mut seq, mut kind, mut data) = (0, String::new(), Value::Null);
     loop {
         let mut line = String::new();
@@ -169,7 +169,7 @@ fn until(reader: &mut BufReader<TcpStream>, kind: &str) -> (i64, Value) {
     }
 }
 
-fn base64(data: &[u8]) -> String {
+pub(super) fn base64(data: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     data.chunks(3)
         .flat_map(|chunk| {

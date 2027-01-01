@@ -1,7 +1,9 @@
 //! 실시간 전달. `events` 테이블이 원본이고 `EventBus` 는 "새 이벤트가 있다" 는 신호만 보낸다.
 use super::{
     api::Hub,
-    server::{bad, ApiResult, Request, Response},
+    reply::Response,
+    request::Request,
+    server::{bad, ApiResult},
     types::Event,
 };
 use std::{
@@ -76,11 +78,15 @@ pub fn cursor(request: &Request) -> ApiResult<i64> {
     Ok(since.max(last))
 }
 
-pub fn stream(hub: &Hub, mut last: i64, mut out: impl Write) -> io::Result<()> {
+/// `head_only`(`HEAD`)면 머리만 보내고 끝낸다.
+pub fn stream(hub: &Hub, mut last: i64, mut out: impl Write, head_only: bool) -> io::Result<()> {
     let store = hub.store().map_err(io::Error::other)?;
     out.write_all(
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\n\r\n",
     )?;
+    if head_only {
+        return Ok(());
+    }
     let mut written = Instant::now();
     loop {
         let events = store.events_since(last, BATCH).map_err(io::Error::other)?;
@@ -103,8 +109,12 @@ pub fn stream(hub: &Hub, mut last: i64, mut out: impl Write) -> io::Result<()> {
     }
 }
 
+/// 이벤트 하나를 같은 내용의 두 프레임으로 적는다. `EventSource` 는 이름 붙은 프레임을 그 이름으로 듣는 쪽에만 주므로,
+/// 이름 없는 프레임이 있어야 `hub event --kind` 로 정한 모르는 종류도 `onmessage` 로 빠짐없이 받는다. 둘 다 듣는 쪽은 `seq` 로 한 번만 센다.
+/// `id` 는 뒤 프레임에만 둔다. 둘 사이에서 끊기면 다시 이을 때 이 이벤트부터 온다.
 /// 종류에 줄바꿈이 섞여도 프레임이 갈라지지 않게 한다. JSON 은 줄바꿈을 이스케이프한다.
 fn frame(event: &Event) -> io::Result<String> {
     let kind: String = event.kind.chars().filter(|c| !c.is_control()).collect();
-    Ok(format!("id: {}\nevent: {kind}\ndata: {}\n\n", event.seq, serde_json::to_string(event)?))
+    let data = serde_json::to_string(event)?;
+    Ok(format!("data: {data}\n\nid: {}\nevent: {kind}\ndata: {data}\n\n", event.seq))
 }
