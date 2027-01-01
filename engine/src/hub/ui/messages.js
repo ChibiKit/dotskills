@@ -54,9 +54,13 @@ export function eventText({ kind, summary, payload }) {
   return (Object.hasOwn(EVENT_TEXT, kind) && EVENT_TEXT[kind](fields)) || nodeChange(fields, raw(summary)) || raw(summary);
 }
 
-/** A note is a person's own words, except for the few the server writes by itself. */
-export function revisionNote(note) {
-  const [, id, name] = /^(?:(NODE-\d+) (added|updated|deleted)|created|proposed)$/.test(note) ? note.match(/^(?:(\S+) )?(\w+)$/) : [];
+/**
+ * A note is a person's own words, except for the few the server writes by itself. It writes `created` and
+ * `proposed` only on a spec's first version; a person's note always comes with a later one.
+ */
+export function revisionNote(note, version) {
+  const [, id, change] = /^(NODE-\d+) (added|updated|deleted)$/.exec(note) ?? [];
+  const name = change ?? (version === 1 && (note === "created" || note === "proposed") ? note : undefined);
   return name ? label("revisionNote", name, { id }) : raw(note);
 }
 

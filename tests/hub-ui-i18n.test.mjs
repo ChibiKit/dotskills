@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
 
@@ -109,6 +109,42 @@ test("서버가 보내는 이름: 상태·종류·이벤트·오류 코드에 �
   names("briefSection", sections);
 });
 
+test("정적 자산: 모두 800줄 이하이며 구문이 맞다", () => {
+  for (const name of fs.readdirSync(path.join(HUB, "ui"), { recursive: true }).filter((name) => name !== "locales")) {
+    const text = read(`ui/${name}`);
+    assert.ok(text.split("\n").length <= 800, name);
+    if (!name.endsWith(".js")) continue;
+    const run = spawnSync(process.execPath, ["--input-type=module", "--check"], { input: text, encoding: "utf8" });
+    assert.equal(run.status, 0, `${name}\n${run.stderr}`);
+  }
+});
+
+test("정적 자산: 외부 주소와 HTML 문자열 삽입이 없다", () => {
+  const ui = fs.readdirSync(path.join(HUB, "ui"), { recursive: true }).map((name) => name.replaceAll("\\", "/")).filter((name) => name !== "locales");
+  const scripts = ui.filter((name) => name.endsWith(".js"));
+  for (const name of ui) {
+    const text = read(`ui/${name}`);
+    assert.equal(text.match(/(?:https?:)?\/\/[\w-]+\.[\w.-]+|@import|\burl\(/)?.[0], undefined, `${name}: 외부 자원`);
+    assert.equal(text.match(/\.(?:innerHTML|outerHTML|srcdoc)\b|insertAdjacentHTML|document\.write|DOMParser|createContextualFragment|\beval\(|new Function/)?.[0], undefined, `${name}: 비안전 삽입`);
+  }
+  const html = read("ui/index.html");
+  assert.match(html, /<meta name="dotskills-token" content="__DOTSKILLS_TOKEN__">/);
+  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)|\son\w+=|\sstyle=/i, "인라인 스크립트·스타일은 CSP 가 막는다");
+  const served = new Set(["/assets/styles.css", ...scripts.map((name) => `/assets/${name}`)]);
+  for (const [, url] of html.matchAll(/(?:src|href)="(\/[^"]+)"/g)) assert.ok(served.has(url), url);
+  const frames = read("ui/artifacts.js").match(/h\("iframe"[^)]*/g);
+  assert.equal(frames.length, 1);
+  assert.match(frames[0], /sandbox: "allow-scripts", referrerpolicy: "no-referrer"/);
+});
+
+test("이벤트 종류: 서버가 내는 종류를 화면이 모두 듣는다", () => {
+  const kinds = fs.readdirSync(HUB).filter((name) => name.endsWith(".rs"))
+    .flatMap((name) => [...fs.readFileSync(path.join(HUB, name), "utf8").matchAll(/"((?:spec|issue|claim|stamp|artifact|constraint|conflict|linear)\.[a-z]+|checkpoint)"/g)].map((match) => match[1]));
+  const heard = new Set(read("ui/app.js").match(/const EVENT_KINDS = \[([^\]]+)\]/)[1].match(/[a-z.]+/g));
+  assert.ok(kinds.length > 15);
+  assert.deepEqual([...new Set(kinds)].filter((kind) => !heard.has(kind)), []);
+});
+
 test("BCP 47 태그를 공식 언어로 잇는다", () => {
   const cases = {
     "zh-Hant-HK": "zh-TW", "zh-Hant": "zh-TW", "zh-TW": "zh-TW", "zh-HK": "zh-TW", "zh-MO": "zh-TW", "zh_TW": "zh-TW", "ZH-hant": "zh-TW",
@@ -200,7 +236,7 @@ test("서버의 말: 이벤트·충돌·오류·개정 메모를 여덟 언어�
     await setLocale(code);
     const shown = [...events.map((event) => say(eventText(event))), ...errors.map((error) => say(errorDetail(error))),
       say(clashText(clash, "raw")), say(comparison({ specId: "SPEC-1", shared: ["a"], onlyProposed: ["b"], onlyExisting: ["c"] })),
-      ...["created", "proposed", "NODE-3 updated"].map((note) => say(revisionNote(note)))];
+      ...["created", "proposed", "NODE-3 updated"].map((note) => say(revisionNote(note, 1)))];
     for (const text of shown) assert.ok(text && !/\{\w+\}|undefined|server cannot/.test(text), `${code}: ${text}`);
     if (code !== "en") for (const text of shown) assert.doesNotMatch(text.replaceAll(/R2Pass|DoneProof/g, ""), BOILERPLATE, code);
   }
@@ -214,8 +250,18 @@ test("서버의 말: 이벤트·충돌·오류·개정 메모를 여덟 언어�
   assert.equal(say(errorDetail({ code: "db_error", message: "disk full" })), "disk full");
   assert.equal(say(errorDetail({ code: "invalid_path", reason: "path_absolute", message: "old server" })), "old server", "값이 빠지면 서버의 말을 쓴다");
   assert.equal(errorDetail({ code: "busy", message: "database is locked" }), undefined);
-  assert.equal(say(revisionNote("created by me")), "created by me");
+  assert.equal(say(revisionNote("created by me", 1)), "created by me");
   assert.equal(say(comparison({ diffSummary: "by hand" })), "by hand");
+});
+
+test("개정 메모: 사람의 글은 서버의 말과 같아도 옮기지 않는다", async () => {
+  await setLocale("ko");
+  const say = (message) => (typeof message === "function" ? message() : message);
+  // 서버가 스스로 적는 "created"·"proposed" 는 첫 버전뿐이다. 사람의 메모는 버전을 올리며 남는다.
+  for (const note of ["proposed", "created"]) {
+    assert.notEqual(say(revisionNote(note, 1)), note);
+    assert.equal(say(revisionNote(note, 2)), note);
+  }
 });
 
 test("실제 서버: 사전 여덟 개를 그대로 내주고 경로 벗어나기는 404", { skip: !ENGINE && "DOTSKILLS_HUB_LIVE_ENGINE 이 필요하다", timeout: 60_000 }, async (context) => {

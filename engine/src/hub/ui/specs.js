@@ -28,6 +28,11 @@ export function createSpecsView(root, ctx) {
   let detail = null; // { spec, nodes, revisions, linkedIssues, conflicts }
   let wantedId;
   let refreshTimer;
+  // Detail requests are numbered in the order they are sent, so an answer older than one already taken is dropped.
+  let detailReqSeq = 0;
+  let takenSeq = 0;
+  // What a person typed on a conflict card and has not sent or cancelled, by conflict id. It outlives every redraw.
+  const drafts = new Map();
 
   const listEl = h("ul.spec-list", { "aria-label": tr("specs.list") });
   const editor = h("article.editor", { "aria-label": tr("specs.editor") });
@@ -79,20 +84,27 @@ export function createSpecsView(root, ctx) {
       h("button.btn.btn-primary", { type: "button", onclick: () => newSpec() }, tr("action.newSpec")));
   }
 
+  /** `take` answers whether this response is still the newest one for the wanted spec, and claims it if so. */
   async function fetchDetail(id) {
-    const [next, conflicts] = await Promise.all([api("GET", `/api/specs/${seg(id)}`), api("GET", `/api/conflicts?specId=${seg(id)}`)]);
-    return { ...next, conflicts: pick(conflicts, "conflicts") };
+    const seq = ++detailReqSeq;
+    const take = () => {
+      if (wantedId !== id || seq < takenSeq) return false;
+      takenSeq = seq;
+      return true;
+    };
+    try {
+      const [next, conflicts] = await Promise.all([api("GET", `/api/specs/${seg(id)}`), api("GET", `/api/conflicts?specId=${seg(id)}`)]);
+      return { take, next: { ...next, conflicts: pick(conflicts, "conflicts") } };
+    } catch (error) {
+      return { take, error };
+    }
   }
 
   async function load(id) {
-    let next;
-    try {
-      next = await fetchDetail(id);
-    } catch (error) {
-      if (wantedId === id) showEmpty(tr("specs.loadFailed"), ctx.errorText(error));
-      return;
-    }
-    if (wantedId === id) render(next);
+    const { take, next, error } = await fetchDetail(id);
+    if (!take()) return;
+    if (error) showEmpty(tr("specs.loadFailed"), ctx.errorText(error));
+    else render(next);
   }
 
   function render(next) {
@@ -242,7 +254,10 @@ export function createSpecsView(root, ctx) {
       : conflict.targetNodeId;
     const source = conflict.sourceNodeId ? detail.nodes.find((node) => node.id === conflict.sourceNodeId) : detail.spec;
     const locked = Boolean(source?.immutable);
-    const amended = h("textarea", { rows: 2, required: true, value: (conflict.sourceNodeId ? source?.body : source?.northStar) ?? "" });
+    const original = (conflict.sourceNodeId ? source?.body : source?.northStar) ?? "";
+    const draft = drafts.get(conflict.id) ?? {};
+    const keep = (change) => drafts.set(conflict.id, Object.assign(draft, change));
+    const amended = h("textarea", { rows: 2, required: true, value: draft.amended ?? original, oninput: () => keep({ amended: amended.value }) });
     // Built each time it opens, because a detached field would miss a language change. The typed text lives in `amended`.
     const rewriteField = () => h("label.field", null,
       h("span.field-label", null, conflict.sourceNodeId ? tr("conflict.newDetails", { title: source?.title ?? conflict.sourceNodeId }) : tr("conflict.newNorthStar")), amended,
@@ -253,19 +268,29 @@ export function createSpecsView(root, ctx) {
     // The rewrite field exists only while amending, so the other choices never send or require it.
     const choose = () => {
       rewrite?.remove();
+      rewrite = undefined;
       actions.replaceChildren(...RESOLUTIONS.map((action) => action === "amend"
         ? h("button.btn", { type: "button", onclick: startAmend, disabled: locked, title: locked ? tr("conflict.locked") : label("resolutionHint", action) }, label("resolution", action))
         : button(action, label("resolution", action), label("resolutionHint", action))));
     };
-    const startAmend = () => {
+    const cancelAmend = () => {
+      keep({ amending: false, amended: undefined });
+      amended.value = original;
+      choose();
+    };
+    const showAmend = () => {
       rewrite = rewriteField();
       note.before(rewrite);
-      actions.replaceChildren(button("amend", tr("conflict.saveAmended")), h("button.btn.btn-quiet", { type: "button", onclick: choose }, tr("action.cancel")));
+      actions.replaceChildren(button("amend", tr("conflict.saveAmended")), h("button.btn.btn-quiet", { type: "button", onclick: cancelAmend }, tr("action.cancel")));
+    };
+    const startAmend = () => {
+      keep({ amending: true });
+      showAmend();
       amended.focus();
     };
-    const note = h("input", { type: "text", required: true, placeholder: tr("conflict.notePlaceholder"), "aria-label": tr("conflict.note"), autocomplete: "off" });
+    const note = h("input", { type: "text", required: true, value: draft.note ?? "", oninput: () => keep({ note: note.value }), placeholder: tr("conflict.notePlaceholder"), "aria-label": tr("conflict.note"), autocomplete: "off" });
     choose();
-    return h("form.conflict-card", {
+    const card = h("form.conflict-card", {
       "data-conflict": conflict.id,
       onsubmit: (event) => {
         event.preventDefault();
@@ -275,6 +300,7 @@ export function createSpecsView(root, ctx) {
         if (blank) { blank.value = ""; blank.reportValidity(); return; }
         attempt(async () => {
           await api("POST", `/api/conflicts/${seg(conflict.id)}/resolve`, { action, note: note.value.trim(), amendedText: action === "amend" ? amended.value.trim() : undefined });
+          drafts.delete(conflict.id);
           ctx.toast(tr("conflict.done"));
           await reload();
         });
@@ -284,6 +310,8 @@ export function createSpecsView(root, ctx) {
     h("p.muted", null, tr("conflict.target"), ": ", target),
     note,
     actions);
+    if (draft.amending && !locked) showAmend();
+    return card;
   }
 
   /* ---------- Blocks ---------- */
@@ -445,7 +473,7 @@ export function createSpecsView(root, ctx) {
         revisions.length
           ? h("ol.revisions", null, revisions.map((revision) => h("li", { "data-version": revision.version },
             h("div.revision-head", null, h("strong", null, `v${revision.version}`), h("span", null, revision.author), ctx.timeEl(revision.createdAt)),
-            revision.note && h("p", null, revisionNote(revision.note)),
+            revision.note && h("p", null, revisionNote(revision.note, revision.version)),
             h("details", null, h("summary", null, tr("history.blocks")), renderSnapshot(revision.snapshot)))))
           : ctx.empty(tr("history.empty"), tr("history.emptyHint")),
       ],
@@ -461,11 +489,10 @@ export function createSpecsView(root, ctx) {
   async function syncLive() {
     await refresh();
     if (!detail) return;
-    const shown = detail;
-    const next = await fetchDetail(shown.spec.id);
-    if (detail !== shown || wantedId !== shown.spec.id) return;
+    const { take, next, error } = await fetchDetail(detail.spec.id);
+    if (error || !take()) return;
     // Never replace a field under the cursor; offer the newer version instead.
-    if (isEditing()) staleBar.hidden = fingerprint(next) === fingerprint(shown);
+    if (isEditing()) staleBar.hidden = fingerprint(next) === fingerprint(detail);
     else render(next); // without another wait, in which an edit could start and be lost
   }
 

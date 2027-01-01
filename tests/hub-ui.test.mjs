@@ -8,7 +8,6 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { once } from "node:events";
-import { spawnSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createTempDir } from "../scripts/lib/tmp-cleanup.mjs";
@@ -25,48 +24,13 @@ const XSS = `<img src=x onerror="window.__xss=1"><script>window.__xss=1</script>
 
 /* ---------- 정적 검사 ---------- */
 
-test("정적 자산: 모두 있고 800줄 이하이며 구문이 맞다", () => {
-  const files = fs.readdirSync(UI, { recursive: true }).map((name) => name.replaceAll("\\", "/")).filter((name) => name !== "locales");
-  assert.deepEqual(files.sort(), [...ASSETS].sort());
-  for (const name of ASSETS) assert.ok(read(name).split("\n").length <= 800, name);
-  for (const name of SCRIPTS) {
-    const run = spawnSync(process.execPath, ["--input-type=module", "--check"], { input: read(name), encoding: "utf8" });
-    assert.equal(run.status, 0, `${name}\n${run.stderr}`);
-  }
-});
-
-test("정적 자산: 외부 주소와 HTML 문자열 삽입이 없다", () => {
-  for (const name of ASSETS) {
-    const text = read(name);
-    assert.equal(text.match(/(?:https?:)?\/\/[\w-]+\.[\w.-]+|@import|\burl\(/)?.[0], undefined, `${name}: 외부 자원`);
-    assert.equal(text.match(/\.(?:innerHTML|outerHTML|srcdoc)\b|insertAdjacentHTML|document\.write|DOMParser|createContextualFragment|\beval\(|new Function/)?.[0], undefined, `${name}: 비안전 삽입`);
-  }
-  const html = read("index.html");
-  assert.match(html, /<meta name="dotskills-token" content="__DOTSKILLS_TOKEN__">/);
-  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)|\son\w+=|\sstyle=/i, "인라인 스크립트·스타일은 CSP 가 막는다");
-  const served = new Set(["/assets/styles.css", ...SCRIPTS.map((name) => `/assets/${name}`)]);
-  for (const [, url] of html.matchAll(/(?:src|href)="(\/[^"]+)"/g)) assert.ok(served.has(url), url);
-  const frames = read("artifacts.js").match(/h\("iframe"[^)]*/g);
-  assert.equal(frames.length, 1);
-  assert.match(frames[0], /sandbox: "allow-scripts", referrerpolicy: "no-referrer"/);
-});
-
-test("이벤트 종류: 서버가 내는 종류를 화면이 모두 듣는다", () => {
-  const hub = path.dirname(path.dirname(UI + "x"));
-  const kinds = fs.readdirSync(hub).filter((name) => name.endsWith(".rs"))
-    .flatMap((name) => [...fs.readFileSync(path.join(hub, name), "utf8").matchAll(/"((?:spec|issue|claim|stamp|artifact|constraint|conflict|linear)\.[a-z]+|checkpoint)"/g)].map((match) => match[1]));
-  const heard = new Set(read("app.js").match(/const EVENT_KINDS = \[([^\]]+)\]/)[1].match(/[a-z.]+/g));
-  assert.ok(kinds.length > 15);
-  assert.deepEqual([...new Set(kinds)].filter((kind) => !heard.has(kind)), []);
-});
-
+test("정적 자산: 화면 파일은 모의 서버가 내주는 목록과 같다", () => assert.deepEqual(fs.readdirSync(UI, { recursive: true }).map((name) => name.replaceAll("\\", "/")).filter((name) => name !== "locales").sort(), [...ASSETS].sort()));
 /* ---------- 모의 서버: 계약에 없는 키를 보내면 400 으로 거절한다 ---------- */
 
 const MOCKUP = `<!doctype html><meta charset="utf-8"><title>Mockup</title><style>
 body{margin:0;font:16px system-ui;color:#17303a;background:#f2f7f6}header{padding:28px 48px;background:#0f4c4a;color:#fff;font-size:22px;font-weight:600}
 main{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px;padding:36px 48px}section{padding:24px;border-radius:12px;background:#fff}b{display:block;font-size:34px}
-</style><header>Release readiness</header><main><section>Checks passed<b>18 of 20</b></section><section>Open reviews<b>3</b></section><section>Blocked work<b>1</b></section></main>
-<p id="probe" style="padding:0 48px"></p><script>
+</style><header>Release readiness</header><main><section>Checks passed<b>18 of 20</b></section><section>Open reviews<b>3</b></section><section>Blocked work<b>1</b></section></main><p id="probe" style="padding:0 48px"></p><script>
 let result = "isolated"; try { parent.__xss = 1; result = "escaped"; } catch {}
 // 프레임 크기는 스크립트보다 늦게 정해질 수 있고, 그때 resize 가 오지 않기도 한다.
 const timer = setInterval(() => { if (!innerWidth) return; clearInterval(timer); document.getElementById("probe").textContent = "Frame is " + result + " at " + innerWidth + "px"; parent.postMessage({ probe: result, width: innerWidth, origin: String(self.origin) }, "*"); }, 20);
@@ -677,6 +641,46 @@ scenario("언어 바꾸기", async ({ t, page, visit, expectedRefusals }) => {
     assert.equal(await page.evaluate(() => document.getElementById("hub-lang-select").value), "ko", "고른 언어를 기억한다");
   });
 });
+
+scenario("실시간 갱신과 초안", async ({ t, hub, page, visit, spec }) => {
+  const draft = hub.db.specs.find((row) => row.title === "Card on file");
+  const card = (id, part) => `.conflict-card[data-conflict="${id}"] ${part}`;
+  const changed = () => hub.emit("spec.updated", { specId: spec.id });
+  const value = (selector) => page.evaluate((s) => document.querySelector(s)?.value, selector);
+  const shows = async (selector, text) => { await page.see(selector); await until(async () => (await value(selector)) === text, text); };
+
+  await t.test("충돌 해소 초안: 포커스를 뗀 뒤의 갱신과 화면 이동에도 남고, 취소하면 버린다", async () => {
+    await page.fill(card("CONF-1", "input"), "Half-typed rationale");
+    await page.evaluate(() => document.activeElement.blur());
+    hub.db.specs[0].title = "After blur"; changed(); await shows(".spec-title", "After blur");
+    assert.equal(await value(card("CONF-1", "input")), "Half-typed rationale");
+    const press = (text) => page.click(card("CONF-2", "button"), text);
+    await visit(`#/specs/${draft.id}`);
+    await press("Amend Proposal"); await page.fill(card("CONF-2", "textarea"), "Half-typed amendment");
+    await visit(`#/specs/${spec.id}`);
+    await shows(card("CONF-1", "input"), "Half-typed rationale");
+    await visit(`#/specs/${draft.id}`);
+    await shows(card("CONF-2", "textarea"), "Half-typed amendment");
+    await press("Cancel"); await press("Amend Proposal");
+    assert.equal(await value(card("CONF-2", "textarea")), draft.northStar);
+    await press("Cancel"); await visit(`#/specs/${spec.id}`); await shows(".spec-title", "After blur");
+  });
+  await t.test("겹친 상세 응답(붙잡았다 놓기): 늦게 보낸 요청의 응답이 도착 순서와 상관없이 남는다", async () => {
+    await page.evaluate((url) => {
+      const real = window.fetch; window.__held = [];
+      window.fetch = async (input, init) => { const response = await real(input, init); if (input === url) await new Promise((done) => window.__held.push(done)); return response; };
+    }, `/api/specs/${spec.id}`);
+    const held = async (title, count, ask = changed) => { hub.db.specs[0].title = title; await ask(); await until(() => page.evaluate((n) => window.__held.length === n, count), title); };
+    const release = async (index) => { await page.evaluate((i) => window.__held[i](), index); await sleep(200); };
+    await held("First", 1); await held("Second", 2);
+    await release(0); await release(1);
+    assert.equal(await value(".spec-title"), "Second", "먼저 그린 응답이 새 응답을 버리지 않는다");
+    await visit("#/board"); await held("Third", 3, () => visit(`#/specs/${spec.id}`));
+    await held("Fourth", 4);
+    await release(3); await release(2);
+    assert.equal(await value(".spec-title"), "Fourth", "늦게 온 옛 응답은 버린다");
+  });
+}, { readOnly: true });
 
 /** 서버가 영어로 적는 말. 사람이 쓴 글은 시험 자료에 이 말을 쓰지 않는다. */
 const BOILERPLATE = /(?<!_)contradicts|overlaps|owned by|cannot|needs a|claims released|changed files|only in|Constraint added|->/;
