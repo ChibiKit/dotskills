@@ -1,5 +1,7 @@
 //! Claude·Codex 설정과 스킬을 적용하는 흐름의 통합 시험. 새 시험 파일은 이 폴더에 두고 아래에 `mod` 로 적는다. 파일마다 크레이트를 만들지 않는다.
 
+#[path = "../common/scratch.rs"]
+mod scratch;
 mod apply_codex_common;
 #[path = "../apply_common/mod.rs"]
 mod apply_common;

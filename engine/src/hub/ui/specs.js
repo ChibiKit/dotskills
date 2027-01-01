@@ -21,6 +21,11 @@ const fingerprint = ({ spec, nodes, conflicts }) => JSON.stringify([
   conflicts.map((conflict) => [conflict.id, conflict.status]),
 ]);
 
+/** The browser keeps only \n in a text field, so a stored text is compared with the field this way. */
+const inField = (text) => text.replace(/\r\n?/g, "\n");
+/** When each block was last changed. The server compares it with the block it has now. */
+const stampsOf = (nodes) => Object.fromEntries(nodes.map((node) => [node.id, node.updatedAt]));
+
 export function createSpecsView(root, ctx) {
   const { h, api, pick, seg, attempt } = ctx;
   let specs = [];
@@ -38,10 +43,10 @@ export function createSpecsView(root, ctx) {
   const drafts = new Map();
   const heldTexts = new Map(); // spec id and field -> text that was not saved because the spec had changed somewhere else
   const writes = new Map(); // spec id -> its newest write, which the next one waits for
-  const bases = new Map(); // spec id -> the version the editor shows, which goes with every write as `baseVersion`
+  const bases = new Map(); // spec id -> what the editor shows, { version, nodes: block id -> `updatedAt` }, which goes with every write
   const edits = new Map(); // text field -> the number of its newest edit; equal texts are still different edits
   let editSeq = 0;
-  let texts = []; // the saved-in-place fields on the page: { key, el, isDirty, commit }
+  let texts = []; // the saved-in-place fields on the page: { key, el, isDirty, commit, drop }
   const addForms = new Map(); // node kind -> the open "add block" form of the spec on the page
 
   const listEl = h("ul.spec-list", { "aria-label": tr("specs.list") });
@@ -145,15 +150,15 @@ export function createSpecsView(root, ctx) {
     else render(next);
   }
 
-  /** What the editor shows is as new as `version`. While a write is on its way the version follows from the write, so a change that slipped in between is still refused. */
-  function showsVersion({ id, version }) {
-    if (!writes.has(id)) bases.set(id, version);
+  /** What the editor shows is as new as this answer. While a write is on its way the version follows from the write, so a change that slipped in between is still refused. */
+  function showsVersion({ spec, nodes }) {
+    if (!writes.has(spec.id)) bases.set(spec.id, { version: spec.version, nodes: stampsOf(nodes) });
   }
 
   function render(next) {
     if (detail?.spec.id !== next.spec.id) addForms.clear();
     detail = next;
-    showsVersion(next.spec);
+    showsVersion(next);
     renderList();
     renderEditor();
     renderRail();
@@ -161,7 +166,7 @@ export function createSpecsView(root, ctx) {
   }
 
   /** Reads the spec again after a change made here. The change is saved already, so a failed read is tried again instead of reported. */
-  async function reload(id = detail.spec.id) {
+  async function reload(id) {
     try {
       await Promise.all([load(id), refresh()]);
     } catch {
@@ -190,7 +195,7 @@ export function createSpecsView(root, ctx) {
   function hold(next) {
     pending = next;
     stale = fingerprint(next) !== fingerprint(detail);
-    if (!stale) showsVersion(next.spec);
+    if (!stale) showsVersion(next);
     Object.assign(detail, { revisions: next.revisions, linkedIssues: next.linkedIssues });
     detail.spec.version = next.spec.version;
     showVersion();
@@ -210,21 +215,22 @@ export function createSpecsView(root, ctx) {
     const { take, next, error } = await fetchDetail(id);
     if (!take()) return;
     if (error) throw error;
-    for (const field of texts) heldTexts.delete(field.key);
+    for (const field of texts) field.drop();
     render(next);
   }
 
-  /** The person read the notice and chose their own text, so it goes on top of the version the notice was about. */
+  /** The person read the notice and chose their own text, so it goes on top of the version the notice was about. Another spec may be opened meanwhile. */
   async function saveHeld() {
-    if (pending) bases.set(pending.spec.id, Math.max(bases.get(pending.spec.id), pending.spec.version));
+    const { id } = detail.spec;
+    if (pending && pending.spec.version >= bases.get(id).version) bases.set(id, { version: pending.spec.version, nodes: stampsOf(pending.nodes) });
     let refused = false;
     for (const field of texts.filter((item) => item.isDirty())) if (!await field.commit()) refused = true;
-    if (!refused) await reload();
+    if (!refused) await reload(id);
   }
 
   /* ---------- New spec: propose first, so a near-duplicate is revised instead of copied ---------- */
 
-  function newSpec() {
+  const newSpec = () => ctx.openOnce(() => {
     const create = ctx.creation();
     ctx.formDialog({
       title: tr("action.newSpec"),
@@ -241,7 +247,7 @@ export function createSpecsView(root, ctx) {
         else openCompare(proposal, result);
       },
     });
-  }
+  });
 
   const specTitle = (id) => specs.find((spec) => spec.id === id)?.title ?? id;
 
@@ -262,7 +268,7 @@ export function createSpecsView(root, ctx) {
       render(next);
       dialog.close();
       ctx.go("specs", specId);
-      openRevise(proposal);
+      await openRevise(proposal);
     };
     const problemLine = ctx.errorLine();
     const once = ctx.exclusive(problemLine);
@@ -288,39 +294,56 @@ export function createSpecsView(root, ctx) {
 
   /**
    * Writes to one spec and its blocks reach the server one at a time, in the order they were made: a slow one cannot undo a newer one,
-   * and each names the version the one before it made. The server refuses it when somebody else made a version in between.
+   * and each names the version the one before it made. The server refuses it when somebody else changed something in between.
    */
-  async function patch(specId, address, field, value, more) {
-    const send = async () => {
-      const baseVersion = bases.get(specId);
-      const reply = await api("PATCH", address, { [field]: value, ...more, baseVersion });
-      // A write that names its version makes exactly the next one. A live read may have brought that one before this answer, so it is not counted again.
-      bases.set(specId, Math.max(bases.get(specId), baseVersion + 1));
-      return reply;
-    };
+  async function inTurn(specId, send) {
     const write = (writes.get(specId) ?? Promise.resolve()).then(send, send);
     writes.set(specId, write);
     const settleLane = () => { if (writes.get(specId) === write) writes.delete(specId); };
     try {
       const reply = await write;
       // A read sent before this answer may still hold the older value. The caller asks for a new one.
-      if (detail && detail.spec.id === wantedId) takenSeq = ++detailReqSeq;
+      if (detail?.spec.id === specId && wantedId === specId) takenSeq = ++detailReqSeq;
       return reply;
-    } catch (error) {
-      if (error.code !== "STALE_BRIEF") throw error;
-      settleLane();
-      await live.now(); // what was in the way arrives before the notice, so the bar can offer it at once
-      throw ctx.problem(tr("specs.stale"));
     } finally {
       settleLane();
       live.soon();
     }
   }
 
-  /** Saves in place, so the cursor stays where the person moved it. */
-  async function patchSpec(field, value) {
-    const { spec } = detail;
-    const reply = pick(await patch(spec.id, `/api/specs/${seg(spec.id)}`, field, value, { author: ctx.HUMAN }), "spec");
+  /** Waits for the writes already on their way, so that what is opened next starts from their result. */
+  const settled = (specId) => writes.get(specId)?.catch(() => {});
+
+  /** What a write names as seen. `ids` are the blocks it relies on; "all" is for an approval, which covers every block. */
+  const seen = ({ version, nodes }, ids) => ({ baseVersion: version, baseNodes: ids === "all" ? nodes : ids && Object.fromEntries(ids.map((id) => [id, nodes[id]])) });
+
+  /**
+   * A write that names its version makes exactly the next one. When a live read has already brought the editor further, the editor's base stays.
+   * `stamp` is the block as the server has it now.
+   */
+  function wrote(specId, { baseVersion }, stamp) {
+    const base = bases.get(specId);
+    if (base.version === baseVersion) bases.set(specId, { version: baseVersion + 1, nodes: { ...base.nodes, ...stamp } });
+  }
+
+  async function patch(specId, address, body, { ids, stamp } = {}) {
+    try {
+      return await inTurn(specId, async () => {
+        const base = seen(bases.get(specId), ids);
+        const reply = await api("PATCH", address, { ...body, ...base });
+        wrote(specId, base, stamp?.(reply));
+        return reply;
+      });
+    } catch (error) {
+      if (error.code !== "STALE_BRIEF") throw error;
+      await live.now(); // what was in the way arrives before the notice, so the bar can offer it at once
+      throw ctx.problem(tr("specs.stale"));
+    }
+  }
+
+  /** Saves in place, so the cursor stays where the person moved it. `spec` is the one the field was made for, not the one on the page now. */
+  async function patchSpec(spec, field, value) {
+    const reply = pick(await patch(spec.id, `/api/specs/${seg(spec.id)}`, { [field]: value, author: ctx.HUMAN }, { ids: value === "approved" && field === "status" ? "all" : undefined }), "spec");
     // Only what was sent: anything else in the reply is a change from somewhere else that the editor does not show yet.
     Object.assign(spec, { [field]: value, version: Math.max(spec.version, reply.version) });
     if (detail?.spec === spec) { showVersion(); recheck(); }
@@ -329,15 +352,19 @@ export function createSpecsView(root, ctx) {
   /**
    * A text control that saves when its value is committed. Text the server did not take stays in the field and brings up the bar.
    * While a newer version waits, it saves nothing by itself: the person chooses between the two in the bar.
+   * A field that still holds the text it was filled with is not an edit, even where `typed` would tidy that text.
    */
   function savedText(className, { key, value, label, required, save }) {
     let saved = value ?? ""; // what the server has
     let sent = saved; // the newest value on its way there
-    const typed = () => (required ? el.value.replace(/\s+/g, " ") : el.value).trim();
+    let dropped = false; // "Load latest" gave this text up, so nothing may bring it back
+    const typed = () => (required ? el.value.replace(/\s+/g, " ").trim() : el.value.trim() && el.value);
+    const holds = (text) => el.value === inField(text) || typed() === text;
+    const keep = (text) => { if (!dropped) heldTexts.set(key, text); };
     /** Answers whether the server has the text, or is still being sent it. */
     const commit = async () => {
       const next = typed();
-      if (next === sent) return true;
+      if (holds(sent)) return true;
       if (required && !next) { el.value = sent; return true; }
       sent = next;
       const edit = ++editSeq;
@@ -345,13 +372,13 @@ export function createSpecsView(root, ctx) {
       const taken = await attempt(() => save(next));
       if (taken) {
         saved = next;
-        if (typed() === saved) heldTexts.delete(key);
+        if (holds(saved)) heldTexts.delete(key);
       } else if (edits.get(key) === edit) { // an older refusal says nothing about what was sent after it
         sent = saved;
         // The page may have been drawn again, or show another spec, since the text was sent.
         const shown = texts.find((field) => field.key === key);
         if (shown && !shown.isDirty()) shown.el.value = el.value;
-        heldTexts.set(key, (shown?.el ?? el).value);
+        keep((shown?.el ?? el).value);
       }
       recheck();
       syncBar();
@@ -365,13 +392,14 @@ export function createSpecsView(root, ctx) {
         if (event.key === "Escape") { event.preventDefault(); el.value = sent; heldTexts.delete(key); syncBar(); el.blur(); }
       },
       onchange: () => {
+        if (dropped) return; // the browser reports the change when the field leaves the page
         if (staleBar.hidden) return commit();
-        if (typed() === sent) heldTexts.delete(key);
-        else heldTexts.set(key, el.value);
+        if (holds(sent)) heldTexts.delete(key);
+        else keep(el.value);
         syncBar();
       },
     });
-    texts.push({ key, el, commit, isDirty: () => typed() !== saved });
+    texts.push({ key, el, commit, isDirty: () => !holds(saved), drop: () => { dropped = true; heldTexts.delete(key); } });
     return el;
   }
 
@@ -389,14 +417,14 @@ export function createSpecsView(root, ctx) {
         h("div.segmented", { role: "group", "aria-label": tr("specs.status") }, SPEC_STATUSES.map((status) => {
           const blocked = status === "approved" && spec.status !== "approved" && open.length > 0;
           return h("button", { type: "button", "data-key": `status:${status}`, "aria-pressed": String(status === spec.status), disabled: blocked, title: blocked ? tr("conflict.resolveFirst") : undefined,
-            onclick: () => status !== spec.status && attempt(async () => { await patchSpec("status", status); await reload(); }) }, label("specStatus", status));
+            onclick: () => status !== spec.status && attempt(async () => { await patchSpec(spec, "status", status); await reload(spec.id); }) }, label("specStatus", status));
         })),
         h("button.btn.history", { type: "button", onclick: openHistory }, tr("specs.history", { version: spec.version })),
         h("button.btn", { type: "button", onclick: () => openRevise() }, tr("specs.revise")),
         h("button.btn.btn-primary", { type: "button", onclick: generateIssues }, tr("specs.generate"))),
-      savedText("spec-title", { key: `${spec.id}:title`, value: spec.title, label: tr("specs.title"), required: true, save: (title) => patchSpec("title", title) }),
+      savedText("spec-title", { key: `${spec.id}:title`, value: spec.title, label: tr("specs.title"), required: true, save: (title) => patchSpec(spec, "title", title) }),
       h("div.north-star", null, h("span.north-star-label", null, tr("field.northStar")),
-        savedText("north-star-text", { key: `${spec.id}:northStar`, value: spec.northStar, label: tr("field.northStar"), save: (northStar) => patchSpec("northStar", northStar) })),
+        savedText("north-star-text", { key: `${spec.id}:northStar`, value: spec.northStar, label: tr("field.northStar"), save: (northStar) => patchSpec(spec, "northStar", northStar) })),
       renderConflicts(open, incoming, conflicts.filter((conflict) => !isOpen(conflict))),
       KINDS.map((group) => renderGroup(group, nodes.filter((node) => node.kind === group.kind).sort((a, b) => a.position - b.position))));
     editor.parentElement.scrollTop = scroll;
@@ -418,6 +446,7 @@ export function createSpecsView(root, ctx) {
   }
 
   function renderConflict(conflict) {
+    const specId = detail.spec.id;
     // A rule attached to an issue has no spec to open.
     const target = conflict.targetSpecId
       ? h("a", { href: `#/specs/${seg(conflict.targetSpecId)}` }, specTitle(conflict.targetSpecId))
@@ -471,7 +500,7 @@ export function createSpecsView(root, ctx) {
         await api("POST", `/api/conflicts/${seg(conflict.id)}/resolve`, { action, note: note.value.trim(), amendedText: action === "amend" ? amended.value.trim() : undefined });
         drafts.delete(conflict.id);
         ctx.toast(tr("conflict.done"));
-        await reload();
+        await reload(specId);
       });
       sending = false;
     }
@@ -497,6 +526,7 @@ export function createSpecsView(root, ctx) {
     const fillSlot = (content) => editor.querySelector(`[data-kind="${group.kind}"] .add-slot`).replaceChildren(content);
     const openForm = () => {
       const specId = detail.spec.id;
+      const create = ctx.creation();
       const close = () => {
         if (addForms.get(group.kind) !== form) return; // another spec is on the page now
         addForms.delete(group.kind);
@@ -511,9 +541,9 @@ export function createSpecsView(root, ctx) {
           ...(group.locks ? [{ name: "lock", label: tr("node.editing"), type: "select", half: true, options: [{ value: "yes", label: tr("node.lockForever") }, { value: "", label: tr("node.keepEditable") }], value: "yes" }] : []),
         ],
         onSubmit: async ({ lock, body = "", ...values }) => {
-          await api("POST", `/api/specs/${seg(specId)}/nodes`, { kind: group.kind, body, ...values, immutable: lock === "yes", createdBy: ctx.HUMAN });
+          await create(`/api/specs/${seg(specId)}/nodes`, { kind: group.kind, body, ...values, immutable: lock === "yes", createdBy: ctx.HUMAN });
           close();
-          if (detail?.spec.id === specId) await reload();
+          if (detail?.spec.id === specId) await reload(specId);
         },
       });
       form.querySelector(".form-actions").prepend(h("button.btn", { type: "button", onclick: close }, tr("action.cancel")));
@@ -528,14 +558,14 @@ export function createSpecsView(root, ctx) {
   function renderNode(node) {
     const specId = detail.spec.id;
     const save = async (field, value) => {
-      await patch(specId, `/api/nodes/${seg(node.id)}`, field, value);
+      await patch(specId, `/api/nodes/${seg(node.id)}`, { [field]: value }, { ids: [node.id], stamp: (reply) => ({ [node.id]: reply.updatedAt }) });
       node[field] = value;
     };
     const readOnly = node.immutable || node.superseded;
     const check = node.kind === "AcceptanceCheck" && h("input.check", {
       type: "checkbox", "data-key": `${node.id}:check`, checked: node.checked, disabled: readOnly, "aria-label": tr("node.checkPassed", { title: node.title }),
       onchange: async ({ target }) => {
-        if (await attempt(() => save("checked", target.checked))) await attempt(reload);
+        if (await attempt(() => save("checked", target.checked))) await reload(specId);
         else target.checked = node.checked;
       },
     });
@@ -555,30 +585,57 @@ export function createSpecsView(root, ctx) {
           target.value = target.dataset.priority = node.priority;
         } },
       NODE_PRIORITIES.map((priority) => h("option", { value: priority, selected: priority === node.priority }, label("nodePriority", priority)))),
-      h("button.btn.btn-icon.btn-quiet.node-delete", { type: "button", "aria-label": tr("node.deleteNamed", { title: node.title }), onclick: () => confirmDelete(node) }, "✕"));
+      h("button.btn.btn-icon.btn-quiet.node-delete", { type: "button", "aria-label": tr("node.deleteNamed", { title: node.title }), onclick: () => confirmDelete(specId, node) }, "✕"));
   }
 
-  function confirmDelete(node) {
+  /** Deletes the block only as the dialog shows it. When somebody else changed it meanwhile, the dialog shows the new text and asks again. */
+  function confirmDelete(specId, node) {
     const problemLine = ctx.errorLine();
     const once = ctx.exclusive(problemLine);
+    const question = h("div.delete-question");
+    let asked;
+    const ask = (next) => {
+      asked = { title: next.title, body: next.body };
+      ctx.setChildren(question, h("p", null, asked.title), asked.body && h("p.muted.node-body", null, asked.body));
+    };
+    ask(node);
+    let base = Promise.resolve(settled(specId)).then(() => seen(bases.get(specId), [node.id]));
+    const remove = async (tries = 3) => {
+      const named = await base;
+      try {
+        await inTurn(specId, () => api("DELETE", `/api/nodes/${seg(node.id)}`, named));
+        wrote(specId, named);
+      } catch (error) {
+        if (error.code !== "STALE_BRIEF") throw error;
+        const { spec, nodes } = await api("GET", `/api/specs/${seg(specId)}`);
+        const now = nodes.find((item) => item.id === node.id);
+        if (!now) return; // somebody else deleted it
+        base = seen({ version: spec.version, nodes: stampsOf(nodes) }, [node.id]);
+        const same = now.title === asked.title && now.body === asked.body;
+        if (same && tries > 1) return remove(tries - 1); // the change was in another place
+        ask(now);
+        throw ctx.problem(tr("specs.stale"));
+      }
+    };
     const dialog = ctx.openDialog({
       title: tr("node.deleteTitle"),
-      content: [h("p", null, node.title), problemLine, h("div.form-actions", null,
+      content: [question, problemLine, h("div.form-actions", null,
         h("button.btn", { type: "button", onclick: () => dialog.close() }, tr("action.cancel")),
         h("button.btn.btn-danger", { type: "button", onclick: () => once(async () => {
-          await api("DELETE", `/api/nodes/${seg(node.id)}`);
+          await remove();
           dialog.close();
-          await reload();
+          await reload(specId);
         }) }, tr("action.delete")))],
     });
   }
 
   async function generateIssues({ currentTarget: button }) {
+    const { id } = detail.spec;
     button.disabled = true;
     await attempt(async () => {
-      const { created } = await api("POST", `/api/specs/${seg(detail.spec.id)}/generate-issues`, {});
+      const { created } = await api("POST", `/api/specs/${seg(id)}/generate-issues`, {});
       ctx.toast(created.length > 0 ? trn("specs.generated", created.length) : tr("specs.allGenerated"));
-      await reload();
+      await reload(id);
     });
     button.disabled = false;
   }
@@ -600,12 +657,21 @@ export function createSpecsView(root, ctx) {
 
   /* ---------- Revisions: record what a discussion changed, and why ---------- */
 
-  function openRevise(proposal = {}) {
-    const { spec, nodes } = detail;
+  /**
+   * The revision goes on top of the spec as it was when the dialog opened. When somebody else changed it meanwhile, the draft stays, the newer text is named,
+   * and sending again is the person's own choice. Fields nobody touched follow the newer spec.
+   */
+  const openRevise = (proposal = {}) => ctx.openOnce(async () => {
+    await settled(detail.spec.id);
+    const { nodes } = detail;
+    let spec = { ...detail.spec };
+    let base = bases.get(spec.id);
+    const create = ctx.creation();
+    const submitText = () => tr("revise.submit", { version: base.version + 1 });
     const editable = nodes.filter((node) => !node.immutable && !node.superseded);
     ctx.formDialog({
       title: tr("revise.title", { title: spec.title }),
-      submitLabel: tr("revise.submit", { version: spec.version + 1 }),
+      submitLabel: submitText(),
       fields: [
         { name: "note", label: tr("revise.note"), type: "textarea", rows: 2, required: true },
         { name: "title", label: tr("field.title"), required: true, value: proposal.title ?? spec.title },
@@ -615,20 +681,37 @@ export function createSpecsView(root, ctx) {
         { name: "addKind", label: tr("revise.kind"), type: "select", half: true, options: KINDS.map(({ kind }) => ({ value: kind, label: label("nodeKind", kind) })), value: "Requirement" },
         { name: "addTitles", label: tr("revise.blocks"), type: "lines", half: true, hint: tr("revise.blocksHint") },
       ],
-      onSubmit: async ({ note, title, northStar, nodeId, nodeTitle, addKind, addTitles }) => {
+      onSubmit: async ({ note, title, northStar, nodeId, nodeTitle, addKind, addTitles }, form) => {
         if (Boolean(nodeId) !== Boolean(nodeTitle)) throw ctx.problem(tr("revise.incomplete"));
-        await api("POST", `/api/specs/${seg(spec.id)}/revise`, {
-          note, author: ctx.HUMAN,
-          title: title === spec.title ? undefined : title,
-          northStar: northStar === spec.northStar ? undefined : northStar,
-          updateNodes: nodeId ? [{ id: nodeId, title: nodeTitle }] : undefined,
-          addNodes: addTitles?.map((text) => ({ kind: addKind, title: text, body: "" })),
-        });
+        const draft = { title, northStar };
+        const edited = (name) => draft[name].trim() !== spec[name].trim();
+        try {
+          await inTurn(spec.id, () => create(`/api/specs/${seg(spec.id)}/revise`, {
+            note, author: ctx.HUMAN,
+            title: edited("title") ? title : undefined,
+            northStar: edited("northStar") ? northStar : undefined,
+            updateNodes: nodeId ? [{ id: nodeId, title: nodeTitle }] : undefined,
+            addNodes: addTitles?.map((text) => ({ kind: addKind, title: text, body: "" })),
+            ...seen(base, nodeId ? [nodeId] : undefined),
+          }));
+        } catch (error) {
+          if (error.code !== "STALE_BRIEF") throw error;
+          const next = await api("GET", `/api/specs/${seg(spec.id)}`);
+          const block = next.nodes.find((node) => node.id === nodeId);
+          const changes = [["title", tr("field.title")], ["northStar", tr("field.northStar")]].filter(([name]) => next.spec[name] !== spec[name])
+            .map(([name, text]) => () => `${text()}: ${next.spec[name]}`);
+          if (block && block.updatedAt !== base.nodes[nodeId]) changes.push(() => `${tr("revise.block")()}: ${block.title}`);
+          for (const name of Object.keys(draft)) if (!edited(name)) form.elements[name].value = next.spec[name];
+          spec = next.spec;
+          base = { version: spec.version, nodes: stampsOf(next.nodes) };
+          ctx.setChildren(form.querySelector("[type=submit]"), submitText());
+          throw ctx.problem(changes.length ? tr("issue.boundaryMoved", { changes: () => changes.map((text) => text()).join("; ") }) : tr("specs.stale"));
+        }
         ctx.toast(tr("revise.done"));
         if (wantedId === spec.id) await reload(spec.id);
       },
     });
-  }
+  });
 
   function renderSnapshot(snapshot) {
     let value = snapshot;

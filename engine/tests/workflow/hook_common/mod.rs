@@ -102,6 +102,9 @@ impl Sandbox {
         feed(command, input)
     }
 
+    /// 결과를 견주는 시험에 준다. 엔진은 2초 안에 답하지 못하면 JS 로 넘기는데, PC 가 바쁘면 그것을 견주게 된다.
+    pub const PATIENT: &[(&str, &str)] = &[("DOTSKILLS_HOOK_TIMEOUT_MS", "60000")];
+
     /// 낸 글 그대로와, 어느 길로 갔는지(`pass`, `native`, `js`).
     pub fn text_with(&self, host: &str, event: &str, input: &Value, set: &[(&str, &str)]) -> (String, String) {
         let folder = matches!((host, event), ("claude" | "codex", "SessionStart"));
@@ -109,6 +112,8 @@ impl Sandbox {
         let out = self.raw(host, event, &target, input.to_string().as_bytes(), set);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(0), "{stderr}");
+        // JS 로 넘어간 까닭이 시험의 출력에 남는다.
+        eprint!("{}", stderr.lines().filter(|line| line.contains("JS 훅으로 넘깁니다")).map(|line| format!("{line}: {input}\n")).collect::<String>());
         let path = stderr.lines().rev().find_map(|line| line.strip_prefix("dotskills hook: ")?.split(' ').next().map(str::to_owned));
         (String::from_utf8(out.stdout).unwrap(), path.unwrap_or_default())
     }

@@ -208,6 +208,16 @@ CREATE TRIGGER IF NOT EXISTS nodes_trigram_delete AFTER DELETE ON nodes BEGIN
 END;
 "#;
 
+/// 만들기 요청의 답(`replay`). 더하기만 하는 표라 판을 올리지 않고 열 때마다 확인한다. 옛 엔진은 이 표를 모른 채 그대로 쓴다.
+const IDEMPOTENCY: &str = "
+CREATE TABLE IF NOT EXISTS idempotency (
+  key TEXT PRIMARY KEY,
+  request TEXT NOT NULL,            -- SHA-256 of the path and the body
+  answer_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+";
+
 /// 이미 있던 명세와 살아 있는 노드를 새 색인에 채운다. 원본 표는 읽기만 한다.
 const BACKFILL_TRIGRAM: &str = "
 DELETE FROM hub_fts_trigram;
@@ -223,6 +233,7 @@ pub fn initialize(conn: &mut Connection) -> HubResult<()> {
     if version(conn)?.as_deref() != Some(SCHEMA_VERSION) {
         upgrade(conn)?;
     }
+    conn.execute_batch(IDEMPOTENCY)?;
     add_superseded_by(conn)
 }
 

@@ -1,4 +1,5 @@
 //! 요청 읽기: 머리를 형식 있는 값으로 바꾼다. 연결·시간·권한은 `server` 가 본다.
+use super::base::SeenNodes;
 use super::server::{bad, ApiResult};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -82,20 +83,36 @@ impl Request {
         self.json_without("briefHash", |value| value.as_str().map(str::to_owned).ok_or_else(|| bad("briefHash must be a string")))
     }
 
-    /// 명세의 어느 판을 보고 고친 요청인지(`baseVersion`)를 떼어 내고 나머지를 읽는다.
-    pub fn json_with_base<T: DeserializeOwned>(&self) -> ApiResult<(T, Option<i64>)> {
-        self.json_without("baseVersion", |value| {
+    /// 명세의 어느 판(`baseVersion`)과 어느 노드(`baseNodes`, ID 마다 `updatedAt`)를 보고 고친 요청인지를 떼어 내고 나머지를 읽는다.
+    pub fn json_with_base<T: DeserializeOwned>(&self) -> ApiResult<(T, Option<(i64, Option<SeenNodes>)>)> {
+        let mut body: Map<String, Value> = self.json()?;
+        let version = take(&mut body, "baseVersion", |value| {
             value.as_i64().filter(|version| *version >= 1).ok_or_else(|| bad("baseVersion must be a positive integer"))
-        })
+        })?;
+        let nodes = take(&mut body, "baseNodes", |value| {
+            let seen = value.as_object().and_then(|nodes| nodes.iter().map(|(id, at)| Some((id.parse().ok()?, at.as_str()?.to_owned()))).collect());
+            seen.ok_or_else(|| bad("baseNodes must map node ids to their updatedAt"))
+        })?;
+        match (version, nodes) {
+            (None, Some(_)) => Err(bad("baseNodes goes with baseVersion")),
+            (version, nodes) => Ok((rest(body)?, version.map(|version| (version, nodes)))),
+        }
     }
 
-    /// 없거나 `null` 인 필드는 보내지 않은 것이다.
     fn json_without<T: DeserializeOwned, F>(&self, field: &str, read: impl FnOnce(&Value) -> ApiResult<F>) -> ApiResult<(T, Option<F>)> {
         let mut body: Map<String, Value> = self.json()?;
-        let found = body.remove(field).filter(|value| !value.is_null()).as_ref().map(read).transpose()?;
-        let rest = serde_json::from_value(body.into()).map_err(|error| bad(format!("invalid JSON body: {error}")))?;
-        Ok((rest, found))
+        let found = take(&mut body, field, read)?;
+        Ok((rest(body)?, found))
     }
+}
+
+/// 없거나 `null` 인 필드는 보내지 않은 것이다.
+fn take<F>(body: &mut Map<String, Value>, field: &str, read: impl FnOnce(&Value) -> ApiResult<F>) -> ApiResult<Option<F>> {
+    body.remove(field).filter(|value| !value.is_null()).as_ref().map(read).transpose()
+}
+
+fn rest<T: DeserializeOwned>(body: Map<String, Value>) -> ApiResult<T> {
+    serde_json::from_value(body.into()).map_err(|error| bad(format!("invalid JSON body: {error}")))
 }
 
 /// 머리를 다 읽지 못했거나 잘못된 요청에도 답해야 하므로 받은 바이트에서 바로 본다.

@@ -247,18 +247,34 @@ function control(field) {
   }
 }
 
+/** Runs `action` with every control of the form locked, because what is typed after the values were read would be lost. */
+async function locked(form, action) {
+  const controls = [...form.querySelectorAll("input:enabled, textarea:enabled, select:enabled, button:enabled")];
+  const back = keepFocus();
+  for (const el of controls) el.disabled = true;
+  try {
+    await action();
+  } finally {
+    for (const el of controls) el.disabled = false;
+    if (document.activeElement === document.body) back();
+  }
+}
+
 /**
  * Builds a form from a field list. `onSubmit` gets the values by name; optional fields left empty are omitted
  * unless the field sets `keepEmpty` (used when editing, where clearing a field is a change).
+ * A field nobody touched gives back its own value: the browser changes line breaks and `trim` changes the rest.
  */
 function buildForm({ fields, submitLabel, onSubmit }) {
   const controls = new Map(fields.map((field) => [field, control(field)]));
+  const filled = new Map(fields.map((field) => [field, controls.get(field).value]));
+  const typed = (field, el) => (field.type === "file" ? el.files[0] : field.type === "lines" ? toLines(el.value) : el.value.trim());
   const error = errorLine();
   const submit = h("button.btn.btn-primary", { type: "submit" }, submitLabel);
   const read = () => {
     const values = {};
     for (const [field, el] of controls) {
-      const value = field.type === "file" ? el.files[0] : field.type === "lines" ? toLines(el.value) : el.value.trim();
+      const value = field.value && el.value === filled.get(field) ? field.value : typed(field, el);
       const isEmpty = !value || value.length === 0;
       if (!isEmpty || field.keepEmpty) values[field.name] = value;
     }
@@ -269,17 +285,14 @@ function buildForm({ fields, submitLabel, onSubmit }) {
       event.preventDefault();
       if (submit.disabled) return;
       error.hidden = true;
-      submit.disabled = true;
       try {
         const values = read();
         // The browser accepts a required field that holds only spaces.
         const blank = fields.find((field) => field.required && !(field.name in values));
         if (blank) throw problem(label("errorDetail", "empty_field", { field: blank.label }));
-        await onSubmit(values, form);
+        await locked(form, () => onSubmit(values, form));
       } catch (failure) {
         showFailure(error, failure);
-      } finally {
-        submit.disabled = false;
       }
     },
   },
@@ -307,10 +320,19 @@ function openDialog({ title, content, wide = false }) {
   return dialog;
 }
 
+let opening = false;
+
+/** For a dialog that reads something before it opens: a second press during the read, or behind the open dialog, does nothing. */
+async function openOnce(open) {
+  if (opening || document.querySelector("dialog[open]")) return;
+  opening = true;
+  try { await open(); } finally { opening = false; }
+}
+
 function formDialog({ title, onSubmit, ...form }) {
   const dialog = openDialog({
     title,
-    content: buildForm({ ...form, onSubmit: async (values) => { await onSubmit(values); dialog.close(); } }),
+    content: buildForm({ ...form, onSubmit: async (values, el) => { await onSubmit(values, el); dialog.close(); } }),
   });
   dialog.querySelector("input, textarea, select")?.focus();
 }
@@ -389,10 +411,10 @@ const boundaryFields = (issue = {}, keepEmpty = false) => [
   { name: "reads", label: tr("issue.reads"), type: "lines", value: issue.reads, keepEmpty, half: true, hint: tr("issue.readsHint") },
   { name: "needs", label: tr("issue.needs"), type: "lines", value: issue.needs, keepEmpty, half: true, hint: tr("issue.needsHint") },
   { name: "fails", label: tr("issue.fails"), type: "lines", value: issue.fails, keepEmpty, half: true, hint: tr("issue.failsHint") },
-  { name: "verifyCmd", label: tr("issue.verify"), value: issue.verifyCmd, keepEmpty },
+  { name: "verifyCmd", label: tr("issue.verify"), type: "textarea", rows: 2, value: issue.verifyCmd, keepEmpty },
 ];
 
-const newIssue = () => attempt(async () => {
+const newIssue = () => attempt(() => openOnce(async () => {
   const [specs, parents] = await Promise.all([specOptions(tr("option.noSpec")), issueOptions(tr("option.noParent"))]);
   const create = creation();
   formDialog({
@@ -415,7 +437,7 @@ const newIssue = () => attempt(async () => {
       go("board", issue.id);
     },
   });
-});
+}));
 
 /* ---------- Router: #/<view>/<id> ---------- */
 
@@ -673,7 +695,7 @@ async function changeLanguage() {
 
 const ctx = {
   HUMAN, h, setChildren, redraw, keepFocus, empty, retryButton, supersededPill, api, creation, pick, seg, go, attempt, toast, problem, errorText, errorLine, exclusive, copyText,
-  buildForm, formDialog, openDialog, openDrawer, closeDrawer, boundaryFields, checkNeeds, specOptions, issueOptions, newIssue,
+  buildForm, formDialog, openDialog, openOnce, openDrawer, closeDrawer, boundaryFields, checkNeeds, specOptions, issueOptions, newIssue,
   timeEl, formatBytes, statusLabel, statusBadge, refresher,
   recentEvents: () => live.recent,
 };

@@ -8,7 +8,7 @@ import http from "node:http";
 import path from "node:path";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
-import { isBlockedPort, layoutProblems, openBrowser } from "./chrome.mjs";
+import { isBlockedPort, layoutProblems, openBrowser, until } from "./chrome.mjs";
 
 export const UI = fileURLToPath(new URL("../../engine/src/hub/ui/", import.meta.url));
 export const LOCALES = ["en", "ko", "ja", "zh-CN", "zh-TW", "es", "fr", "de"];
@@ -32,8 +32,8 @@ const timer = setInterval(() => { if (!innerWidth) return; clearInterval(timer);
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 const BODY_KEYS = {
-  "POST propose": "title northStar nodes createdBy forceNew", "PATCH spec": "title northStar status author note baseVersion", "POST nodes": "kind title body priority checked immutable createdBy",
-  "POST revise": "title northStar note author addNodes updateNodes", "PATCH node": "title body priority checked baseVersion", "POST resolve": "action note amendedText", "POST generate": "",
+  "POST propose": "title northStar nodes createdBy forceNew", "PATCH spec": "title northStar status author note baseVersion baseNodes", "POST nodes": "kind title body priority checked immutable createdBy",
+  "POST revise": "title northStar note author addNodes updateNodes baseVersion baseNodes", "PATCH node": "title body priority checked baseVersion baseNodes", "DELETE node": "baseVersion baseNodes", "POST resolve": "action note amendedText", "POST generate": "",
   "POST issue": "title goal specId parentId priority assignee owns reads needs fails verifyCmd", "PATCH issue": "title goal status priority assignee owns reads needs fails verifyCmd briefHash",
   "POST claims": "agent patterns mode", "DELETE claims": "agent", "POST constraints": "title body createdBy", "POST artifact": "issueId specId title mimeType contentBase64 createdBy",
   "PUT guardrails": "mode blockPythonExec allowPaths baseVersion",
@@ -103,10 +103,16 @@ export function createHub() {
   const saveVersion = (specId, author, note, nodeEdited) => { const spec = find("specs", specId); spec.version += 1; return addRevision(spec, author, note, 0, nodeEdited); };
   /** 서버처럼 화면이 고치는 세 값에서 정해진다. */
   const guardrailsView = () => { const { mode, blockPythonExec, allowPaths } = db.guardrails; return { ...db.guardrails, version: crypto.createHash("sha256").update(JSON.stringify([mode, blockPythonExec, allowPaths])).digest("hex") }; };
-  const checkVersion = (specId, seen) => {
+  /** base.rs 처럼 판과, `ids` 의 블록이 읽은 그대로인지 본다. "all" 은 승인이며, 더해지거나 지워진 블록도 안 된다. */
+  const checkBase = (specId, { baseVersion, baseNodes }, ids) => {
     const { version } = find("specs", specId);
-    if (seen !== undefined && seen !== version) throw new Refusal(409, "STALE_BRIEF", `the spec is now at version ${version}; read it again before saving`, { currentVersion: version });
+    const nodes = db.nodes.filter((row) => row.specId === specId);
+    const current = (key) => baseNodes[key] !== undefined && baseNodes[key] === nodes.find((row) => row.id === key)?.updatedAt;
+    const same = !baseNodes || (ids === "all" ? nodes.length === Object.keys(baseNodes).length && nodes.every((row) => current(row.id)) : ids.every(current));
+    if (baseVersion !== undefined && (baseVersion !== version || !same)) throw new Refusal(409, "STALE_BRIEF", `the spec is now at version ${version}; read it again before saving`, { currentVersion: version });
   };
+  /** 서버처럼 고칠 때마다 `updatedAt` 이 반드시 커진다. */
+  const editNode = (node, change) => Object.assign(node, change, { updatedAt: new Date(Math.max(Date.now(), Date.parse(node.updatedAt) + 1)).toISOString() });
   /** 서버처럼 이슈의 내용·상태·소유권·규칙이 바뀌면 달라진다. */
   const hashOf = ({ updatedAt, ...issue }) => crypto.createHash("sha256").update(JSON.stringify([issue,
     db.nodes.filter((row) => row.issueId === issue.id && !row.superseded).map(({ id: key, title, body }) => [key, title, body]),
@@ -130,8 +136,8 @@ export function createHub() {
       return { action: "created", spec, similar, conflicts: [] };
     }, "POST propose"],
     ["GET", /^\/api\/specs\/([^/]+)$/, ([key]) => ({ spec: specView(find("specs", key)), nodes: db.nodes.filter((row) => row.specId === key), revisions: db.revisions.filter((row) => row.specId === key), linkedIssues: db.issues.filter((row) => row.specId === key) })],
-    ["PATCH", /^\/api\/specs\/([^/]+)$/, ([key], { author, note, baseVersion, ...body }) => {
-      checkVersion(key, baseVersion);
+    ["PATCH", /^\/api\/specs\/([^/]+)$/, ([key], { author, note, baseVersion, baseNodes, ...body }) => {
+      checkBase(key, { baseVersion, baseNodes }, body.status === "approved" ? "all" : []);
       if (body.status === "approved" && openConflicts(key).length) throw new Refusal(409, "open_rule_conflict", "Open rule conflicts block approval.", { specId: key, conflictIds: openConflicts(key).map((row) => row.id) });
       const spec = Object.assign(find("specs", key), body);
       saveVersion(key, author, note ?? "");
@@ -146,9 +152,10 @@ export function createHub() {
     }, "POST nodes"],
     ["POST", /^\/api\/specs\/([^/]+)\/revise$/, ([key], body) => {
       if (!body.note) throw new Refusal(400, "invalid_input", "A revision needs a note.");
+      checkBase(key, body, (body.updateNodes ?? []).map((edit) => edit.id));
       const spec = find("specs", key);
       for (const field of ["title", "northStar"]) if (body[field]) spec[field] = body[field];
-      for (const { id: nodeId, ...change } of body.updateNodes ?? []) Object.assign(find("nodes", nodeId), change);
+      for (const { id: nodeId, ...change } of body.updateNodes ?? []) editNode(find("nodes", nodeId), change);
       for (const node of body.addNodes ?? []) addNode({ specId: key, ...node });
       const revision = saveVersion(key, body.author, body.note);
       emit("spec.revised", { specId: key });
@@ -159,16 +166,23 @@ export function createHub() {
       const fresh = wanted.filter((row) => !db.issues.some((issue) => issue.title === row.title));
       return { created: fresh.map((row) => { const issue = addIssue({ specId: key, title: row.title, goal: row.body || row.title }); emit("issue.created", { issueId: issue.id, specId: key }); return issue; }), skipped: wanted.length - fresh.length };
     }, "POST generate"],
-    ["PATCH", /^\/api\/nodes\/([^/]+)$/, ([key], { baseVersion, ...body }) => {
+    ["PATCH", /^\/api\/nodes\/([^/]+)$/, ([key], { baseVersion, baseNodes, ...body }) => {
       const node = find("nodes", key);
-      checkVersion(node.specId, baseVersion);
+      checkBase(node.specId, { baseVersion, baseNodes }, [key]);
       if (node.immutable) throw new Refusal(409, "immutable_node", `${key} is immutable`, { nodeId: key });
-      Object.assign(node, body);
+      editNode(node, body);
       emit("spec.updated", { specId: node.specId });
       nodeEdited(node, "updated", baseVersion !== undefined);
       return node;
     }, "PATCH node"],
-    ["DELETE", /^\/api\/nodes\/([^/]+)$/, ([key]) => { const node = find("nodes", key); db.nodes = db.nodes.filter((row) => row !== node); emit("spec.updated", { specId: node.specId }); nodeEdited(node, "deleted"); return { deleted: key }; }],
+    ["DELETE", /^\/api\/nodes\/([^/]+)$/, ([key], body = {}) => {
+      const node = find("nodes", key);
+      checkBase(node.specId, body, [key]);
+      db.nodes = db.nodes.filter((row) => row !== node);
+      emit("spec.updated", { specId: node.specId });
+      nodeEdited(node, "deleted", body.baseVersion !== undefined);
+      return { deleted: key };
+    }, "DELETE node"],
     ["GET", /^\/api\/conflicts$/, (_, __, query) => db.conflicts.filter((row) => [row.sourceSpecId, row.targetSpecId].includes(query.get("specId")))],
     ["POST", /^\/api\/conflicts\/([^/]+)\/resolve$/, ([key], body) => {
       if (!["supersede", "keep-existing", "amend"].includes(body.action) || !body.note) throw new Refusal(400, "invalid_input", "Choose an action and explain it.");
@@ -298,7 +312,7 @@ export function createHub() {
         const extra = shape && Object.keys(body ?? {}).filter((key) => !BODY_KEYS[shape].split(" ").includes(key));
         if (extra?.length) throw new Refusal(400, "unknown_field", `${shape}: ${extra}`);
         const work = () => handle(match.slice(1).map(decodeURIComponent), body, url.searchParams);
-        const creates = method === "POST" && /^\/api\/(?:specs|specs\/propose|issues)$/.test(url.pathname);
+        const creates = method === "POST" && /^\/api\/(?:specs|specs\/propose|specs\/[^/]+\/(?:nodes|revise)|issues|artifacts)$/.test(url.pathname);
         return reply(200, { ok: true, data: creates ? replay(req.headers["idempotency-key"], `${url.pathname} ${Buffer.concat(chunks)}`, work) : work() });
       }
       throw new Refusal(404, "not_found", url.pathname);
@@ -375,6 +389,37 @@ const stopServer = (server) => new Promise((closed) => { server.close(closed); s
 export async function teardown(page, server) {
   try { await page?.close(); } finally { await stopServer(server); }
 }
+
+/** 다음 쓰기 하나를 서버에 닿기 전에 붙잡는다. 그 사이의 바깥 변경은 화면이 아직 모르는 변경이다. */
+export const delayNext = (page, method, url) => page.evaluate((m, u) => {
+  const real = window.fetch;
+  window.__release = undefined;
+  window.fetch = async (input, init) => {
+    if (init?.method === m && input === u) { window.fetch = real; await new Promise((done) => { window.__release = done; }); }
+    return real(input, init);
+  };
+}, method, url);
+export const release = async (page) => { await until(() => page.evaluate(() => Boolean(window.__release)), "붙잡은 쓰기"); await page.evaluate(() => window.__release()); };
+/** 다음 쓰기 하나는 서버가 바로 처리하지만 답은 `release` 할 때까지 오지 않는다. */
+export const holdAnswer = (page, method, url) => page.evaluate((m, u) => {
+  const real = window.fetch;
+  window.__release = undefined;
+  window.fetch = async (input, init) => {
+    const response = await real(input, init);
+    if (init?.method === m && input === u) { window.fetch = real; await new Promise((done) => { window.__release = done; }); }
+    return response;
+  };
+}, method, url);
+/** 다음 쓰기 하나는 서버가 처리하지만 답이 오는 길에 끊긴다. */
+export const loseAnswer = (page, method, url) => page.evaluate((m, u) => {
+  const real = window.fetch;
+  window.fetch = async (input, init) => {
+    const response = await real(input, init);
+    if (init?.method !== m || input !== u) return response;
+    window.fetch = real;
+    throw new TypeError("connection lost");
+  };
+}, method, url);
 
 /** 시나리오마다 서버와 Chrome 을 따로 띄워 함께 돌린다. 끝나면 토큰·주입·콘솔 오류를 똑같이 확인한다. */
 export const scenario = (name, run, { readOnly = false } = {}) => test(name, { timeout: 120_000 }, async (t) => {

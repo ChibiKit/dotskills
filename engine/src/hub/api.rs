@@ -2,9 +2,10 @@
 //! 상태 전이·증거·소유권·규칙 충돌은 명령줄과 같은 저장소가 판정한다.
 use super::{
     artifacts,
+    base::{Base, Relies, SeenNodes, Target},
     budget::BudgetRequest,
     intel::{ProposeSpec, Resolution, ResolveConflict, ReviseSpec},
-    replay::Replays,
+    replay::{Once, Ticket},
     reply::Response,
     request::{Method, Request},
     server::{bad, not_found, ApiError, ApiResult, ErrorKind, ARTIFACT_BODY_LIMIT},
@@ -12,7 +13,7 @@ use super::{
     store::*,
     types::*,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     path::PathBuf,
@@ -23,7 +24,6 @@ use std::{
 pub struct Hub {
     db_path: PathBuf,
     pub bus: EventBus,
-    replays: Replays,
     pub heartbeat: Duration,
     pub poll: Duration,
     started: Instant,
@@ -32,7 +32,7 @@ pub struct Hub {
 impl Hub {
     pub fn open(db_path: PathBuf, heartbeat: Duration, poll: Duration) -> HubResult<Self> {
         let _ = HubStore::open(&db_path)?;
-        Ok(Self { db_path, bus: EventBus::default(), replays: Replays::default(), heartbeat, poll, started: Instant::now() })
+        Ok(Self { db_path, bus: EventBus::default(), heartbeat, poll, started: Instant::now() })
     }
 
     /// 연결 하나는 스레드 하나가 쓰므로 요청마다 연다.
@@ -50,14 +50,37 @@ impl Hub {
         out
     }
 
-    /// 읽은 판에서 바뀌지 않았을 때만 쓴다.
+    /// 읽은 뒤로 바뀌지 않았을 때만 쓴다.
     fn write_at<T>(&self, base: Option<Base>, work: impl FnOnce(&mut HubStore) -> HubResult<T>) -> ApiResult<T> {
-        self.write(|store| store.at_version(base, work)).map_err(|error| match (base, error) {
-            (Some(_), HubError::StaleBrief { current }) => current.parse().map_or_else(|_| HubError::StaleBrief { current }.into(), ApiError::stale_version),
-            (_, error) => error.into(),
-        })
+        self.write(|store| store.at_version(base, work)).map_err(stale)
+    }
+
+    /// 만드는 요청. `Idempotency-Key` 가 같은 재전송에는 `base` 를 따지지 않고 처음의 답을 준다.
+    fn create<T: Serialize>(&self, request: &Request, base: Option<Base>, work: impl FnOnce(&mut HubStore) -> HubResult<T>) -> ApiResult<Response> {
+        let Some(ticket) = Ticket::of(request)? else { return Response::ok(self.write_at(base, work)?) };
+        match self.write(|store| store.once(&ticket, |store| store.at_version(base, work))).map_err(stale)? {
+            Once::Answer(answer) => Response::ok(answer),
+            Once::KeyTaken => Err(Ticket::taken()),
+        }
     }
 }
+
+/// 명세의 판이 어긋났으면 지금 판을 숫자로 알린다. 이슈의 `StaleBrief` 에는 해시가 들어 있어 그대로 둔다.
+fn stale(error: HubError) -> ApiError {
+    match error {
+        HubError::StaleBrief { current } => current.parse().map_or_else(|_| HubError::StaleBrief { current }.into(), ApiError::stale_version),
+        error => error.into(),
+    }
+}
+
+fn base(target: Target, seen: Option<(i64, Option<SeenNodes>)>) -> Option<Base> {
+    seen.map(|(version, nodes)| Base { target, version, nodes })
+}
+
+/// 본문에 `baseVersion` 과 `baseNodes` 만 받는 요청.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoFields {}
 
 /// 이름을 적지 않은 요청은 화면 앞의 사람이 보낸 것이다.
 const HUMAN: &str = "human";
@@ -120,24 +143,27 @@ pub fn route(hub: &Hub, request: &Request, path: &[&str]) -> ApiResult<Response>
         (Post, ["specs"]) => {
             let mut new: NewSpec = request.json()?;
             new.created_by = signed(new.created_by);
-            hub.replays.once(request, || Response::ok(hub.write(|store| store.create_spec(&new))?))
+            hub.create(request, None, |store| store.create_spec(&new))
         }
         (Post, ["specs", "propose"]) => {
             let mut new: ProposeSpec = request.json()?;
             new.created_by = signed(new.created_by);
-            hub.replays.once(request, || Response::ok(hub.write(|store| store.propose_spec(&new))?))
+            hub.create(request, None, |store| store.propose_spec(&new))
         }
         (Get, ["specs", spec]) => Response::ok(hub.store()?.spec_detail(id("spec", spec)?)?),
         (Patch, ["specs", spec]) => {
-            let (mut patch, base) = request.json_with_base::<SpecPatch>()?;
+            let (mut patch, seen) = request.json_with_base::<SpecPatch>()?;
             let spec = id("spec", spec)?;
             patch.author = signed(patch.author);
-            Response::ok(hub.write_at(base.map(|version| Base::Spec(spec, version)), |store| store.update_spec(spec, &patch))?)
+            let relies = if patch.status == Some(SpecStatus::Approved) { Relies::WholeSpec } else { Relies::TextOnly };
+            Response::ok(hub.write_at(base(Target::Spec(spec, relies), seen), |store| store.update_spec(spec, &patch))?)
         }
         (Post, ["specs", spec, "revise"]) => {
-            let (spec, mut change): (_, ReviseSpec) = (id("spec", spec)?, request.json()?);
+            let (mut change, seen) = request.json_with_base::<ReviseSpec>()?;
+            let spec = id("spec", spec)?;
             change.author = signed(change.author);
-            Response::ok(hub.write(|store| store.revise_spec(spec, &change))?)
+            let relies = Relies::Nodes(change.update_nodes.iter().map(|edit| edit.id).collect());
+            hub.create(request, base(Target::Spec(spec, relies), seen), |store| store.revise_spec(spec, &change))
         }
         (Post, ["specs", spec, "nodes"]) => {
             let (spec, mut node): (_, NewNode) = (id("spec", spec)?, request.json()?);
@@ -146,20 +172,21 @@ pub fn route(hub: &Hub, request: &Request, path: &[&str]) -> ApiResult<Response>
             }
             node.spec_id = Some(spec);
             node.created_by = signed(node.created_by);
-            Response::ok(hub.write(|store| store.add_node(&node))?)
+            hub.create(request, None, |store| store.add_node(&node))
         }
         (Post, ["specs", spec, "generate-issues"]) => {
             let spec = id("spec", spec)?;
             Response::ok(hub.write(|store| store.generate_issues(spec))?)
         }
         (Patch, ["nodes", node]) => {
-            let (patch, base) = request.json_with_base::<NodePatch>()?;
+            let (patch, seen) = request.json_with_base::<NodePatch>()?;
             let node = id("node", node)?;
-            Response::ok(hub.write_at(base.map(|version| Base::Node(node, version)), |store| store.update_node(node, &patch, HUMAN))?)
+            Response::ok(hub.write_at(base(Target::Node(node), seen), |store| store.update_node(node, &patch, HUMAN))?)
         }
         (Delete, ["nodes", node]) => {
+            let (NoFields {}, seen) = request.json_with_base()?;
             let node: NodeId = id("node", node)?;
-            hub.write(|store| store.delete_node(node, HUMAN))?;
+            hub.write_at(base(Target::Node(node), seen), |store| store.delete_node(node, HUMAN))?;
             Response::ok(json!({ "deleted": node }))
         }
 
@@ -180,7 +207,7 @@ pub fn route(hub: &Hub, request: &Request, path: &[&str]) -> ApiResult<Response>
         (Post, ["issues"]) => {
             let mut new: NewIssue = request.json()?;
             new.created_by = signed(new.created_by);
-            hub.replays.once(request, || Response::ok(hub.write(|store| store.create_issue(&new))?))
+            hub.create(request, None, |store| store.create_issue(&new))
         }
         (Get, ["issues", issue]) => Response::ok(hub.store()?.issue_detail(id("issue", issue)?)?),
         (Patch, ["issues", issue]) => {
@@ -226,7 +253,7 @@ pub fn route(hub: &Hub, request: &Request, path: &[&str]) -> ApiResult<Response>
         (Post, ["artifacts"]) => {
             let (mut meta, content) = artifacts::upload(request)?;
             meta.created_by = signed(meta.created_by);
-            Response::ok(hub.write(|store| store.save_artifact(&meta, &content))?)
+            hub.create(request, None, |store| store.save_artifact(&meta, &content))
         }
         (Get, ["artifacts", artifact, "raw"]) => artifacts::raw(hub, artifact),
         (Get, ["events"]) => sse::list(hub, request),

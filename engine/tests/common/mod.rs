@@ -44,6 +44,7 @@ pub fn sandbox(tag: &str) -> PathBuf {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ds01-{}-{}-{}", tag, std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("create sandbox");
+    crate::scratch::remove_later(&d);
     d
 }
 

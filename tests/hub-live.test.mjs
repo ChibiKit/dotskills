@@ -134,6 +134,7 @@ live("토큰: 없거나 틀리거나 다른 출처면 403, 맞으면 통과", as
 live("기획서: 비슷한 기획서 비교, 규칙 충돌로 막힌 승인, 해소 뒤 승인", async ({ hub, block, page, call, clean }) => {
   offlineSpec({ hub, block });
   await page.see(".spec-item[aria-current]", "Offline sync for notes");
+  await sixBlocks(page); // 화면에 아직 없는 블록은 승인되지 않는다
   await page.click(".editor-bar button", "approved");
   await page.see(".spec-item[aria-current] .spec-status", "approved");
   await page.click(".editor-bar button", "Generate Issues");
@@ -420,6 +421,8 @@ test("dotskills 명령이 엔진의 hub 로 이어진다", () => {
 
 /* ---------- 화면과 서버의 쓰기 계약 ---------- */
 
+const sixBlocks = (page) => until(async () => (await page.evaluate(() => document.querySelectorAll("textarea.node-title").length)) === 6, "블록 여섯 개");
+
 /** 다음 요청 하나를 서버에 닿기 전에 붙잡는다. */
 const delayNext = (page, method, url) => page.evaluate((m, u) => {
   const real = window.fetch;
@@ -447,7 +450,7 @@ live("D01: 기획서와 블록은 읽은 판에서만 저장되고, 어긋나면
   offlineSpec({ hub, block });
   const star = () => hub("spec", "show", "SPEC-1").spec;
   await page.see(".spec-item[aria-current]", "Offline sync for notes");
-  await until(async () => (await page.evaluate(() => document.querySelectorAll("textarea.node-title").length)) === 6, "블록 여섯 개");
+  await sixBlocks(page);
   const node = hub("spec", "show", "SPEC-1").nodes[0].id;
   const nodeTitle = `[data-key="${node}:title"]`;
   await delayNext(page, "PATCH", "/api/specs/SPEC-1");
@@ -562,5 +565,99 @@ live("D06·D18: 답을 잃은 만들기를 다시 보내도 하나만 생긴다"
   await page.see("dialog .similar");
   await twice("Force Create New", "/api/specs/propose");
   assert.equal(hub("spec", "list").length, 2);
+});
+
+live("U02·U03·U04·U10: 열어 둔 창과 승인은 그 사이 바뀐 글을 덮거나 지우지 않는다", async ({ hub, block, call, page }) => {
+  offlineSpec({ hub, block });
+  const shown = () => hub("spec", "show", "SPEC-1");
+  const titled = (id) => shown().nodes.find((row) => row.id === id)?.title;
+  await page.see(".spec-item[aria-current]", "Offline sync for notes");
+  await sixBlocks(page);
+  const [first, second] = shown().nodes.map((row) => row.id);
+  const field = `[data-key="${first}:title"]`;
+  /** 판을 모르는 예전 호출. 초안의 판은 오르지 않는다. */
+  const api = async (title) => { const before = shown().spec.version; assert.equal((await call("PATCH", `/api/nodes/${first}`, { title })).status, 200); assert.equal(shown().spec.version, before); };
+
+  await delayNext(page, "PATCH", `/api/nodes/${first}`);
+  await page.fill(field, "Browser wording");
+  await page.evaluate(() => document.activeElement.blur());
+  await until(() => page.evaluate(() => Boolean(window.__release)), "붙잡은 저장");
+  await api("API wording");
+  await release(page);
+  await page.see(".stale-bar span", "changed somewhere else");
+  assert.deepEqual([titled(first), await value(page, field)], ["API wording", "Browser wording"]);
+  await page.click(".stale-bar button", "Save my text");
+  await until(() => titled(first) === "Browser wording", "알림을 보고 고른 저장");
+  await until(() => page.evaluate(() => document.querySelector(".stale-bar").hidden), "알림 사라짐");
+
+  await page.click(`[data-node="${first}"] .node-delete`);
+  await page.see("dialog p", "Browser wording");
+  await api("Keep this wording");
+  await page.click("dialog .btn-danger");
+  await page.see("dialog p", "Keep this wording");
+  assert.equal(titled(first), "Keep this wording");
+  await page.click("dialog .btn-danger");
+  await noDialog(page);
+  assert.equal(titled(first), undefined);
+
+  await page.click(".editor-bar button", "Revise");
+  await page.fill('dialog [name="note"]', "My reason");
+  await page.fill('dialog [name="title"]', "My title");
+  hub("spec", "revise", "SPEC-1", "--note", "elsewhere", "--title", "Their title");
+  await page.click("dialog button[type=submit]");
+  await page.see("dialog .form-error", "Title: Their title");
+  assert.equal(shown().spec.title, "Their title");
+  await page.click("dialog button[type=submit]");
+  await noDialog(page);
+  assert.equal(shown().spec.title, "My title");
+
+  await until(async () => (await value(page, ".spec-title")) === "My title", "개정 반영");
+  await delayNext(page, "PATCH", "/api/specs/SPEC-1");
+  await page.click(".editor-bar button", "approved");
+  await until(() => page.evaluate(() => Boolean(window.__release)), "붙잡은 승인");
+  block("SPEC-1", "Requirement", "Nobody reviewed this", "x");
+  await release(page);
+  await page.see(".toast", "changed somewhere else");
+  assert.equal(shown().spec.status, "draft");
+  await until(() => page.evaluate(() => [...document.querySelectorAll("textarea.node-title")].some((el) => el.value === "Nobody reviewed this")), "새 블록");
+  await page.click(".editor-bar button", "approved");
+  await until(() => shown().spec.status === "approved", "보고 한 승인");
+  assert.equal(titled(second), "Queue edits on the device");
+}, { allow: [/409.*\/api\/(?:specs\/SPEC-1|nodes\/NODE-)/] });
+
+live("U09·U12: 답을 잃은 블록 추가·개정을 다시 보내도 하나만 남고, 같은 파일을 연 다른 서버도 첫 답을 준다", async ({ root, hub, page, url, token }) => {
+  hub("spec", "create", "--title", "Offline sync for notes", "--north-star", "Notes stay usable.");
+  const shown = () => hub("spec", "show", "SPEC-1");
+  await page.see(".spec-item[aria-current]", "Offline sync for notes");
+  const slot = '[data-kind="Goal"] .add-slot';
+  await page.click(`${slot} .add-node`);
+  await page.fill(`${slot} [name="title"]`, "Only one goal");
+  await loseAnswer(page, "POST", "/api/specs/SPEC-1/nodes");
+  await page.click(`${slot} [type=submit]`);
+  await page.see(`${slot} .form-error`);
+  await page.click(`${slot} [type=submit]`);
+  await until(() => page.evaluate((s) => !document.querySelector(s), `${slot} form`), "폼 닫힘");
+  assert.equal(shown().nodes.length, 1);
+
+  await page.click(".editor-bar button", "Revise");
+  await page.fill('dialog [name="note"]', "Only once");
+  await page.fill('dialog [name="addTitles"]', "From a revision");
+  await loseAnswer(page, "POST", "/api/specs/SPEC-1/revise");
+  await page.click("dialog button[type=submit]");
+  await page.see("dialog .form-error");
+  await page.click("dialog button[type=submit]");
+  await noDialog(page);
+  assert.deepEqual([shown().nodes.length, shown().spec.version], [2, 2]);
+
+  // 같은 파일을 연 다른 프로세스도 첫 답을 돌려준다.
+  const body = JSON.stringify({ title: "only-once.txt", mimeType: "text/plain", contentBase64: "b25l" });
+  const upload = async (to, secret) => (await (await fetch(new URL("/api/artifacts", to), { method: "POST", headers: { "Content-Type": "application/json", "X-Dotskills-Token": secret, "Idempotency-Key": "upload" }, body })).json()).data;
+  const first = await upload(url, token);
+  const other = await serve(root);
+  try {
+    const secret = (await (await fetch(other.url)).text()).match(/name="dotskills-token" content="([0-9a-f]{64})"/)[1];
+    assert.ok(first.id);
+    assert.deepEqual(await upload(other.url, secret), first);
+  } finally { await other.stop(); }
 });
 });

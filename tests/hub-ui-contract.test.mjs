@@ -6,44 +6,13 @@ import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileLimit } from "../engine/src/hub/ui/artifacts.js";
 import { findChrome, until } from "./support/chrome.mjs";
-import { scenario } from "./support/hub-mock.mjs";
+import { delayNext, holdAnswer, loseAnswer, release, scenario } from "./support/hub-mock.mjs";
 
 const value = (page, selector) => page.evaluate((s) => document.querySelector(s)?.value, selector);
 const count = (page, selector) => page.evaluate((s) => document.querySelectorAll(s).length, selector);
 const blur = (page) => page.evaluate(() => document.activeElement.blur());
 const settled = () => sleep(600); // 실시간 갱신의 대기(250ms)와 조회보다 길다
 const sentTo = (hub, method, path) => hub.requests.filter((item) => item.method === method && item.path === path);
-
-/** 다음 쓰기 하나를 서버에 닿기 전에 붙잡는다. 그 사이의 바깥 변경은 화면이 아직 모르는 변경이다. */
-const delayNext = (page, method, url) => page.evaluate((m, u) => {
-  const real = window.fetch;
-  window.__release = undefined;
-  window.fetch = async (input, init) => {
-    if (init?.method === m && input === u) { window.fetch = real; await new Promise((done) => { window.__release = done; }); }
-    return real(input, init);
-  };
-}, method, url);
-const release = async (page) => { await until(() => page.evaluate(() => Boolean(window.__release)), "붙잡은 쓰기"); await page.evaluate(() => window.__release()); };
-/** 다음 쓰기 하나는 서버가 바로 처리하지만 답은 `release` 할 때까지 오지 않는다. */
-const holdAnswer = (page, method, url) => page.evaluate((m, u) => {
-  const real = window.fetch;
-  window.__release = undefined;
-  window.fetch = async (input, init) => {
-    const response = await real(input, init);
-    if (init?.method === m && input === u) { window.fetch = real; await new Promise((done) => { window.__release = done; }); }
-    return response;
-  };
-}, method, url);
-/** 다음 쓰기 하나는 서버가 처리하지만 답이 오는 길에 끊긴다. */
-const loseAnswer = (page, method, url) => page.evaluate((m, u) => {
-  const real = window.fetch;
-  window.fetch = async (input, init) => {
-    const response = await real(input, init);
-    if (init?.method !== m || input !== u) return response;
-    window.fetch = real;
-    throw new TypeError("connection lost");
-  };
-}, method, url);
 
 test("B03: 서버가 알린 상한으로 계산하고, 없으면 20 MiB 로 계산한다", () => {
   const fields = { title: "a.txt" };

@@ -321,3 +321,68 @@ fn e07_one_project_id_with_two_names_is_refused_in_any_order() {
     let bare = json!({ "identifier": "I-3", "title": "Work", "projectId": "p" });
     assert_eq!(h.import(&json!([bare, first, issue("I-2", "First")]), true).unwrap()["projectsImported"], 1);
 }
+
+/// 같은 값을 달리 적었거나 `updatedAt` 만 바뀐 내보내기는 바뀌지 않은 내보내기와 똑같이 다룬다.
+#[test]
+fn l01_another_spelling_of_the_same_export_keeps_local_edits() {
+    let base = json!({
+        "identifier": 7, "title": "Work", "description": "Original", "state": "Todo", "projectId": 7, "projectName": "P",
+        "createdAt": "2026-03-01T09:00:00Z", "updatedAt": "2026-03-02T09:00:00Z", "comments": [{ "id": 1, "body": "c", "createdAt": "2026-03-01T10:00:00Z" }],
+    });
+    let with = |key: &str, value: Value| {
+        let mut next = base.clone();
+        next[key] = value;
+        next
+    };
+    for after in [
+        base.clone(), with("identifier", json!("7")), with("projectId", json!("7")), with("parentIdentifier", json!(null)),
+        with("createdAt", json!("2026-03-01T09:00:00.000Z")), with("createdAt", json!("2026-03-01T18:00:00+09:00")), with("updatedAt", json!("2026-05-05T09:00:00Z")),
+        with("comments", json!([{ "id": "1", "body": "c", "createdAt": "2026-03-01T10:00:00.000Z" }])),
+    ] {
+        for verify in [true, false] {
+            let h = Hub::init();
+            h.import(&json!([base]), true).unwrap();
+            h.db().execute("UPDATE issues SET title='Edited here', goal='Reviewed', status='InProgress'", []).unwrap();
+            let done = h.import(&json!([after]), verify);
+            if verify {
+                let found = differences(done);
+                assert!(["title", "goal", "status"].iter().all(|field| found.contains(&format!("issue 7 {field}"))), "{after}: {found}");
+            } else {
+                let report = done.unwrap();
+                let counts = ["issuesImported", "issuesUpdated", "projectsImported", "projectsUpdated", "commentsImported"].map(|key| report[key].clone());
+                assert_eq!(counts, [0, 0, 0, 0, 0].map(|n| json!(n)), "{after}");
+            }
+            let kept = h.ok("issue show HUB-1");
+            assert_eq!([&kept["title"], &kept["goal"], &kept["status"]], [&json!("Edited here"), &json!("Reviewed"), &json!("InProgress")], "{after}");
+        }
+    }
+    // 내용이 정말 바뀌면 전처럼 맞춘다.
+    let h = Hub::init();
+    h.import(&json!([base]), true).unwrap();
+    assert_eq!(h.import(&json!([with("title", json!("New"))]), true).unwrap()["issuesUpdated"], 1);
+    assert_eq!(h.ok("issue show HUB-1")["title"], "New");
+}
+
+/// 담당자를 생략한 내보내기가 사이에 끼어도, 마지막으로 적힌 담당자와 견준다.
+#[test]
+fn l02_an_export_without_assignees_does_not_reset_the_comparison() {
+    let (kim, omitted) = (json!({ "assignee": "Kim" }), json!({}));
+    for (last, want) in [(kim.clone(), "Lee"), (json!({ "assignee": "Park" }), "Park"), (json!({ "assignee": null }), "")] {
+        let h = Hub::init();
+        h.import(&one(kim.clone()), true).unwrap();
+        h.db().execute("UPDATE issues SET assignee='Lee'", []).unwrap();
+        for _ in 0..2 {
+            h.import(&one(omitted.clone()), true).unwrap();
+            assert_eq!(stored(&h, "T-1", "assignee").unwrap(), "Lee");
+        }
+        h.import(&one(last.clone()), false).unwrap();
+        assert_eq!(stored(&h, "T-1", "assignee").unwrap(), want, "{last}");
+    }
+    // 검증은 사이에 생략이 없을 때와 똑같이 차이를 알린다.
+    let h = Hub::init();
+    h.import(&one(kim.clone()), true).unwrap();
+    h.db().execute("UPDATE issues SET assignee='Lee'", []).unwrap();
+    h.import(&one(omitted), true).unwrap();
+    assert!(differences(h.import(&one(kim), true)).contains("issue T-1 assignee"));
+    assert_eq!(stored(&h, "T-1", "assignee").unwrap(), "Lee");
+}

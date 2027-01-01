@@ -1,4 +1,5 @@
 //! 허브의 값, 상태 전이, 소유권 경로. 데이터베이스에 접근하지 않는다.
+use super::glob;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
@@ -298,18 +299,21 @@ impl PathPattern {
     }
 
     /// 두 패턴이 같은 파일을 가리킬 수 있으면 참. 디렉터리는 그 아래 전부를 뜻한다.
-    /// 대소문자를 가리지 않는 파일 시스템이 있으므로 소문자로 견준다.
     pub fn overlaps(&self, other: &Self) -> bool {
-        let (a, b) = (self.0.to_lowercase(), other.0.to_lowercase());
-        let ((path_a, symbol_a), (path_b, symbol_b)) = (split_symbol(&a), split_symbol(&b));
+        self.overlaps_in(other, |_| false)
+    }
+
+    /// `is_dir` 는 저장소에 실제로 있는 디렉터리인지 답한다. `backend.api` 처럼 파일로 보이는 디렉터리를 가려낸다.
+    pub fn overlaps_in(&self, other: &Self, is_dir: impl Fn(&str) -> bool) -> bool {
+        let ((path_a, symbol_a), (path_b, symbol_b)) = (split_symbol(&self.0), split_symbol(&other.0));
         if let (Some(x), Some(y)) = (symbol_a, symbol_b) {
-            if x != y {
+            if x.to_lowercase() != y.to_lowercase() {
                 return false;
             }
         }
-        let a: Vec<&str> = path_a.split('/').collect();
-        let b: Vec<&str> = path_b.split('/').collect();
-        paths_overlap(&a, &b)
+        let is_file = |path: &str| glob::looks_like_file(path) && !is_dir(path);
+        let (a, b): (Vec<&str>, Vec<&str>) = (path_a.split('/').collect(), path_b.split('/').collect());
+        glob::paths_overlap((&a, is_file(path_a)), (&b, is_file(path_b)))
     }
 }
 
@@ -371,84 +375,6 @@ impl FromSql for PathPattern {
 
 fn split_symbol(text: &str) -> (&str, Option<&str>) {
     text.split_once("::").map_or((text, None), |(path, symbol)| (path, Some(symbol)))
-}
-
-/// `ok[i][j]` 는 a[i..] 와 b[j..] 가 겹치는지. 표로 풀어 `**` 가 많아도 시간이 폭발하지 않는다.
-fn paths_overlap(a: &[&str], b: &[&str]) -> bool {
-    // 한쪽이 먼저 끝나면 그쪽이 다른 쪽을 품은 디렉터리다.
-    let mut ok = vec![vec![true; b.len() + 1]; a.len() + 1];
-    for i in (0..a.len()).rev() {
-        for j in (0..b.len()).rev() {
-            let skip_a = || ok[i][j + 1] && !is_last_file(&b[j..]);
-            let skip_b = || ok[i + 1][j] && !is_last_file(&a[i..]);
-            ok[i][j] = match (a[i] == "**", b[j] == "**") {
-                (true, true) => ok[i + 1][j] || ok[i][j + 1],
-                (true, false) => ok[i + 1][j] || skip_a(),
-                (false, true) => ok[i][j + 1] || skip_b(),
-                (false, false) => ok[i + 1][j + 1] && segments_overlap(a[i], b[j]),
-            };
-        }
-    }
-    ok[0][0]
-}
-
-/// shortcut: 마지막 조각에 `.md` 같은 확장자가 있으면 파일로 보아 `**/*.rs` 와 `README.md` 를 겹치지 않게 한다.
-/// 확장자처럼 보이는 디렉터리를 글롭과 견줘야 하면 실제 파일 목록으로 판정하도록 바꾼다.
-fn is_last_file(rest: &[&str]) -> bool {
-    let [last] = rest else { return false };
-    last.rsplit_once('.').is_some_and(|(stem, ext)| {
-        !stem.is_empty()
-            && ext.starts_with(|c: char| c.is_ascii_alphabetic())
-            && ext.chars().all(|c| c.is_ascii_alphanumeric())
-    })
-}
-
-#[derive(Clone, Copy)]
-enum Glob {
-    Star,
-    Any,
-    Char(char),
-}
-
-/// `[..]` 는 한 글자, `{..}` 는 아무 글자열로 넓게 읽는다. 겹침을 놓치는 것보다 한 번 더 막는 쪽이 안전하다.
-fn glob_tokens(segment: &str) -> Vec<Glob> {
-    let mut tokens = Vec::new();
-    let mut rest = segment;
-    while let Some(c) = rest.chars().next() {
-        let (token, used) = match c {
-            '*' => (Glob::Star, 1),
-            '?' => (Glob::Any, 1),
-            '[' => rest.find(']').map_or((Glob::Char(c), 1), |end| (Glob::Any, end + 1)),
-            '{' => rest.rfind('}').map_or((Glob::Char(c), 1), |end| (Glob::Star, end + 1)),
-            c => (Glob::Char(c), c.len_utf8()),
-        };
-        tokens.push(token);
-        rest = &rest[used..];
-    }
-    tokens
-}
-
-fn segments_overlap(a: &str, b: &str) -> bool {
-    if a == b {
-        return true;
-    }
-    let (a, b) = (glob_tokens(a), glob_tokens(b));
-    let mut ok = vec![vec![false; b.len() + 1]; a.len() + 1];
-    for i in (0..=a.len()).rev() {
-        for j in (0..=b.len()).rev() {
-            ok[i][j] = match (a.get(i), b.get(j)) {
-                (None, None) => true,
-                (Some(Glob::Star), y) => ok[i + 1][j] || (y.is_some() && ok[i][j + 1]),
-                (x, Some(Glob::Star)) => ok[i][j + 1] || (x.is_some() && ok[i + 1][j]),
-                (Some(Glob::Char(x)), Some(Glob::Char(y))) => x == y && ok[i + 1][j + 1],
-                (Some(Glob::Any), Some(Glob::Any | Glob::Char(_))) | (Some(Glob::Char(_)), Some(Glob::Any)) => {
-                    ok[i + 1][j + 1]
-                }
-                (None, Some(Glob::Any | Glob::Char(_))) | (Some(Glob::Any | Glob::Char(_)), None) => false,
-            };
-        }
-    }
-    ok[0][0]
 }
 
 /// 노드 하나에 한 일.
