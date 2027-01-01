@@ -11,7 +11,7 @@ import { ROOT } from "./support/hook-sandbox.mjs";
 
 const PLUGIN = path.join(ROOT, "plugins", "decision-memory"), HOOKS = path.join(PLUGIN, "hooks", "hooks.json");
 const BASE = fs.mkdtempSync(path.join(os.tmpdir(), "dm-hosts-")), cwd = path.join(BASE, "work"), saved = { ...process.env };
-fs.mkdirSync(path.join(cwd, ".git"), { recursive: true });
+fs.mkdirSync(path.join(cwd, ".git"), { recursive: true }); fs.writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n");
 for (const name of ["DUALTRACK_CODEX", "BLIND_AUDIT_WORKER", "GROK_HOOK_EVENT"]) delete process.env[name];
 Object.assign(process.env, { DOTSKILLS_HOME: path.join(BASE, "dot"), DM_DB: path.join(BASE, "m.db"), DOTSKILLS_HOOK_BRIDGE: "1" });
 after(() => { for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name]; Object.assign(process.env, saved); fs.rmSync(BASE, { recursive: true, force: true }); });

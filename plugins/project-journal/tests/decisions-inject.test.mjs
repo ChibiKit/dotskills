@@ -35,7 +35,7 @@ function hook(file, input, extraEnv = {}) {
 }
 function project(withJournal = false) {
   const dir = path.join(mk(), "acmeapp");
-  fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(dir, ".git"), { recursive: true }); fs.writeFileSync(path.join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
   if (withJournal) fs.writeFileSync(path.join(dir, "CHECKLIST.md"), "# 체크리스트\n\n## 작업\n- [ ] A01 할 일 — mode: parallel\n");
   return dir;
 }

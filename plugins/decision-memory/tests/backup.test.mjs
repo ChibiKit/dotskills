@@ -2,7 +2,7 @@
 // dm3 계약: lib/backup.mjs + scripts/dm-backup.mjs — 결정 기억 DB 의 NAS 백업 사본(VACUUM INTO), 해시 검증, 보존 개수, 복원.
 // 이 과제는 dm1 저장소 코드에 의존하지 않는다: 시험이 node:sqlite 로 원본 DB 를 직접 만든다.
 // "NAS" 는 시험에서 임시 폴더(destDir)로 대신한다.
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,7 +16,10 @@ import { backupName } from "../lib/backup.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const LIB = pathToFileURL(path.resolve(here, "..", "lib", "backup.mjs")).href;
 const CLI = path.resolve(here, "..", "scripts", "dm-backup.mjs");
-const BASE = process.env.ACCEPT_TMP || os.tmpdir();
+const parent = process.env.ACCEPT_TMP || os.tmpdir();
+fs.mkdirSync(parent, { recursive: true });
+const BASE = fs.mkdtempSync(path.join(parent, "suite-"));
+after(() => fs.rmSync(BASE, { recursive: true, force: true, maxRetries: 5 }));
 const load = () => import(LIB);
 
 function mk() {

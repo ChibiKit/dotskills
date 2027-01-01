@@ -1,21 +1,25 @@
 #!/usr/bin/env node
 /** cli — dotskills 명령의 입구. 명령마다 commands/ 의 모듈 하나를 그때 불러온다. 여기에는 정적 import 를 두지 않아 --help 와 가벼운 명령이 설치기를 읽지 않는다. */
+const DOCTOR = "doctor     [--json] [--discover | --instructions]";
+const INSTRUCTIONS = `instructions  [--dry-run] [--only R1,R2]   전역 지시 파일의 정리를 미리 본다
+             --apply --only R1,R2 --plan HASH | --restore ID`;
 const USAGE = `dotskills <command>
 
   install    [--with a,b] [--without c] [--host claude] [--dry-run]
   map        index | query <keywords...> [--root DIR] [--db FILE] [--with-guide]
              check [--recursive] [--strict] [--root DIR]
-  hub        init | spec | issue | claim | stamp | artifact | brief | checkpoint [--root DIR]
+  hub        init | spec | issue | claim | stamp | artifact | brief | checkpoint | event | import-linear [--root DIR]
              serve [--port N] [--no-open]   이 PC 에서만 열리는 웹 화면을 띄운다
+             상세 옵션은 dotskills hub --help 참조
+  context, tmp-clean  네이티브 엔진 전용 (각 명령의 --help 참조)
   guide      init | check [--root DIR]
   eval-gate  [--base REF] [--head REF] [--dry-run] [--json]
   test-affected  [--base REF] [--head REF] [--root DIR] [--explain] [--json]
              고를 시험만 보여 준다. 확신할 수 없으면 전체를 고른다
   enable     <plugin>
   disable    <plugin>
-  doctor     [--json] [--discover] [--instructions]
-  instructions  [--dry-run] [--only R1,R2]   전역 지시 파일의 정리를 미리 본다
-             --apply --only R1,R2 --plan HASH | --restore ID
+  ${DOCTOR}
+  ${INSTRUCTIONS}
   uninstall  [--dry-run] [--purge-data]
   migrate    [--dry-run | --apply | --rollback <id>] [--json]
   hook-mode  [js | rust]   js 는 결정 훅을 곧바로 JS 다리로 되돌린다
@@ -42,6 +46,8 @@ if (!command || ["--help", "-h", "help"].includes(command)) console.log(USAGE);
 else if (command === "--version") {
   const { readFileSync } = await import("node:fs");
   console.log(`dotskills ${JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version}`);
+} else if (["doctor", "instructions"].includes(command) && rest.length === 1 && ["--help", "-h"].includes(rest[0])) {
+  console.log("dotskills " + (command === "doctor" ? DOCTOR : INSTRUCTIONS));
 } else if (!Object.hasOwn(COMMANDS, command)) {
   console.error(`알 수 없는 명령: ${command}\n\n${USAGE}`);
   process.exitCode = 2;

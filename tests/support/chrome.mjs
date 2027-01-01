@@ -67,7 +67,7 @@ async function removeProfile(profile) {
 }
 
 /** 끝내 달라고 했는지와 상관없이 정해진 시간 안에 프로세스를 끝내고 프로필을 지운다. */
-async function dispose({ child, port }, profile, graceMs = 0) {
+async function dispose({ child, port, scratch }, profile, graceMs = 0) {
   const running = child?.pid && child.exitCode === null && child.signalCode === null;
   try {
     if (!running) return;
@@ -79,25 +79,62 @@ async function dispose({ child, port }, profile, graceMs = 0) {
     await killTree(child, await helpers);
     await within(1000);
   } finally {
-    await removeProfile(profile);
+    try { await removeProfile(profile); } finally {
+      if (scratch) await fs.promises.rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+    }
   }
 }
 
 /** 시작하지 못하면 자식 프로세스와 프로필을 치우고 원래 오류를 던진다. 거부되는 포트를 받았으면 다시 띄운다. */
+// 파일 안에서 동시에 뜨는 브라우저 수를 제한한다. 여러 탭은 같은 브라우저를 쓴다.
+const maxBrowsers = Number(process.env.DOTSKILLS_TEST_BROWSERS);
+const limit = Number.isSafeInteger(maxBrowsers) && maxBrowsers > 0 ? maxBrowsers : 2;
+const waiting = [];
+let running = 0;
+
 export async function openBrowser(url) {
+  if (running >= limit) await new Promise(resolve => waiting.push(resolve));
+  else running++;
+  const release = () => {
+    if (waiting.length) waiting.shift()();
+    else running--;
+  };
+  try {
+    const page = await launch(url);
+    const close = page.close;
+    let closing;
+    page.close = () => closing ??= close().finally(release);
+    return page;
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+async function launch(url) {
   const profile = createTempDir("dotskills-hub-ui-");
   const started = {};
   try {
     return await start(url, profile, started);
   } catch (error) {
     await dispose(started, profile);
-    if (started.blocked) return openBrowser(url);
+    if (started.blocked) return launch(url);
+    if (started.stderr) error.message += "\n" + started.stderr;
     throw error;
   }
 }
 
 async function start(url, profile, started) {
-  const child = spawn(findChrome(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--window-size=1440,900", "about:blank"], { stdio: "ignore" });
+  const env = { ...process.env };
+  if (process.platform === "linux") {
+    // Chromium adds a 45-byte SingletonSocket suffix to TMPDIR (107 bytes usable).
+    const prefix = path.join(profile, "c-");
+    started.scratch = fs.mkdtempSync(Buffer.byteLength(prefix) + 6 <= 62 ? prefix : "/tmp/c-");
+    env.TMPDIR = env.TMP = env.TEMP = started.scratch;
+  }
+  const child = spawn(findChrome(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--window-size=1440,900", "about:blank"], { env, stdio: ["ignore", "ignore", "pipe"] });
+  started.stderr = "";
+  child.stderr.setEncoding("utf8").on("data", chunk => { started.stderr = (started.stderr + chunk).slice(-2048); });
   started.child = child;
   let failure;
   child.once("error", (error) => { failure = error; });
@@ -114,7 +151,7 @@ async function start(url, profile, started) {
   const tabs = () => fetch(`http://127.0.0.1:${port}/json`).then((response) => response.json(), () => []);
   const target = await until(async () => (await tabs()).find((item) => item.type === "page"), "Chrome 탭");
   const socket = new WebSocket(target.webSocketDebuggerUrl);
-  await once(socket, "open");
+  await once(socket, "open", { signal: AbortSignal.timeout(20_000) });
   const pending = new Map();
   const errors = [];
   let calls = 0;
@@ -137,7 +174,26 @@ async function start(url, profile, started) {
   for (const domain of ["Page", "Runtime", "Log"]) await send(`${domain}.enable`);
   await resize(1440, 900);
 
-  const see = (selector, text = "") => until(() => evaluate((s, t) => [...document.querySelectorAll(s)].some((el) => el.checkVisibility() && el.textContent.includes(t)), selector, text), `${selector} "${text}"`);
+  let connected = false;
+  async function see(selector, text = "") {
+    const startup = !connected && selector === "#live" && text === "Live";
+    const since = Date.now();
+    let state;
+    try {
+      const visible = await until(async () => {
+        state = await evaluate((s, t) => {
+          const elements = [...document.querySelectorAll(s)].filter(el => el.checkVisibility());
+          return elements.some(el => el.textContent.includes(t)) || elements[0]?.textContent.slice(0, 100) || null;
+        }, selector, text);
+        return state === true;
+      }, selector + " " + text, startup ? 30_000 : 8000);
+      if (startup) connected = true;
+      return visible;
+    } catch (error) {
+      if (startup) error.message += " (" + (Date.now() - since) + " ms, #live=" + state + ", " + errors.slice(-3).join(", ") + ")";
+      throw error;
+    }
+  }
   /** 실제 마우스로 누른다. 다른 요소에 가려 있으면 실패한다. 자리를 잰 뒤 실시간 갱신이 요소를 옮겨 눌리지 않았으면 다시 누른다. */
   async function click(selector, text = "", tries = 5) {
     await see(selector, text);

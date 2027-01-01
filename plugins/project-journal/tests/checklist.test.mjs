@@ -36,7 +36,7 @@ const FIXTURE = [
 
 function repo(text = FIXTURE) {
   const dir = fs.mkdtempSync(path.join(base, "pj-checklist-"));
-  fs.mkdirSync(path.join(dir, ".git"));
+  fs.mkdirSync(path.join(dir, ".git")); fs.writeFileSync(path.join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
   if (text !== null) fs.writeFileSync(path.join(dir, "CHECKLIST.md"), text);
   return dir;
 }

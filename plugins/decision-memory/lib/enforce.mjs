@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { gitCommonDir } from './project.mjs';
+import { gitCommonDir, repoRoot } from './project.mjs';
 
 export const enforceOptions = ['enforce', 'enforce-task', 'enforce-test', 'enforce-repo'];
 const slash = value => value.replaceAll('\\', '/');
@@ -17,14 +17,7 @@ function regularFile(cwd, value, option) {
 }
 
 function gitRoot(cwd) {
-  if (!gitCommonDir(cwd)) return null;
-  let dir = cwd;
-  while (!fs.existsSync(path.join(dir, '.git'))) {
-    const parent = path.dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
-  }
-  return dir;
+  return gitCommonDir(cwd) ? repoRoot(cwd) : null;
 }
 
 function inside(root, file) {

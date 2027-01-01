@@ -3,6 +3,12 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## Unreleased
+
+- Preserve decimal budget ratios, active claims and complete Unicode characters in session briefs.
+- Ignore empty Git markers and align the Node.js requirement with SQLite FTS5 support.
+- Add help for `instructions` and `doctor`. Clarify native commands, selection previews, hub output, approved specs and artifact backups.
+
 ## [2.0.1] - 2027-01-02
 
 **v2.0.1 keeps the v2.0.0 commands. The hub database is upgraded one way: once v2.0.1 has opened `hub.sqlite`, v2.0.0 refuses it.** See Compatibility.
@@ -39,7 +45,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Notes for releases b
 ### Changed
 - Upgrade the hub database from `schema_version` 1 to 2 in one transaction the first time it is opened, keeping your data.
 - `jev` checks every answer against its question. A missing answer, or one with the wrong type, choice or score, is no longer reported as a success. An option without its value, such as a bare `--timeout-ms`, is refused instead of ignored.
-- `hub import-linear` refuses an assignee without a readable name, an invalid date, and one project ID with two different names. Nothing from that file is saved.
+- `hub import-linear` refuses an assignee without a readable name, an invalid date, and conflicting names inferred from issues for a project ID missing from the official project list. Nothing from that file is saved.
 - Allow writing Python in folders without a project file above them. `py-guard` used to block it everywhere outside Python projects. Set `mode` to `always` to block it everywhere.
 
 ### Security
@@ -122,7 +128,7 @@ code 2. See Changed for details.
 ### Added
 
 **dotskills hub**
-- Keep specs, issues, file claims, review evidence and artifacts in one local SQLite database with `dotskills hub`. It uses WAL mode and FTS5, is part of the Rust engine and adds no Cargo dependency. `dotskills hub init` creates `.dotskills/hub.sqlite` in the project.
+- Keep specs, issues, file claims, review evidence and artifact metadata in SQLite with `dotskills hub`. The hub stores artifact files on disk in `.dotskills/hub-artifacts/`. It uses WAL mode and FTS5, is part of the Rust engine and adds no Cargo dependency. `dotskills hub init` creates `.dotskills/hub.sqlite` in the project.
 - Write specs as typed nodes: `Goal`, `Requirement`, `Invariant`, `AcceptanceCheck`, `NonGoal`, `Constraint` and `Decision`. Each revision needs a note and stores a full snapshot.
 - Find similar specs and contradicting rules offline with `hub spec propose`. A similar spec returns `SIMILAR_FOUND` and creates nothing unless you pass `--force-new`. A contradiction returns `CONFLICT_DETECTED` and keeps the proposal as a draft. Rules can be written in English, Korean, Japanese, Simplified or Traditional Chinese, Spanish, French or German. Add words for other languages or your own terms with `DOTSKILLS_HUB_FORBID_WORDS` and `DOTSKILLS_HUB_ALLOW_WORDS`, or in `hub.config.json`.
 - Refuse to approve a spec while it has an open rule conflict. `hub spec resolve-conflict` closes one with `supersede`, `keep-existing` or `amend`, and needs a note. `amend` rewrites the proposal with `--amended-text` and is refused if the new text still contradicts the rule. A replaced rule names what replaced it in `supersededBy`.

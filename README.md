@@ -100,7 +100,7 @@ Restart your agent and open a Git repository. The core plugins are ready.
 
 Add `~/.dotskills/bin` to your `PATH` to run every command as `dotskills <command>` from any folder. That
 program is the engine, so it is there only if Rust was available. Without Rust, run `npm link` in the clone.
-You get the same command without `context`, `tmp-clean` and the `map` search. Uninstalling keeps your decisions,
+The linked CLI supports `map check`. The native engine is required for `context`, `tmp-clean`, `hub`, `map index` and `map query`. Uninstalling keeps your decisions,
 journals and settings. How to uninstall, upgrades and per-OS notes are in
 [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started).
 
@@ -109,6 +109,7 @@ journals and settings. How to uninstall, upgrades and per-OS notes are in
 ```sh
 dotskills doctor --instructions          # read-only audit
 dotskills instructions                   # preview, changes nothing
+dotskills instructions --only <IDs>      # Run again if the IDs change. Use the new hash.
 dotskills instructions --apply --only <IDs> --plan <hash>
 dotskills instructions --restore <ID>
 ```
@@ -233,8 +234,9 @@ New in v2.0.0, together with the `jev` fallback that needs no API key. v2.0.0 is
 workflows. Two behaviors of the optional `jev` plugin change on purpose: a question with no backend available exits with code 0 instead
 of 3, and secret files such as `.env*` are refused with exit code 2. See the [changelog](CHANGELOG.md).
 
-`dotskills hub` is a local workspace for specs and issues, shared by you and your agents. Everything is stored in one
-SQLite database in your project, and there are two views of it:
+`dotskills hub` is a local workspace for specs and issues, shared by you and your agents.
+Specs, issues and the artifact list live in SQLite. Artifact files live in `.dotskills/hub-artifacts/`. For a full backup, stop the hub and copy both the database and this folder. There are two views.
+
 
 - **For people:** a web page with a spec editor, a board and an artifact gallery.
 - **For agents:** a short brief of the current task, cut to a token budget.
@@ -321,7 +323,7 @@ The web page is available in English, 한국어, 日本語, 简体中文, 繁體
 
 - `--owns`, `--reads`, `--needs` and `--fails` take comma-separated lists. In `--owns` and `--reads`, a comma inside braces belongs to the path, as in `src/{a,b}.rs`.
 - `--nodes-json` and `--add-node` take JSON or the path of a JSON file.
-- Results are JSON, except for `brief`. `--json` prints them on one line. Errors are JSON on stderr with a `code`, and the exit code is 1.
+- Results are JSON, except for `brief` and `serve`. `--json` prints them on one line. Errors are JSON on stderr with a `code`, and the exit code is 1.
 - An issue is `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done` or `Canceled`.
 - `import-linear` matches projects by their Linear ID and issues by their identifier. A repeated import updates the items that changed in the export and skips the rest. With `--verify` it compares the hub with the export, and saves nothing if they differ. It does not compare `updatedAt`, which also changes when you edit an issue in the hub.
 
@@ -353,15 +355,17 @@ brief_hash: <64 hex digits>
   budget. `truncated` and `dropped_sections` show what was left out. With `--strict-budget`, the command fails with `budget_too_small`
   instead. If the context window is unknown, the brief leaves out recent activity and still succeeds.
 - **Format.** `--format compact` is the default. `--format json` prints plain JSON.
-- **Stale work.** `brief_hash` changes when the issue, its spec, its rules or its owned paths change. Pass it to
-  `issue move` or `stamp` with `--brief-hash`. If the task has changed, the command fails with `STALE_BRIEF` and returns the new hash.
+- The host may shorten the CLI brief to fit its own limit.
+
+- **Stale work.** `brief_hash` changes when the issue, its progress, the content of the latest approved spec it references, applicable rules or its owned paths change. Pass it to
+  `issue move` or `stamp` with `--brief-hash`. If the task has changed, the command fails with `STALE_BRIEF` and returns the new hash. Draft edits use `baseVersion` for conflict detection.
 - **Automatic.** In Claude Code, the `project-journal` hooks load the brief at session start and after compaction.
   Set `DOTSKILLS_AGENT` to override the agent name or ID supplied by the host. Without either, the hub picks the most urgent issue in progress.
 - **Checkpoints.** To save the current state of an issue, run `dotskills hub checkpoint <issue-id> --auto`.
   Just before compaction, `PreCompact` saves a checkpoint for the current task in the existing `events` table.
   After compaction, the `[HUB-OVER-SUMMARY]` brief includes the latest checkpoint
   and a one-line reminder to record decisions or rule changes made only in chat.
-- **Cost.** If `.dotskills/hub.sqlite` is missing, each hub hook checks for that file once and exits without starting another process.
+- **Cost.** Each hook searches for `.dotskills/hub.sqlite` up to the Git root. If the file is missing, the hook skips the engine call for the brief or checkpoint.
   `DOTSKILLS_SKIP_HOOKS=1` disables all dotskills hooks, including both of these.
 
 ### Settings

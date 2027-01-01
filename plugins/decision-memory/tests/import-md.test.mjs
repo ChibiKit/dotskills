@@ -166,7 +166,7 @@ if (LIVE) test("실제 파일 연기 시험: 지정한 파일을 읽어 결정 �
 // ---- 배치(--route): scope 별로 대상 프로젝트 DB 를 고른다(검수 89) ----
 test("--route scope=<id|@저장소경로>: dry-run 이 대상 프로젝트·DB 파일·건수를 보여 주고, 실제 가져오기는 그 DB 로만 간다", () => {
   const base = mk();
-  const mkRepo = (name) => { const d = path.join(base, name); fs.mkdirSync(path.join(d, ".git"), { recursive: true }); return d; };
+  const mkRepo = (name) => { const d = path.join(base, name); fs.mkdirSync(path.join(d, ".git"), { recursive: true }); fs.writeFileSync(path.join(d, ".git", "HEAD"), "ref: refs/heads/main\n"); return d; };
   const rg = mkRepo("acmeapp"), rd = mkRepo("dotskills");
   const home = path.join(base, "home"); fs.mkdirSync(home);
   const md = fixtureFile();

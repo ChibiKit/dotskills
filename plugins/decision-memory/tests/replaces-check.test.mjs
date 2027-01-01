@@ -14,7 +14,7 @@ const CLI = fileURLToPath(new URL("../scripts/dm.mjs", import.meta.url));
 
 function fixture(checklist) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dm-replaces-")), db = path.join(cwd, "m.db");
-  fs.mkdirSync(path.join(cwd, ".git"));
+  fs.mkdirSync(path.join(cwd, ".git")); fs.writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n");
   fs.mkdirSync(path.join(cwd, "src"));
   const write = (text) => fs.writeFileSync(path.join(cwd, "CHECKLIST.md"), text);
   if (checklist) write(checklist);

@@ -18,7 +18,7 @@ const UUID = "0a1b2c3d-1111-4222-8333-444455556666";
 let n = 0;
 function box() {
   const base = path.join(BASE, String(++n)), state = path.join(base, "dot", "state"), cwd = path.join(base, "repo");
-  fs.mkdirSync(path.join(cwd, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(cwd, ".git"), { recursive: true }); fs.writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n");
   process.env.DOTSKILLS_HOME = path.join(base, "dot");
   delete process.env.DOTSKILLS_STATE_TTL_DAYS;
   const put = (file, days, root = state) => {

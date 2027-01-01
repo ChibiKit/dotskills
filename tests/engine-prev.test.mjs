@@ -2,7 +2,7 @@
 // dsrel2a 계약(dsrel2 에서 엔진 설치·복구 부분만 떼어 냄; 훅 쪽은 dsrel2b): 엔진 교체 중에도 훅이 판정할 수 있게 직전 엔진을 `bin/dotskills.prev[.exe]` 로 남기고, 엔진이 고장 났을 때의 복구를
 // 기록이 남는 명시적 명령(`node scripts/install.mjs --restore-prev-engine --reason "<글>"`)으로 한정한다. 몰래 끄는 우회는 만들지 않는다.
 // 규약은 `.dualtrack/dsrel2a/spec.md`. 이 파일은 구현자가 고칠 수 없다. 가짜 cargo(tests/fake-cargo.cjs)와 임시 HOME 만 쓴다.
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,15 +13,16 @@ import { hostlessEnv } from "../scripts/lib/hostless-env.mjs";
 import { fakeEngineEnv } from "./support/fake-engine.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const TMP = process.env.DOTSKILLS_TEST_TMP || os.tmpdir();
+const parent = process.env.DOTSKILLS_TEST_TMP || os.tmpdir();
+fs.mkdirSync(parent, { recursive: true });
+const TMP = fs.mkdtempSync(path.join(parent, "suite-"));
+after(() => fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5 }));
 const WIN = process.platform === "win32";
 const CUR = WIN ? "dotskills.exe" : "dotskills";
 const PREV = WIN ? "dotskills.prev.exe" : "dotskills.prev";
-fs.mkdirSync(TMP, { recursive: true });
 let n = 0;
 const freshHome = () => {
   const home = path.join(TMP, `prev-h-${process.pid}-${++n}`);
-  fs.rmSync(home, { recursive: true, force: true });
   for (const host of [".claude", ".codex"]) fs.mkdirSync(path.join(home, host), { recursive: true });
   return home;
 };

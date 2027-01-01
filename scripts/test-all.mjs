@@ -48,7 +48,7 @@ export function makePlan(root = REPO_ROOT, files = discover(root)) {
 }
 
 export function runTests(plan, { quiet = false } = {}) {
-  const runRoot = createTempDir(`dotskills-test-${process.pid}-`);
+  const runRoot = createTempDir("dotskills-test-");
   try {
     const env = hostlessEnv();
     delete env.NODE_TEST_CONTEXT;
@@ -73,7 +73,7 @@ export function runTests(plan, { quiet = false } = {}) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === SCRIPT) {
+if ((!process.env.NODE_TEST_CONTEXT || process.argv.includes("--list")) && process.argv[1] && path.resolve(process.argv[1]) === SCRIPT) {
   const plan = makePlan();
   console.log(`test-all: root=${plan.root} concurrency=${CONCURRENCY}`);
   if (process.argv.includes("--list")) {

@@ -14,7 +14,7 @@ const PLUGIN = fileURLToPath(new URL("..", import.meta.url));
 
 function fixture() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "dm-hooks-")), cwd = path.join(base, "repo"), dot = path.join(base, "dot");
-  fs.mkdirSync(path.join(cwd, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(cwd, ".git"), { recursive: true }); fs.writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n");
   const env = { ...process.env, DOTSKILLS_HOME: dot };
   for (const name of ["DM_DB", "DM_CLI", "DUALTRACK_CODEX", "BLIND_AUDIT_WORKER"]) delete env[name];
   const node = (args, input = "", extra = {}) => spawnSync(process.execPath, args, { cwd, env: { ...env, ...extra }, input, encoding: "utf8", timeout: 20000, windowsHide: true });
@@ -126,7 +126,7 @@ test("작업자와 자동 입력에는 아무 일도 하지 않는다", () => {
   assert.equal(session("SessionStart"), "");
   assert.equal(hook("pretool", { tool_name: "Edit", tool_input: {} }), null);
   const blind = path.join(base, "secreview-1");
-  fs.mkdirSync(path.join(blind, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(blind, ".git"), { recursive: true }); fs.writeFileSync(path.join(blind, ".git", "HEAD"), "ref: refs/heads/main\n");
   assert.equal(prompt("앞으로 배포서버 금지", { cwd: blind }), "");
 });
 

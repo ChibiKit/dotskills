@@ -18,7 +18,7 @@ after(() => {
 let n = 0;
 function fixture() {
   const base = path.join(BASE, String(++n)), cwd = path.join(base, "repo"), checklist = path.join(cwd, "CHECKLIST.md");
-  fs.mkdirSync(path.join(cwd, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(cwd, ".git"), { recursive: true }); fs.writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n");
   process.env.DOTSKILLS_HOME = path.join(base, "dot");
   const store = openStore(path.join(base, "d.db"));
   let looked = 0;

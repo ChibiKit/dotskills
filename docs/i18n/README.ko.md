@@ -101,7 +101,7 @@ Git 저장소를 열면 코어 플러그인을 바로 쓸 수 있습니다.
 
 `~/.dotskills/bin`을 `PATH`에 더하면 어느 폴더에서든 모든 명령을 `dotskills <command>`로 실행할 수 있습니다. 이 프로그램이
 엔진이라서 설치할 때 Rust가 있었던 경우에만 생깁니다. Rust가 없다면 클론한 폴더에서 `npm link`를 실행하십시오.
-`context`, `tmp-clean`, `map` 검색을 뺀 같은 명령을 쓸 수 있습니다. 제거해도 결정 기록, 저널, 설정은 남습니다.
+`context`, `tmp-clean`, `hub`, `map index`, `map query`에는 네이티브 엔진이 필요합니다. `map check`는 Rust 없이도 쓸 수 있습니다. 제거해도 결정 기록, 저널, 설정은 남습니다.
 제거 방법과 업그레이드, OS별 안내는
 [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started)에 있습니다.
 
@@ -110,6 +110,7 @@ Git 저장소를 열면 코어 플러그인을 바로 쓸 수 있습니다.
 ```sh
 dotskills doctor --instructions          # 읽기 전용 점검
 dotskills instructions                   # 미리 보기, 아무것도 바꾸지 않습니다
+dotskills instructions --only <IDs>      # ID가 바뀌면 다시 미리 보고 새 해시를 사용합니다.
 dotskills instructions --apply --only <IDs> --plan <hash>
 dotskills instructions --restore <ID>
 ```
@@ -227,8 +228,9 @@ API 키 없이도 동작하는 `jev` 폴백과 함께 v2.0.0에 추가됐습니�
 다만 선택 플러그인 `jev`의 동작 두 가지를 의도적으로 바꿨습니다. 질문에 답할 백엔드가 없으면 종료 코드 3 대신 0으로 끝나고, `.env*` 같은
 비밀 파일은 보내지 않고 종료 코드 2로 거부합니다. 자세한 내용은 [변경 기록](../../CHANGELOG.md)에 있습니다.
 
-`dotskills hub`는 사람과 에이전트가 함께 쓰는 로컬 작업 공간으로, 명세와 이슈를 관리합니다. 모든 내용은 프로젝트 안의 SQLite
-데이터베이스 하나에 저장되고, 보는 화면은 두 가지입니다.
+`dotskills hub`는 사람과 에이전트가 함께 쓰는 로컬 작업 공간으로, 명세와 이슈를 관리합니다.
+명세와 이슈, 산출물 목록은 SQLite에, 원본은 `.dotskills/hub-artifacts/`에 저장합니다. 전체를 백업하려면 허브를 종료한 뒤 DB와 이 폴더를 함께 복사하십시오. 화면은 두 가지입니다.
+
 
 - **사람용:** 명세 편집기, 보드, 산출물 갤러리가 있는 웹 페이지입니다.
 - **에이전트용:** 지금 맡은 일을 토큰 예산에 맞춰 줄인 짧은 브리프입니다.
@@ -315,7 +317,7 @@ dotskills hub serve --port 4317
 
 - `--owns`, `--reads`, `--needs`, `--fails`는 쉼표로 구분한 목록을 받습니다. `--owns`와 `--reads`에서 `src/{a,b}.rs`처럼 중괄호 안에 있는 쉼표는 경로의 일부로 봅니다.
 - `--nodes-json`과 `--add-node`는 JSON이나 JSON 파일 경로를 받습니다.
-- `brief`를 뺀 결과는 JSON입니다. `--json`을 주면 한 줄로 출력합니다. 오류는 `code`가 담긴 JSON으로 stderr에 나가고, 종료 코드는 1입니다.
+- `brief`와 `serve`를 뺀 결과는 JSON입니다. `--json`을 주면 한 줄로 출력합니다. 오류는 `code`가 담긴 JSON으로 stderr에 나가고, 종료 코드는 1입니다.
 - 이슈 상태는 `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done`, `Canceled` 중 하나입니다.
 - `import-linear`는 프로젝트를 Linear ID로, 이슈를 식별자로 찾습니다. 다시 가져오면 내보내기 파일에서 바뀐 항목만 갱신하고 나머지는 건너뜁니다. `--verify`를 주면 hub를 내보내기 파일과 비교하고, 다르면 아무것도 저장하지 않습니다. `updatedAt`은 hub에서 이슈를 고쳐도 바뀌므로 비교하지 않습니다.
 
@@ -347,14 +349,16 @@ brief_hash: <64 hex digits>
   `dropped_sections`에 나옵니다. `--strict-budget`을 주면 예산을 넘을 때 `budget_too_small`로 실패합니다. 컨텍스트 크기를 모르면
   최근 활동만 빼고 정상적으로 출력합니다.
 - **형식.** 기본값은 `--format compact`입니다. `--format json`은 JSON을 그대로 출력합니다.
-- **낡은 작업.** 이슈, 명세, 규칙, 점유 경로가 바뀌면 `brief_hash`도 바뀝니다. `issue move`나 `stamp`에 `--brief-hash`로 넘기면,
-  그사이 작업이 바뀐 경우 `STALE_BRIEF`로 실패하고 새 해시를 돌려줍니다.
+- 호스트의 글자 수 제한에 따라 CLI 브리프가 더 짧아질 수 있습니다.
+
+- **낡은 작업.** 이슈, 참조하는 명세의 마지막 승인본 내용, 적용되는 규칙, 진행 상태, 점유 경로가 바뀌면 `brief_hash`도 바뀝니다. `issue move`나 `stamp`에 `--brief-hash`로 넘기면,
+  그사이 작업이 바뀐 경우 `STALE_BRIEF`로 실패하고 새 해시를 돌려줍니다. 초안 편집 충돌은 `baseVersion`으로 확인합니다.
 - **자동 주입.** Claude Code에서는 `project-journal` 훅이 세션 시작과 압축 직후에 브리프를 넣습니다. 누구의 작업을 쓸지는
   `DOTSKILLS_AGENT`로 정합니다. 에이전트 이름이 없으면 진행 중인 가장 급한 이슈를 고릅니다.
 - **체크포인트.** 같은 훅이 압축 직전에 `dotskills hub checkpoint <issue-id> --auto`에 해당하는 스냅샷(HEAD, 커밋하지 않은 파일)을
   자동으로 남기고, 압축 직후 `[HUB-OVER-SUMMARY]` 브리프가 가장 최근 체크포인트를 되살립니다.
 - **말로 정한 것.** hub를 쓰는 프로젝트의 브리프에는 대화에서 결정이나 규칙이 바뀌었으면 바로 기록하라는 한 줄이 붙습니다.
-- **비용.** `.dotskills/hub.sqlite`가 없으면 훅은 그 파일 하나만 확인하고 브리프나 체크포인트용 프로세스를 띄우지 않습니다.
+- **비용.** 훅은 Git 루트까지 `.dotskills/hub.sqlite`를 찾습니다. 파일이 없으면 브리프나 체크포인트용 엔진을 실행하지 않습니다.
   `DOTSKILLS_SKIP_HOOKS=1`을 설정하면 이 훅을 포함한 모든 dotskills 훅이 꺼집니다.
 
 ### 설정

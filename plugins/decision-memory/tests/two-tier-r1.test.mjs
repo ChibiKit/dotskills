@@ -22,7 +22,7 @@ after(() => {
 let n = 0;
 function box(records) {
   const base = path.join(BASE, String(++n)), root = path.join(base, "shop");
-  fs.mkdirSync(path.join(root, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".git"), { recursive: true }); fs.writeFileSync(path.join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
   fs.mkdirSync(path.join(root, "src", "pay"), { recursive: true });
   Object.assign(process.env, { DOTSKILLS_HOME: path.join(base, "dot"), DM_DB: path.join(base, "m.db") });
   const store = openStore(process.env.DM_DB);

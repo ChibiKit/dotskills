@@ -159,12 +159,12 @@ async function withCli(handler, seed, fn) {
       const env = {
         ...process.env, ...KEYS, DOTSKILLS_HOME: dir, JEV_MODEL_CACHE_FILE: file, HOME: dir, USERPROFILE: dir,
         PATH: path.dirname(process.execPath), Path: undefined, TYPESAFE_API_KEY: "", JEV_BACKEND: "", JEV_MODEL_AUTO_REFRESH: "", JEV_MODELS_FILE: undefined,
-        JEV_CLAUDE_TOP_MODEL: "", JEV_MODEL_TTL_HOURS: "", JEV_MODEL_REFRESH_TIMEOUT_MS: "500",
+        JEV_CLAUDE_TOP_MODEL: "", JEV_MODEL_TTL_HOURS: "",
         OPENAI_BASE_URL: `${url}/openai/v1`, ANTHROPIC_BASE_URL: `${url}/anthropic`, GEMINI_BASE_URL: `${url}/gemini/v1beta`,
       };
       delete env.JEV_MODELS_FILE; delete env.Path; delete env.JEV_BACKEND;
-      const run = args => new Promise(resolve => {
-        const child = spawn(process.execPath, [JEV_CLI, ...args], { env, stdio: ["ignore", "pipe", "pipe"] });
+      const run = (args, timeout = "5000") => new Promise(resolve => {
+        const child = spawn(process.execPath, [JEV_CLI, ...args], { env: { ...env, JEV_MODEL_REFRESH_TIMEOUT_MS: timeout }, stdio: ["ignore", "pipe", "pipe"] });
         let out = "", err = "";
         child.stdout.on("data", d => { out += d; });
         child.stderr.on("data", d => { err += d; });
@@ -192,7 +192,7 @@ test("CLI: 만료된 캐시로 tier 를 부르면 갱신된 최신 모델이 바
 }));
 
 test("CLI: 서버가 답하지 않아도 tier 는 기존 캐시로 exit 0 이다", () => withCli(() => {}, OLD, async ({ run, read }) => {
-  const r = await run(TIER);
+  const r = await run(TIER, "500");
   assert.equal(r.code, 0, r.err);
   assert.equal(JSON.parse(r.out).codex.model, "gpt-6-astra");
   assert.deepEqual(families(read()), families(OLD));

@@ -16,7 +16,8 @@ function git(dir, ...args) {
 
 function insideRepository(dir) {
   for (let current = path.resolve(dir); ; current = path.dirname(current)) {
-    if (fs.existsSync(path.join(current, ".git"))) return true;
+    const marker = path.join(current, ".git");
+    if (fs.existsSync(path.join(marker, "HEAD")) || fs.statSync(marker, { throwIfNoEntry: false })?.isFile()) return true;
     if (path.dirname(current) === current) return false;
   }
 }
