@@ -1,21 +1,19 @@
 // node --test plugins/jev/tests/ladder-cli.test.mjs
 // 4순위(로그인된 CLI): 격리 인자, 재귀 차단, 시간 초과 때 자식 정리, 다음 칸으로 넘어가기. 가짜 CLI 만 쓴다.
-import { FAKE, FAKE_KEY, gone, JEV, ladder, noul } from "./support/ladder-env.mjs";
+import { closed, FAKE, FAKE_KEY, gone, JEV, ladder, noul, REAPED_MS } from "./support/ladder-env.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { runProcess } from "../scripts/cli-run.mjs";
 
 const NAMES = ["claude", "codex", "gemini", "opencode", "grok"];
 const CLI_RUN = new URL("../scripts/cli-run.mjs", import.meta.url).href;
 /** 멈추는 CLI 를 쓰는 시험의 환경. 단언이 실패해도 시험이 띄운 것을 모두 끝낸다. */
 const hanging = (t, options) => { const f = ladder(options); t.after(f.reap); return f; };
-// 정리는 jev 가 답하고 나간 뒤에도 cli-guard 의 상한(30초)까지 이어질 수 있다. 손자는 2분 뒤에야 스스로 끝나므로, 이 안에 끝났으면 정리된 것이다.
-const assertTreeGone = async call => { for (const pid of [call.pid, call.grandchild]) assert.ok(await gone(pid, 35_000), `${pid} 가 살아 있다`); };
-/** 프로세스가 닫히기를 기다린다. 상한을 넘기면 끝내고 실패한다. */
-const closed = async (p, ms = 60_000) => { try { return await once(p, "close", { signal: AbortSignal.timeout(ms) }); } catch (e) { p.kill("SIGKILL"); throw new Error(`${ms}ms 안에 닫히지 않았다`, { cause: e }); } };
+// 손자는 2분 뒤에야 스스로 끝나므로, 이 안에 끝났으면 정리된 것이다.
+const assertTreeGone = async call => { for (const pid of [call.pid, call.grandchild, call.guard]) assert.ok(await gone(pid, REAPED_MS), `${pid} 가 살아 있다`); };
 
 /** runProcess 를 한 번 부르고 저절로 끝나는 프로세스를 돌린다. taskkill 은 모두 기록하고, 앞의 failures 번은 멈추거나(hang) 실패한다(fail). */
 async function runOnce(f, { failures = 0, how = "fail" } = {}) {
@@ -137,6 +135,20 @@ test("끊기가 오래 걸려도 호출자는 바로 끝나고, 자식과 손자
   await assertTreeGone(f.asked()[0]);
 });
 
+test("호출자가 계속 살아 있어도, 작업 폴더를 지울 일이 없는 cli-guard 는 CLI 를 끝낸 뒤 나간다", async t => {
+  const f = hanging(t, { clis: ["claude"], mode: { claude: "hang" } });
+  // 이 시험 프로세스가 곧 오래 사는 호출자다.
+  const r = await runProcess({ file: process.execPath, args: [FAKE, "--no-session-persistence"] }, { timeoutMs: 3000, killMs: 50, env: f.env });
+  assert.match(r.error, /시간 초과/);
+  await assertTreeGone(f.asked()[0]);
+});
+
+test("시험 도구: jev 가 상한 안에 끝나지 않으면 끝내고 실패한다", async t => {
+  const f = hanging(t, { clis: ["claude"], mode: { claude: "hang" } });
+  await assert.rejects(f.jev(noul, "", 4000), /4000ms 안에 닫히지 않았다/);
+  await assertTreeGone(f.asked()[0]);
+});
+
 test("taskkill 이 거듭 실패하거나 멈춰도 호출자를 막지 않고, 다시 불러 손자까지 끝낸다", WINDOWS_ONLY, async t => {
   await Promise.all([["fail", 3], ["hang", 1]].map(async ([how, failures]) => {
     const f = hanging(t, { clis: ["claude"], mode: { claude: "hang" } }), { ms, kills } = await runOnce(f, { how, failures });
@@ -167,7 +179,7 @@ test("jev 가 신호나 강제 종료로 끝나도 자식과 손자가 남지 �
 });
 
 test("세션 정리: 요청의 상한 안에서 끝내고, 못 지운 것은 결과에 드러낸다", async t => {
-  const slow = hanging(t, { clis: ["grok"], cleanup: { ms: 30_000 } }), t0 = Date.now(), r = await slow.jev([...noul, "--timeout-ms", "3000"]);
+  const slow = hanging(t, { clis: ["grok"], cleanup: { ms: 120_000 } }), t0 = Date.now(), r = await slow.jev([...noul, "--timeout-ms", "3000"]);
   assert.ok(Date.now() - t0 < 10_000, `${Date.now() - t0}ms`);
   assert.ok(r.json.ms <= 3000, `정리를 끊는 시간까지 상한에 든다: ${r.json.ms}ms`);
   assert.equal(r.json.ok, true, r.stdout);

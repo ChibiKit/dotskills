@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { listen } from "./listen.mjs";
 import { FAKE_OPENAI, FAKE_TYPESAFE } from "./fake-keys.mjs";
@@ -59,21 +60,27 @@ async function fakeServer(handler) {
   return { url, reqs, close: () => new Promise(r => { server.closeAllConnections(); server.close(r); }) };
 }
 
-/** jev.mjs CLI 를 비동기로 돌린다(서버가 같은 이벤트 루프에서 응답해야 하므로 spawnSync 를 쓰지 않는다). */
-function runCli(args, env, input = "") {
-  return new Promise((resolve, reject) => {
-    const p = spawn(process.execPath, [JEV, ...args], { env, cwd: tmp, windowsHide: true });
-    let stdout = "", stderr = "";
-    p.stdout.on("data", c => { stdout += c; });
-    p.stderr.on("data", c => { stderr += c; });
-    p.on("error", reject);
-    p.on("close", status => {
-      let json = null;
-      try { json = JSON.parse(stdout); } catch { /* 출력이 JSON 이 아닐 수 있다 */ }
-      resolve({ status, stdout, stderr, json });
-    });
-    p.stdin.end(input);
-  });
+/** 프로세스가 닫히기를 기다려 [종료 코드, 신호] 를 준다. 상한을 넘기면 끝내고 실패한다. */
+async function closed(p, ms = 60_000) {
+  try { return await once(p, "close", { signal: AbortSignal.timeout(ms) }); }
+  catch (e) {
+    if (e.name !== "AbortError") throw e;
+    p.kill("SIGKILL");
+    for (const pipe of p.stdio) pipe?.destroy();   // 자식이 출력을 쥐고 있어도 시험 프로세스를 붙잡지 않는다
+    throw new Error(`${ms}ms 안에 닫히지 않았다`, { cause: e });
+  }
+}
+
+/** jev.mjs CLI 를 비동기로 돌린다(서버가 같은 이벤트 루프에서 응답해야 하므로 spawnSync 를 쓰지 않는다). ms 안에 끝나지 않으면 끝내고 실패한다. */
+async function runCli(args, env, input = "", ms = undefined) {
+  const p = spawn(process.execPath, [JEV, ...args], { env, cwd: tmp, windowsHide: true });
+  let stdout = "", stderr = "", json = null;
+  p.stdout.on("data", c => { stdout += c; });
+  p.stderr.on("data", c => { stderr += c; });
+  p.stdin.end(input);
+  const [status] = await closed(p, ms);
+  try { json = JSON.parse(stdout); } catch { /* 출력이 JSON 이 아닐 수 있다 */ }
+  return { status, stdout, stderr, json };
 }
 
 const USAGE = { input_tokens: 42, input_tokens_details: { cached_tokens: 7, cache_write_tokens: 0 }, output_tokens: 0,
@@ -94,4 +101,4 @@ const noulArgs = (...more) => ["noul", "x", "--state", "s", "--retries", "0", ..
 
 test.after(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
 
-export { JEV, base, tmp, FAKE_OPENAI, FAKE_TYPESAFE, KEY_VARS, CREDIT_FILE, cleanEnv, fakeServer, runCli, USAGE, decisionsOk, decEnv, jevEnv, pair, noulArgs };
+export { JEV, base, tmp, FAKE_OPENAI, FAKE_TYPESAFE, KEY_VARS, CREDIT_FILE, cleanEnv, closed, fakeServer, runCli, USAGE, decisionsOk, decEnv, jevEnv, pair, noulArgs };

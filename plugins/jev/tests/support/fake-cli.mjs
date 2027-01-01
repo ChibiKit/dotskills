@@ -8,7 +8,7 @@ const kind = args[0] === "exec" ? "codex" : args[0] === "run" ? "opencode" : arg
 const mode = JSON.parse(process.env.FAKE_CLI_MODE || "{}")[kind] ?? "ok";
 const cleanup = args.includes("--delete-session") || args[0] === "sessions";
 const stdin = cleanup ? "" : fs.readFileSync(0, "utf8");
-const record = more => fs.appendFileSync(log, `${JSON.stringify({ kind, cleanup, pid: process.pid, args, stdin, cwd: process.cwd(), files: fs.readdirSync(process.cwd()), env: process.env, ...more })}\n`);
+const record = more => fs.appendFileSync(log, `${JSON.stringify({ kind, cleanup, pid: process.pid, guard: process.ppid, args, stdin, cwd: process.cwd(), files: fs.readdirSync(process.cwd()), env: process.env, ...more })}\n`);
 
 if (cleanup) {
   const { ms = 0, code = 0 } = JSON.parse(process.env.FAKE_CLI_CLEANUP || "{}");

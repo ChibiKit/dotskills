@@ -3,13 +3,15 @@ import "./isolate.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { cleanEnv, fakeServer, JEV, runCli, tmp } from "./decisions-env.mjs";
+import { cleanEnv, closed, fakeServer, JEV, runCli, tmp } from "./decisions-env.mjs";
 
 const FAKE = fileURLToPath(new URL("./fake-cli.mjs", import.meta.url));
 export const FAKE_KEY = ["zz", "FAKE", "LADDERKEY0123456789"].join("-");
 let n = 0;
 
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** cli-guard 는 jev 가 나간 뒤에도 최대 30초 동안 정리한다. 이만큼 기다려도 남았으면 정리되지 않은 것이다. */
+export const REAPED_MS = 35_000;
 /** 그 프로세스가 ms 안에 끝나는지. */
 export const gone = async (pid, ms = 5000) => { for (const until = Date.now() + ms; alive(pid) && Date.now() < until;) await new Promise(r => setTimeout(r, 100)); return !alive(pid); };
 
@@ -29,9 +31,9 @@ export function ladder({ clis = [], answer = { q0: { noul: 0.9, confidence: 0.8 
   const reap = async () => {
     const pids = calls().flatMap(c => [c.pid, c.grandchild ?? []].flat());
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
-    for (const pid of pids) if (!await gone(pid)) throw new Error(`시험이 띄운 ${pid} 가 남았다`);
+    for (const pid of pids) if (!await gone(pid, REAPED_MS)) throw new Error(`시험이 띄운 ${pid} 가 남았다`);
   };
-  return { home, env, calls, reap, asked: () => calls().filter(c => !c.cleanup), jev: (args, input) => runCli(args, env, input) };
+  return { home, env, calls, reap, asked: () => calls().filter(c => !c.cleanup), jev: (args, input, ms) => runCli(args, env, input, ms) };
 }
 
 /** 공급자마다의 응답 봉투에 답을 담는다. */
@@ -51,4 +53,4 @@ export const providerEnv = (id, url) => ({
 }[id]);
 
 export const noul = ["noul", "The change touches money", "--state", "결제 금액을 바꾼다"];
-export { FAKE, fakeServer, JEV };
+export { closed, FAKE, fakeServer, JEV };
