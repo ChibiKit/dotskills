@@ -182,21 +182,21 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `agent-mail.mjs`, `backup.test.mjs`, `brief.test.mjs`, `check-cache.test.mjs`, `guide.test.mjs`, `hooks.test.mjs`, `import-md.test.mjs`, `maintenance.test.mjs`, `no-network.test.mjs`, `project.test.mjs`, `redact-wire.test.mjs`, `reorg-stop-dmem.test.mjs`, `reorg-wake-read.test.mjs`, `replaces-check.test.mjs`, `secrets.test.mjs`, `state-cleanup.test.mjs`, `store-cli.test.mjs`, `two-tier-r1.test.mjs`, `two-tier.test.mjs`
 
 ### `plugins/gortex/hooks-handlers`
-- 파일: `gortex-env.mjs`, `on-pretool.mjs`, `on-session-start.mjs`
+- 파일: `gortex-env.mjs`, `on-pretool.mjs`, `on-session-start.mjs`, `yaml-lite.mjs`
 
 ### `plugins/gortex/scripts`
 - 파일: `watchdog.mjs`
 
 ### `plugins/gortex/tests`
-- 파일: `gortex-hooks.test.mjs`, `watchdog.test.mjs`
+- 파일: `gortex-hooks.test.mjs`, `tracking.test.mjs`, `watchdog.test.mjs`
 
 ### `plugins/jev/hooks-handlers`
 - 파일: `on-pre-dispatch.mjs`
 
 ### `plugins/jev/scripts`
-- 파일: `ask-cache.mjs`, `backend.mjs`, `cli-adapters.mjs`, `cli-run.mjs`, `cli.mjs`, `credit.mjs`, `decisions.mjs`, `dispatch-args.mjs`, `fallback.mjs`, `hook-host.mjs`, `jev.mjs`, `lite-models.mjs`, `llm-api.mjs`, `llm-schema.mjs`, `llm-text.mjs`, `model-resolver.mjs`, `providers.mjs`, `retry-prompt.mjs`, `review-models.mjs`, `review-request.mjs`, `review-safety.mjs`, `review-store.mjs`, `review-tier.mjs`, `state-file.mjs`, `tier-brief.mjs`, `tier-guard.mjs`, `tier-records.mjs`, `tier-rules.mjs`, `tier-targets.mjs`, `tier.mjs`, `tiers.mjs`
+- 파일: `answer-check.mjs`, `ask-cache.mjs`, `backend.mjs`, `cli-adapters.mjs`, `cli-run.mjs`, `cli.mjs`, `credit.mjs`, `decisions.mjs`, `dispatch-args.mjs`, `fallback.mjs`, `hook-host.mjs`, `jev.mjs`, `lite-models.mjs`, `llm-api.mjs`, `llm-schema.mjs`, `llm-text.mjs`, `model-resolver.mjs`, `providers.mjs`, `retry-prompt.mjs`, `review-models.mjs`, `review-request.mjs`, `review-safety.mjs`, `review-store.mjs`, `review-tier.mjs`, `state-file.mjs`, `tier-brief.mjs`, `tier-guard.mjs`, `tier-records.mjs`, `tier-rules.mjs`, `tier-targets.mjs`, `tier.mjs`, `tiers.mjs`
 - 진입점: `jev.mjs`(CLI 와 공개 이름), `providers.mjs`(`ask`), `review-tier.mjs`, `tier-guard.mjs`. 나머지는 이 넷이 부르는 부품이고, 모든 파일은 400줄 이하로 둔다.
-- 질문: `backend.mjs`(백엔드 선택·신뢰도 출처), `llm-text.mjs`(비밀 가림·지시문) → `credit.mjs`(크레딧 부족 판정·알림), `decisions.mjs`(Decisions API 변환·호출) → `providers.mjs`
+- 질문: `backend.mjs`(백엔드 선택·신뢰도 출처), `llm-text.mjs`(비밀 가림·지시문) → `credit.mjs`(크레딧 부족 판정·알림), `decisions.mjs`(Decisions API 변환·호출) → `providers.mjs`. 세 백엔드의 답은 `answer-check.mjs` 가 질문과 맞는지 본다.
 - 3~5순위: `lite-models.mjs`(최경량 모델), `llm-schema.mjs`(JSON 스키마·답 정규화) → `llm-api.mjs`(3순위), `cli-adapters.mjs`(CLI 별 인자)·`cli-run.mjs`(격리 실행·시간 초과, 4순위), `ask-cache.mjs` → `fallback.mjs`(사다리·강등 응답)
 - 작업 등급: `tiers.mjs`(등급표·사용자 설정) → `tier-rules.mjs`(모델 없이 정하는 규칙) → `tier.mjs`(판정), `tier-targets.mjs`(호스트별 모델 배정), `tier-brief.mjs`(판정용 요약), `retry-prompt.mjs`
 - 검수 등급: `review-models.mjs`, `review-request.mjs`(요청서·커밋 범위), `review-safety.mjs`(안전 규칙·프로젝트 설정), `review-store.mjs`(캐시·계획) → `review-tier.mjs`
@@ -204,7 +204,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 명령줄: `cli.mjs`, `state-file.mjs`(밖으로 나갈 파일 읽기·비밀 파일 차단). 새 명령은 여기에 함수 하나로 더한다.
 
 ### `plugins/jev/tests`
-- 파일: `decisions-credit.test.mjs`, `decisions.test.mjs`, `dsjev1g.test.mjs`, `dsjev1h-state.test.mjs`, `dsjev1h.test.mjs`, `ladder-api.test.mjs`, `ladder-cli.test.mjs`, `ladder-safety.test.mjs`, `model-override.test.mjs`, `model-refresh.test.mjs`, `pure.test.mjs`, `reorg_jevfix_a.test.mjs`, `review-tier-policy.test.mjs`, `review-tier.test.mjs`, `tier-brief.test.mjs`, `tier-guard-worker.test.mjs`, `tier-guard.test.mjs`
+- 파일: `decisions-credit.test.mjs`, `decisions.test.mjs`, `dsjev1g.test.mjs`, `dsjev1h-state.test.mjs`, `dsjev1h.test.mjs`, `ladder-api.test.mjs`, `ladder-cli.test.mjs`, `ladder-safety.test.mjs`, `model-override.test.mjs`, `model-refresh.test.mjs`, `pure.test.mjs`, `qa-track3.test.mjs`, `reorg_jevfix_a.test.mjs`, `review-tier-policy.test.mjs`, `review-tier.test.mjs`, `tier-brief.test.mjs`, `tier-guard-worker.test.mjs`, `tier-guard.test.mjs`
 - `pure.test.mjs`는 프로세스를 띄우지 않고 순수 함수·공개 이름·줄 수 상한을 본다.
 
 ### `plugins/jev/tests/support`

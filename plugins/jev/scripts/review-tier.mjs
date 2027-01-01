@@ -1,13 +1,14 @@
 /** review-tier — 검수 요청 하나에 쓸 검수 모델과 승인 뒤 확인 판정을 정한다. 규칙·요청 읽기·상태 저장은 옆 파일에 있다. */
 import path from "node:path";
 import { confidenceSource } from "./backend.mjs";
+import { cleanupWarnings } from "./fallback.mjs";
 import { ask, describe, forcedBackend, hasKey, noKeyMessage } from "./providers.mjs";
-import { reviewerCommand, resolveReviewModel } from "./review-models.mjs";
 import { extractCommitRange, extractReviewSignals, gitChangedFiles, parseReviewRequest } from "./review-request.mjs";
 import { loadReviewConfig, rulesOn, safetyByPaths, STRONG_BODY_RULES } from "./review-safety.mjs";
 import {
   configFingerprint, normRequest, readReviewCache, readReviewPlan, SAFETY_QUESTION, sha, validNoulAnswer, writeReviewCache, writeReviewPlan,
 } from "./review-store.mjs";
+import { reviewTarget, unresolvedField } from "./tier-targets.mjs";
 
 export * from "./review-models.mjs";
 export * from "./review-request.mjs";
@@ -28,8 +29,9 @@ export { validNoulAnswer } from "./review-store.mjs";
 export async function reviewTier(requestText, { taskId, afterApprove = false, securityAudit = false, useJev = true, useCache = true, usePlan = true, strict = false, callOpts = {}, root } = {}) {
   const req = parseReviewRequest(requestText);
   const id = taskId || req.taskId;
+  const unresolved = [], named = model => model ?? "(모델 미해결)";
   if (securityAudit) {
-    const xhigh = resolveReviewModel("xhigh");
+    const { model: xhigh, cli } = reviewTarget("xhigh", unresolved);
     return {
       taskId: id,
       safety: true,
@@ -41,8 +43,9 @@ export async function reviewTier(requestText, { taskId, afterApprove = false, se
       tier: "xhigh",
       confirmOnApprove: false,
       plan: { first: xhigh, confirm: null },
-      reason: `보안 검수 직배정 — 최상위 검수 모델 ${xhigh} 로 바로 검수`,
-      cli: reviewerCommand("xhigh"),
+      reason: `보안 검수 직배정 — 최상위 검수 모델 ${named(xhigh)} 로 바로 검수`,
+      cli,
+      ...unresolvedField(unresolved),
     };
   }
   const config = loadReviewConfig(root);
@@ -99,13 +102,15 @@ export async function reviewTier(requestText, { taskId, afterApprove = false, se
     if (cached !== null) { r = { ok: true, backend: describe().backend }; trust = { confidence_source: "calibrated" }; a = { noul: cached }; jevCached = true; }
     else {
       r = await ask({ ...callOpts, useCache, state: brief, questions: { safety: { type: "noul", instructions: SAFETY_QUESTION } } }, { strict });
-      if (!r.ok && failClosed) throw new Error(`검수 등급 판정 실패: ${r.error}`);
+      a = r.ok && validNoulAnswer(r.answers?.safety) ? r.answers.safety : null;
+      if (!a && failClosed) throw new Error(`검수 등급 판정 실패: ${r.error || "답 형식 오류"}`);
+      // 출처는 쓸 수 있는 답을 받았을 때만 적는다. 규칙 표로 돌아간 판정에 calibrated 를 붙이지 않는다.
       if (r.degraded) trust = { degraded: true, confidence_source: "degraded", fallback_reason: r.fallback_reason };
-      else if (r.ok) trust = { confidence_source: r.confidence_source, ...(r.cleanupWarning ? { cleanupWarning: r.cleanupWarning } : {}) };
+      else if (a) trust = { confidence_source: r.confidence_source };
+      trust = { ...trust, ...cleanupWarnings(r) };
       if (r.notice) notice = r.notice;
-      a = r.ok ? r.answers?.safety : null;
       // 저장은 설정한 백엔드가 직접 답한 유효한 답만: 크레딧 부족으로 Decisions 가 대신한 답·형식 오류 답은 저장하지 않는다.
-      if (cacheOn && r.ok && !r.fallback && r.backend === describe().backend && validNoulAnswer(a)) writeReviewCache(brief, reqKey, a);
+      if (cacheOn && a && !r.fallback && r.backend === describe().backend) writeReviewCache(brief, reqKey, a);
     }
     if (validNoulAnswer(a) && confidenceSource(r.backend) !== "calibrated") {
       source = trust.confidence_source;
@@ -143,22 +148,24 @@ export async function reviewTier(requestText, { taskId, afterApprove = false, se
       notes.push(`첫 판정이 기록한 안전 경계 확인 의무(${prior.matched.join(", ")})를 이어받음`);
     }
   }
-  const high = resolveReviewModel("high"), xhigh = resolveReviewModel("xhigh");
-  const base = { taskId: id, safety, source, basis, matched, pathsSource: gitInfo && gitInfo.ok ? "git" : "text", ...(gitInfo && gitInfo.ok ? { changedFiles: gitInfo.files.length } : {}), ...(isAmbiguous ? { ambiguous: true } : {}), ...(jevCached ? { jevCached: true } : {}), ...trust, ...(weak.length ? { weak } : {}), ...(notes.length ? { note: notes.join("; ") } : {}), ...(notice ? { notice } : {}) };
+  // 이 단계의 판정에 쓰는 모델만 찾는다. 못 찾으면 model·cli 가 null 이고 unresolved_targets 에 이유가 남는다(검수 불필요의 null 과 다르다).
+  const { model: high, cli: highCli } = afterApprove ? {} : reviewTarget("high", unresolved);
+  const { model: xhigh, cli: xhighCli } = safety ? reviewTarget("xhigh", unresolved) : {};
+  const base = { taskId: id, ...unresolvedField(unresolved), safety, source, basis, matched, pathsSource: gitInfo && gitInfo.ok ? "git" : "text", ...(gitInfo && gitInfo.ok ? { changedFiles: gitInfo.files.length } : {}), ...(isAmbiguous ? { ambiguous: true } : {}), ...(jevCached ? { jevCached: true } : {}), ...trust, ...(weak.length ? { weak } : {}), ...(notes.length ? { note: notes.join("; ") } : {}), ...(notice ? { notice } : {}) };
   // 판정 이유(reason)·확인 계획(confirmOnApprove·confirmModel)·실행 계획(plan)은 이 한 곳에서 같은 safety 로 만든다 — 서로 어긋날 수 없다.
   if (usePlan && safety && !afterApprove && !inherited) writeReviewPlan(planKey, { safety: true, matched, source, basis });
-  const why = isAmbiguous ? "애매(일반 낱말만 걸렸고 Jev 판단이 명확하지 않음) — 기본 " + high + " 로만 검수" : `안전 경계 아님 — 기본 ${high} 로 검수`;
+  const why = isAmbiguous ? "애매(일반 낱말만 걸렸고 Jev 판단이 명확하지 않음) — 기본 " + named(high) + " 로만 검수" : `안전 경계 아님 — 기본 ${named(high)} 로 검수`;
   if (!afterApprove) {
     const confirm = safety ? xhigh : null;
     return { ...base, model: high, tier: "high", confirmOnApprove: safety, ...(safety ? { confirmModel: xhigh } : {}),
       plan: { first: high, confirm },
-      reason: safety ? `안전 경계 과제(${matched.join(", ")}) — ${high} 로 검수하고 APPROVE 면 착지 전 ${xhigh} 로 확인 판정` : why,
-      cli: reviewerCommand("high") };
+      reason: safety ? `안전 경계 과제(${matched.join(", ")}) — ${named(high)} 로 검수하고 APPROVE 면 착지 전 ${named(xhigh)} 로 확인 판정` : why,
+      cli: highCli };
   }
   if (safety) {
     return { ...base, model: xhigh, tier: "xhigh", confirmOnApprove: false, plan: { first: xhigh, confirm: null },
-      reason: `high 가 APPROVE 했고 안전 경계 과제(${matched.join(", ")}) — 착지 전 ${xhigh} 로 확인 판정`,
-      cli: reviewerCommand("xhigh") };
+      reason: `high 가 APPROVE 했고 안전 경계 과제(${matched.join(", ")}) — 착지 전 ${named(xhigh)} 로 확인 판정`,
+      cli: xhighCli };
   }
   return { ...base, model: null, tier: null, confirmOnApprove: false, plan: { first: null, confirm: null }, reason: isAmbiguous ? "애매 — high 검수만 받았으므로 추가 검수 불필요" : "안전 경계 아님 — 추가 검수 불필요", cli: null };
 }

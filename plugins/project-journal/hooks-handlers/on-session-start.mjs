@@ -13,7 +13,7 @@
  */
 
 import fs from "node:fs";
-import { hubBrief } from "./hub-brief.mjs";
+import { findHubRoot, hubBrief } from "./hub-brief.mjs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { decisionBrief, startDecisionBackup } from "../lib/decision-cli.mjs";
@@ -53,7 +53,7 @@ export function handle(inp, { briefed = false } = {}) {
   if (isBlindWorkerDir(cwd)) return null;
   const root = attempt(() => journal.findRoot(cwd));
   const block = [
-    hubBrief(root, inp),
+    attempt(() => hubBrief(findHubRoot(cwd, root), inp)),
     root && attempt(() => journal.contextBlock(journal.paths(root))),
     // 저장소 루트에 CHECKLIST.md 가 있으면 짧은 요약(진행 중·막힘·다음 실행 가능)을 덧붙인다.
     attempt(() => checklistBlock(cwd)),

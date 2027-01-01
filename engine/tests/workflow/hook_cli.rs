@@ -228,3 +228,34 @@ fn parallel_calls_deny_once_and_are_never_busy() {
     assert!(results.iter().all(|(_, path)| path == "native"), "잠금 때문에 JS 로 넘어간 호출이 있다");
     assert_eq!(results.iter().filter(|(out, _)| denial(out).is_some()).count(), 3, "세션마다 한 번");
 }
+
+/// 결정 목록은 엔진이, 허브 브리프는 다리가 낸다. 둘을 이어도 상한 안이고, 한 줄로 적은 목표와 제약은 온전한 JSON 으로 남는다.
+#[test]
+fn a_long_hub_brief_keeps_its_goal_next_to_the_decisions() {
+    let home = home();
+    let brief = format!(
+        "[HUB-OVER-SUMMARY] [GROUND-TRUTH]\nbrief_hash: {}\n{}",
+        "b".repeat(64),
+        json!({"issue": {"id": "HUB-1", "goal": format!("{}GOAL_END", "목표".repeat(4_700))}, "nodes": [{"id": "N-1", "kind": "Constraint", "title": "규칙", "body": "RULE_ONE", "immutable": true}]}),
+    );
+    let skills = home.dot.join("skills");
+    for dir in [skills.join("project-journal"), skills.join("plugins/cache/dotskills/project-journal/1.0.0")] {
+        fs::create_dir_all(dir.join("hooks")).unwrap();
+        let hook = json!({"type": "command", "command": r#"node "${CLAUDE_PLUGIN_ROOT}/brief.mjs""#, "timeout": 15});
+        fs::write(dir.join("hooks/session-start.json"), json!({"hooks": {"SessionStart": [{"hooks": [hook]}]}}).to_string()).unwrap();
+        let answer = json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": brief}});
+        fs::write(dir.join("brief.mjs"), format!("process.stdout.write(JSON.stringify({answer}));")).unwrap();
+    }
+    fs::write(skills.join("config.toml"), "[plugins.\"project-journal@dotskills\"]\nenabled = true\n").unwrap();
+    for host in ["claude", "codex"] {
+        let input = json!({"session_id": format!("long-{host}"), "cwd": slash(&home.work), "hook_event_name": "SessionStart", "source": "startup"});
+        let (out, path) = home.run(host, "SessionStart", &input);
+        assert_eq!(path, "native", "{host}");
+        let text = out.pointer("/hookSpecificOutput/additionalContext").and_then(Value::as_str).unwrap();
+        assert!(text.encode_utf16().count() <= 9_800, "{host}");
+        assert!(text.contains("결제 금액은 서버에서만 정한다"), "{host}: 결정 목록이 빠졌다");
+        let body: Value = text.lines().find(|line| line.starts_with("{\"issue\"")).and_then(|line| serde_json::from_str(line).ok()).unwrap_or_else(|| panic!("{host}: 브리프 본문이 없다\n{text}"));
+        assert!(body["issue"]["goal"].as_str().unwrap().ends_with("GOAL_END"), "{host}");
+        assert_eq!(body["nodes"][0]["body"], "RULE_ONE", "{host}");
+    }
+}

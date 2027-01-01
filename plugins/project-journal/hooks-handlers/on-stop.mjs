@@ -31,7 +31,7 @@ process.on("uncaughtException", () => quiet());
 if (process.env.DOTSKILLS_SKIP_HOOKS === "1") quiet();
 
 let raw = "";
-try { raw = await new Promise(r => { let s = ""; process.stdin.on("data", c => s += c); process.stdin.on("end", () => r(s)); process.stdin.on("error", () => r("")); }); } catch { quiet(); }
+try { raw = await new Promise(r => { let s = ""; process.stdin.setEncoding("utf8"); process.stdin.on("data", c => s += c); process.stdin.on("end", () => r(s)); process.stdin.on("error", () => r("")); }); } catch { quiet(); }
 
 let inp = {};
 try { inp = JSON.parse(raw) || {}; } catch { inp = {}; }

@@ -16,7 +16,7 @@
  */
 
 import fs from "node:fs";
-import { hubBrief, hubCheckpoint } from "./hub-brief.mjs";
+import { findHubRoot, hubBrief, hubCheckpoint } from "./hub-brief.mjs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { decisionBrief } from "../lib/decision-cli.mjs";
@@ -26,7 +26,7 @@ process.on("uncaughtException", quiet);
 if (process.env.DOTSKILLS_SKIP_HOOKS === "1") quiet();
 
 let raw = "";
-try { raw = await new Promise(r => { let s = ""; process.stdin.on("data", c => s += c); process.stdin.on("end", () => r(s)); process.stdin.on("error", () => r("")); }); } catch { quiet(); }
+try { raw = await new Promise(r => { let s = ""; process.stdin.setEncoding("utf8"); process.stdin.on("data", c => s += c); process.stdin.on("end", () => r(s)); process.stdin.on("error", () => r("")); }); } catch { quiet(); }
 
 let inp = {};
 try { inp = JSON.parse(raw) || {}; } catch { inp = {}; }
@@ -37,14 +37,15 @@ let mod;
 try { mod = await import(pathToFileURL(path.join(here, "..", "scripts", "journal.mjs")).href); } catch { quiet(); }
 if (typeof mod.findRoot !== "function") quiet();
 
-let P, root;
-try {
-  root = mod.findRoot(typeof inp.cwd === "string" ? inp.cwd : process.cwd());
-  P = mod.paths(root);
-} catch { quiet(); }
-
 const event = typeof inp.hook_event_name === "string" ? inp.hook_event_name : "";
 const hookCwd = typeof inp.cwd === "string" ? inp.cwd : process.cwd();
+let P, root, hubRoot;
+try {
+  root = mod.findRoot(hookCwd);
+  P = mod.paths(root);
+  hubRoot = findHubRoot(hookCwd, root);
+} catch { quiet(); }
+
 function isBlindWorkerDir(dir) {
   if (String(process.env.BLIND_AUDIT_WORKER ?? "").trim() === "1") return true;
   let cur = path.resolve(dir || process.cwd());
@@ -74,7 +75,7 @@ try {
 } catch { checklist = null; }
 
 if (event === "PreCompact") {
-  hubCheckpoint(root, inp);
+  hubCheckpoint(hubRoot, inp);
   let u = { count: 0, files: [], rows: [] };
   try { u = mod.unrecorded(P); } catch { u = { count: 0, files: [], rows: [] }; }
   if (!u.count) {
@@ -82,6 +83,7 @@ if (event === "PreCompact") {
     process.stdout.write(JSON.stringify({ systemMessage: checklist, suppressOutput: true }));
     process.exit(0);
   }
+  let report = `미기록 ${u.count}건을 .journal/pending.md 에 남겼다.`;
   try {
     fs.mkdirSync(P.arch, { recursive: true });
     const stamp = new Date().toISOString().replace("T", " ").slice(0, 16);
@@ -94,9 +96,12 @@ if (event === "PreCompact") {
     const head = fs.existsSync(path.join(P.arch, "pending.md")) ? "" :
       "# 미기록 흔적\n\n압축 직전에 훅이 기계적으로 남긴 목록이다. 요약이 아니다.\nJOURNAL.md 에 반영한 항목은 여기서 지워도 된다.\n\n";
     fs.appendFileSync(path.join(P.arch, "pending.md"), head + body, "utf8");
-  } catch {}
+  } catch (e) {
+    // 압축은 막지 않는다. 남기지 못한 것을 남겼다고 하지 않는다.
+    report = `미기록 ${u.count}건을 .journal/pending.md 에 저장하지 못했다(${e?.code ?? "오류"}). 바뀐 파일은 git status 로 확인하고 JOURNAL.md 에 직접 적어라.`;
+  }
   process.stdout.write(JSON.stringify({
-    systemMessage: `project-journal: 미기록 ${u.count}건을 .journal/pending.md 에 남겼다.` + (checklist ? `\n\n${checklist}` : ""),
+    systemMessage: `project-journal: ${report}` + (checklist ? `\n\n${checklist}` : ""),
     suppressOutput: true,
   }));
   process.exit(0);
@@ -106,7 +111,7 @@ if (event === "PreCompact") {
 let block = null;
 try { block = mod.contextBlock(P); } catch { block = null; }
 const decision = decisionBrief(typeof inp.cwd === "string" ? inp.cwd : process.cwd());
-const hub = event === "PostCompact" ? hubBrief(root, inp) : null;
+const hub = event === "PostCompact" ? hubBrief(hubRoot, inp) : null;
 if (!hub && !block && !checklist && !decision) quiet();
 
 const pending = path.join(P.arch, "pending.md");

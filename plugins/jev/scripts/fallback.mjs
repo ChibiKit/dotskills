@@ -8,6 +8,12 @@ import { buildJudgeRequest, normalizeJudgeAnswers } from "./llm-schema.mjs";
 
 const envMs = (name, fallback) => { const v = process.env[name]?.trim(); return v && /^[1-9]\d{0,8}$/.test(v) ? Number(v) : fallback; };
 
+/** 답들이 거친 모든 칸(실패한 attempts 와 마지막 답)의 세션 정리 경고를 한 줄로 잇는다. 없으면 빈 객체라 그대로 펼쳐 넣는다. */
+export function cleanupWarnings(...responses) {
+  const found = responses.flatMap(r => [...(r?.attempts ?? []), r]).map(r => r?.cleanupWarning).filter(Boolean);
+  return found.length ? { cleanupWarning: found.join("; ") } : {};
+}
+
 /** 5순위. 답을 지어내지 않는다: ok 는 false 이고, 부른 에이전트가 스스로 판단하도록 질문과 이유를 돌려준다. */
 export function degradedAnswer({ questions, attempts = [], ms = 0 }) {
   return {

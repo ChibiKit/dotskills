@@ -10,9 +10,12 @@ import { withRetryReason } from "./retry-prompt.mjs";
 import { reviewTier } from "./review-tier.mjs";
 import { extractTaskId, saveTierRecord } from "./tier-records.mjs";
 import { readOutgoingFile, SecretFileError } from "./state-file.mjs";
-import { tierTargets } from "./tier-targets.mjs";
+import { tierTargets, unresolvedField } from "./tier-targets.mjs";
 import { tier } from "./tier.mjs";
 import { modelTtlHours } from "./tiers.mjs";
+
+/** 값을 받는 옵션. 값 없이 끝나면 조용히 기본값으로 돌지 않고 사용법 오류로 끝낸다. */
+const VALUE_FLAGS = ["timeout-ms", "retries", "state", "state-file", "questions", "option", "level", "reason", "root", "task", "task-id", "effort", "codex-model", "security-codex-model"];
 
 function flagAll(args, name) {
   const out = [];
@@ -37,6 +40,17 @@ function readState(args) {
   if (process.stdin.isTTY) return "";
   return fs.readFileSync(0, "utf8");
 }
+
+/**
+ * 결과를 내고 끝낸다. 파이프는 나눠 쓰이므로 다 나간 뒤에 나간다 — 바로 process.exit 하면 긴 답이 잘리고도 0 으로 끝난다.
+ * 남은 핸들(끊지 못한 CLI 의 손자 프로세스 등)을 기다리지 않게 자연 종료에 맡기지 않는다.
+ */
+async function finish(text, code = 0) {
+  process.exitCode = code;
+  await new Promise(resolve => process.stdout.write(text, resolve));
+  process.exit(code);
+}
+const finishJson = (value, code = 0, indent = 2) => finish(JSON.stringify(value, null, indent) + "\n", code);
 
 function usage(msg) {
   if (msg) console.error(msg);
@@ -68,8 +82,7 @@ async function checkCommand(args) {
   const out = { key: usable && d.backend !== "cli", backend: d.backend, ...(d.cli ? { cli: d.cli } : {}), model: d.model, endpoint: d.endpoint, ...(["llm-self", "cli-self"].includes(confidenceSource(d.backend)) ? { confidence_source: confidenceSource(d.backend) } : {}) };
   if (!d.backend) out.error = noKeyMessage();
   if (models) out.models = models;
-  console.log(JSON.stringify(out));
-  process.exit(usable ? 0 : 3);
+  return finishJson(out, usable ? 0 : 3, 0);
 }
 
 /** --timeout-ms 와 --retries. 범위를 벗어나면 사용법 오류다. */
@@ -114,8 +127,7 @@ async function tierCommand(args, callOpts, strict) {
   if (r.tier === null) {
     // 등급을 정하지 못했다. 기록을 남기지 않아 난이도 가드는 호스트가 등급을 적을 때까지 그대로 막는다.
     console.error(r.guidance);
-    console.log(JSON.stringify(r, null, 2));
-    process.exit(0);
+    return finishJson(r);
   }
   const targets = tierTargets(r.tier, { effort: flagAll(args, "effort")[0] || process.env.JEV_SECURITY_AUDIT_EFFORT, codexModel: codexModelFlag });
   if (targets.error) {
@@ -123,9 +135,11 @@ async function tierCommand(args, callOpts, strict) {
     console.error(targets.error);
     process.exit(2);
   }
-  const { codex, claude, agy } = targets;
+  const { codex, claude, agy, unresolved } = targets;
+  for (const { error } of unresolved) console.error(error);
   const taskId = flagAll(args, "task")[0] || flagAll(args, "task-id")[0] || extractTaskId(state);
-  if (taskId) {
+  // 배정이 비면 기록하지 않는다. 기록은 난이도 가드가 실행을 허락하는 근거라, 모델을 모르는 채로 남기면 어떤 모델이든 통과한다.
+  if (taskId && codex) {
     saveRecord(args, {
       taskId,
       kind: "tier",
@@ -139,8 +153,7 @@ async function tierCommand(args, callOpts, strict) {
       reason: r.warning || r.limited || r.capped || r.source,
     });
   }
-  console.log(JSON.stringify({ ...r, codex, claude, ...(agy ? { agy } : {}), ...(taskId ? { taskId } : {}) }, null, 2));
-  process.exit(0);
+  return finishJson({ ...r, codex, claude, ...(agy ? { agy } : {}), ...unresolvedField(unresolved), ...(taskId ? { taskId } : {}) });
 }
 
 async function refreshModelsCommand() {
@@ -159,8 +172,7 @@ async function refreshModelsCommand() {
       }
     }
   } catch { /* opencode 동기화는 fail-open */ }
-  console.log(JSON.stringify(cache, null, 2));
-  process.exit(0);
+  return finishJson(cache);
 }
 
 async function reviewTierCommand(args, callOpts, strict) {
@@ -175,9 +187,9 @@ async function reviewTierCommand(args, callOpts, strict) {
   catch (e) { console.error(e?.message || String(e)); process.exit(1); }
   if (r.notice) console.error(r.notice);   // Jev 크레딧 부족으로 Decisions 가 대신 답했다 — 다른 명령과 같이 충전 알림을 낸다
   const revTaskId = r.taskId || flagAll(args, "task")[0] || extractTaskId(text);
-  if (revTaskId) saveRecord(args, { taskId: revTaskId, kind: "review-tier", tier: r.tier, model: r.model, effort: r.tier, source: r.source, reason: r.reason });
-  console.log(JSON.stringify(r, null, 2));
-  process.exit(0);
+  for (const { error } of r.unresolved_targets ?? []) console.error(error);
+  if (revTaskId && !r.unresolved_targets) saveRecord(args, { taskId: revTaskId, kind: "review-tier", tier: r.tier, model: r.model, effort: r.tier, source: r.source, reason: r.reason });
+  return finishJson(r);
 }
 
 function retryPromptCommand(args) {
@@ -187,8 +199,7 @@ function retryPromptCommand(args) {
   if (!reason || !reason.trim()) usage("--reason \"왜 다시 맡기는지\" 가 필요하다.");
   const prompt = readState(args);
   if (!prompt.trim()) usage("지시문이 비었다(--state-file 또는 stdin).");
-  process.stdout.write(withRetryReason(prompt, reason));
-  process.exit(0);
+  return finish(withRetryReason(prompt, reason));
 }
 
 /** ask·noul·choice·score 의 질문 객체. 모르는 명령이면 사용법 오류다. */
@@ -228,8 +239,7 @@ async function askCommand(cmd, args, callOpts, forced, strict) {
     const hint = forced
       ? ""
       : " TYPESAFE_API_KEY(Jev, https://console.typesafe.ai/keys) 나 OPENAI_API_KEY(OpenAI Decisions) 중 하나를 환경변수로 둬라.";
-    console.log(JSON.stringify({ ok: false, backend: null, error: noKeyMessage() + "." + hint }));
-    process.exit(3);
+    return finishJson({ ok: false, backend: null, error: noKeyMessage() + "." + hint }, 3, 0);
   }
   if (b !== "jev") {
     try { toDecisionsQuestions(questions); }
@@ -239,18 +249,18 @@ async function askCommand(cmd, args, callOpts, forced, strict) {
   if (!state.trim()) usage("state 가 비었다.");
   const r = await ask({ state, questions, ...callOpts }, { strict });
   if (r.notice) console.error(r.notice);
-  console.log(JSON.stringify(r, null, 2));
-  process.exit(r.ok || r.degraded ? 0 : 1);   // 강등 응답은 ok:false 이지만 호스트가 이어서 판단할 정상 출력이다
+  return finishJson(r, r.ok || r.degraded ? 0 : 1);   // 강등 응답은 ok:false 이지만 호스트가 이어서 판단할 정상 출력이다
 }
 
 export async function main(args = process.argv.slice(2)) {
   const cmd = args[0];
   if (!cmd) usage();
+  const last = args.at(-1);
+  if (VALUE_FLAGS.some(name => last === "--" + name)) usage(`${last} 에 값이 없다.`);
 
   const forced = forcedBackend();
   if (forced && !BACKENDS.includes(forced)) {
-    console.log(JSON.stringify({ ok: false, backend: null, error: noKeyMessage() }));
-    process.exit(2);
+    return finishJson({ ok: false, backend: null, error: noKeyMessage() }, 2, 0);
   }
 
   if (cmd === "check") return checkCommand(args);

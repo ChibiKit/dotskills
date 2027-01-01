@@ -1,4 +1,5 @@
 /** decisions — OpenAI Decisions API 호출과, 그 질문·답을 Jev 모양으로 바꾸는 순수 함수. */
+import { validAnswerValue } from "./answer-check.mjs";
 import { DECISIONS_MAX_QUESTIONS, decisionsEndpoint, decisionsModel, mask, redactKeys, validConfidence } from "./backend.mjs";
 
 // Decisions 는 429 와 5xx 를 재시도한다. 4xx 는 요청이 틀린 것이다.
@@ -60,9 +61,15 @@ export function toDecisionsQuestions(questions) {
 /**
  * Decisions 답 하나를 Jev 답 모양으로 바꾼다. 서버 응답은 믿지 않는 입력이다: confidence·probability 가 0 이상 1 이하의 유한수가
  * 아니면 답 형식 오류로 보고 null 을 돌려준다(호출한 쪽이 missing 으로 처리해 ok:false 가 된다).
+ * q 는 보낸 질문(toDecisionsQuestions 의 한 칸)이다. 주면 답의 종류·선택지·단계가 그 질문과 맞는지도 본다.
  */
-export function normalizeDecisionAnswer(a) {
+export function normalizeDecisionAnswer(a, q) {
   if (!a || typeof a !== "object") return null;
+  if (q) {
+    if (a.type !== q.type) return null;
+    const asked = { choices: q.choices?.map(c => c.value), levels: q.levels?.length };
+    if (q.type !== "predicate" && !validAnswerValue(q.type, a[q.type], asked)) return null;
+  }
   // probabilities 는 없거나(null·undefined) 배열이어야 한다. 객체·문자열·숫자면 답 형식 오류다(예외를 던지지 않는다).
   const probsOk = list => list == null || (Array.isArray(list) && list.every(p => p && validConfidence(p.probability)));
   if (a.type === "choice" || a.type === "score") {
@@ -164,7 +171,7 @@ export async function askDecisions({ state, questions, timeoutMs = 30000, retrie
       if (!a) { missing.push(q.name); return; }
       if (a.type === "refusal") { refused.push(q.name); return; }
       let n = null;
-      try { n = normalizeDecisionAnswer(a); } catch { n = null; }   // 믿지 않는 응답: 어떤 모양이어도 호출이 예외로 끝나지 않게 한다
+      try { n = normalizeDecisionAnswer(a, q); } catch { n = null; }   // 믿지 않는 응답: 어떤 모양이어도 호출이 예외로 끝나지 않게 한다
       if (!n) { missing.push(q.name); return; }
       answers[q.name] = n;
     });
@@ -173,7 +180,7 @@ export async function askDecisions({ state, questions, timeoutMs = 30000, retrie
       const parts = [];
       if (refused.length) parts.push(`답을 거절했다(refusal): ${refused.join(", ")}`);
       if (missing.length) parts.push(`답이 없거나 형식을 모른다: ${missing.join(", ")}`);
-      return { ok: false, ...out, status: res.status, refused, missing, error: `Decisions ${parts.join("; ")}` };
+      return { ok: false, ...out, status: res.status, refused, missing, ...(missing.length ? { formatError: true } : {}), error: `Decisions ${parts.join("; ")}` };
     }
     return { ok: true, ...out };
   }

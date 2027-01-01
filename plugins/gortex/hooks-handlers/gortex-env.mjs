@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseYaml } from "./yaml-lite.mjs";
 
 export const SOURCE_EXTS = new Set([
   ".rs", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".jsx",
@@ -69,46 +70,65 @@ export function findGitRoot(cwd) {
 }
 
 /**
- * ~/.gortex/config.yaml 의 `repos:` 항목에 대상 저장소(또는 상위)가 등록돼 있는지 본다.
+ * ~/.gortex/config.yaml 의 `repos` 목록에 적힌 경로들. 파일이 없으면 빈 목록, 있는데 읽지 못하면 null 이다.
+ * 못 읽은 것을 빈 목록으로 보면 이미 등록한 저장소를 새 저장소로 잘못 안다.
  */
 export function listTrackedRepos({ home = os.homedir(), env = process.env } = {}) {
   const configFile = env.GORTEX_CONFIG || path.join(env.GORTEX_HOME || path.join(home, ".gortex"), "config.yaml");
   let raw = "";
-  try { raw = fs.readFileSync(configFile, "utf8"); } catch { return []; }
+  try { raw = fs.readFileSync(configFile, "utf8"); } catch (error) { return error.code === "ENOENT" ? [] : null; }
   const out = [];
-  for (const line of raw.split(/\r?\n/)) {
-    const m = /^\s*-\s*path:\s*(.+?)\s*$/.exec(line);
-    if (!m) continue;
-    const cleaned = m[1].replace(/^(['"])(.*)\1$/, "$2").trim();
-    if (cleaned) out.push(cleaned);
-  }
+  const collect = (value) => {
+    if (!value || typeof value !== "object") return;
+    if (Array.isArray(value.repos)) out.push(...value.repos.map((repo) => repo?.path).filter((entry) => typeof entry === "string" && entry.trim()));
+    Object.values(value).forEach(collect);
+  };
+  try { collect(parseYaml(raw)); } catch { return null; }
   return out;
 }
 
 /**
- * 연결된 작업 트리면 본 저장소 루트, 아니면 null. 서브모듈은 `.git` 이 파일이어도 commondir 가 없어 null 이다.
+ * 작업 트리의 Git 디렉터리와, 연결된 작업 트리들이 함께 쓰는 공통 디렉터리(id 는 그 실제 경로). Git 표식이 없거나 끊겼으면 null.
+ * 서브모듈은 `.git` 이 파일이어도 commondir 가 없어 연결된 트리가 아니다.
  */
-function mainRepoRoot(repoRoot) {
+function gitDirs(repoRoot) {
   try {
-    const gitDir = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(path.join(repoRoot, ".git"), "utf8"))[1];
-    const linked = path.resolve(repoRoot, gitDir);
-    const common = path.resolve(linked, fs.readFileSync(path.join(linked, "commondir"), "utf8").trim());
-    return path.basename(common) === ".git" ? path.dirname(common) : null;
+    const dot = path.join(repoRoot, ".git");
+    const dir = fs.statSync(dot).isDirectory() ? dot : path.resolve(repoRoot, /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dot, "utf8"))[1]);
+    const pointer = path.join(dir, "commondir"), linked = fs.existsSync(pointer);
+    const common = linked ? path.resolve(dir, fs.readFileSync(pointer, "utf8").trim()) : dir;
+    return { dir, linked, common, id: normPath(fs.realpathSync(common)) };
   } catch { return null; }
 }
 
-export function isRepoTracked(repoRoot, opts = {}) {
-  const env = opts.env || process.env;
-  if (env.DOTSKILLS_GORTEX_TRACKED === "1") return true;
-  if (env.DOTSKILLS_GORTEX_TRACKED === "0") return false;
-  if (!repoRoot) return false;
-  if (fs.existsSync(path.join(repoRoot, ".gortex.yaml"))) return true;
-  const targets = [repoRoot, mainRepoRoot(repoRoot)].filter(Boolean).map(normPath);
-  return listTrackedRepos(opts).some(entry => {
-    const normEntry = normPath(entry);
-    return targets.some(target => normEntry === target || target.startsWith(normEntry + path.sep));
-  });
+/** git 이 저장소로 인정하는 모양인가. 빈 .git 이나 사라진 gitdir 를 가리키는 파일은 아니다. 프로세스를 띄우지 않고 git 과 같은 세 가지를 본다. */
+export function isGitRepository(repoRoot) {
+  const git = gitDirs(repoRoot);
+  return Boolean(git) && fs.existsSync(path.join(git.dir, "HEAD")) && ["objects", "refs"].every((name) => fs.existsSync(path.join(git.common, name)));
 }
+
+/** "tracked" | "untracked" | "unknown"(설정을 읽지 못해 알 수 없음). 연결된 작업 트리는 본 저장소의 등록과 표식을 따른다. */
+export function trackingState(repoRoot, opts = {}) {
+  const env = opts.env || process.env;
+  if (env.DOTSKILLS_GORTEX_TRACKED === "1") return "tracked";
+  if (env.DOTSKILLS_GORTEX_TRACKED === "0" || !repoRoot) return "untracked";
+  const git = gitDirs(repoRoot);
+  const main = git?.linked && path.basename(git.common) === ".git" ? path.dirname(git.common) : null;
+  const roots = [repoRoot, main].filter(Boolean);
+  if (roots.some((root) => fs.existsSync(path.join(root, ".gortex.yaml")))) return "tracked";
+  const entries = listTrackedRepos(opts);
+  if (!entries) return "unknown";
+  const targets = roots.map(normPath);
+  const listed = entries.some((entry) => {
+    const normEntry = normPath(entry);
+    if (targets.some((target) => normEntry === target || target.startsWith(normEntry + path.sep))) return true;
+    // 별도 Git 디렉터리와 서브모듈은 공통 디렉터리의 자리로 본 저장소를 알 수 없어, 등록된 저장소의 것과 견준다.
+    return git?.linked === true && gitDirs(entry)?.id === git.id;
+  });
+  return listed ? "tracked" : "untracked";
+}
+
+export const isRepoTracked = (repoRoot, opts) => trackingState(repoRoot, opts) === "tracked";
 
 export function isSourceFile(filePath) {
   if (typeof filePath !== "string" || !filePath.trim()) return false;

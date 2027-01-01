@@ -20,7 +20,7 @@ process.on("uncaughtException", done);
 if (process.env.DOTSKILLS_SKIP_HOOKS === "1") done();
 
 let raw = "";
-try { raw = await new Promise(r => { let s = ""; process.stdin.on("data", c => s += c); process.stdin.on("end", () => r(s)); process.stdin.on("error", () => r("")); }); } catch { done(); }
+try { raw = await new Promise(r => { let s = ""; process.stdin.setEncoding("utf8"); process.stdin.on("data", c => s += c); process.stdin.on("end", () => r(s)); process.stdin.on("error", () => r("")); }); } catch { done(); }
 
 let inp = {};
 try { inp = JSON.parse(raw) || {}; } catch { done(); }

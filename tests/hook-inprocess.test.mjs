@@ -24,6 +24,7 @@ function counted(env, log, run) {
 const nodes = (spawned) => spawned.filter((line) => line.startsWith("node\t"));
 
 test("Grok 과 Antigravity 의 훅은 다리 프로세스 하나로 끝난다", () => sandbox(({ base, dot, env, work, cli, dm, shell, at, files }) => {
+  fs.mkdirSync(at(".grok"), { recursive: true });   // 설치기가 이 PC 의 PATH 와 상관없이 Grok 을 찾게 한다
   cli("install");
   dm("add", "decision", "--text", "배포서버는 알파다");
   const log = path.join(base, "spawn.log"), grok = json(at(".grok", "hooks", "dotskills.json")).hooks, agy = json(files.agy)["dotskills-decision-memory"];
@@ -149,6 +150,7 @@ test("설치기가 Codex 의 hooks.json 에 적은 결과 요약·결정·세션
 }));
 
 test("엔진을 부르는 명령은 셸도 node 도 거치지 않는다", () => sandbox(({ base, env, work, cli, at, files }) => {
+  fs.mkdirSync(at(".grok"), { recursive: true });   // 설치기가 이 PC 의 PATH 와 상관없이 Grok 을 찾게 한다
   cli("install");
   const engine = /\.dotskills\/bin\/dotskills(?:\.exe)?"? context hook --host (\w+)$/;
   for (const [file, host] of [[files.settings, "claude"], [files.codex, "codex"], [at(".grok", "hooks", "dotskills.json"), "grok"]]) {

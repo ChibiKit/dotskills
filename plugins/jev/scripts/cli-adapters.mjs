@@ -99,7 +99,10 @@ function launcher(file) {
 
 function findCli(name) {
   const set = process.env[`JEV_CLI_BIN_${name.toUpperCase()}`]?.trim();
-  if (set) return isFile(set) ? launcher(set) : null;
+  if (set) {
+    const file = path.resolve(set);   // 실행은 빈 임시 폴더에서 하므로, 찾은 자리를 여기서 절대 경로로 굳힌다
+    return isFile(file) ? launcher(file) : null;
+  }
   const suffixes = process.platform === "win32" ? [".exe", ".cmd"] : [""];
   for (const dir of (process.env.PATH || "").split(path.delimiter).filter(d => path.isAbsolute(d))) {
     for (const suffix of suffixes) {

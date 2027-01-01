@@ -1,7 +1,7 @@
 /** backend — 다섯 단계 가운데 어느 판단 백엔드를 쓸지 환경변수와 설치된 CLI 로 정한다. */
 import { availableClis, cliDisabled, pinnedCli } from "./cli-adapters.mjs";
 import { llmKeyName, llmReady, llmTarget } from "./llm-api.mjs";
-import { resolveCachedModel } from "./model-resolver.mjs";
+import { liteModel } from "./lite-models.mjs";
 
 export { mask, redactKeys, validConfidence } from "./llm-text.mjs";
 
@@ -61,8 +61,9 @@ export function decisionsEndpoint() {
   return base.replace(/\/+$/, "") + "/decisions";
 }
 
+/** 모델 캐시가 비어도 던지지 않는다: 문서에 적은 기본값으로 묻는다. */
 export function decisionsModel() {
-  return process.env.DECISIONS_MODEL || resolveCachedModel("openai", DECISIONS_MODEL_FAMILY);
+  return process.env.DECISIONS_MODEL || liteModel("decisions");
 }
 
 /** check 가 보여 줄 {backend, model, endpoint}. */

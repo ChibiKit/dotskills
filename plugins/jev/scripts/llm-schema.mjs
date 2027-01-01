@@ -1,4 +1,5 @@
 /** llm-schema — 일반 LLM 에 판단을 묻는 프롬프트·JSON 스키마와, 그 답을 Jev 모양으로 바꾸는 순수 함수. */
+import { validAnswerValue } from "./answer-check.mjs";
 import { toDecisionsQuestions } from "./decisions.mjs";
 import { mask, validConfidence } from "./llm-text.mjs";
 
@@ -30,10 +31,8 @@ export function normalizeJudgeAnswers(list, raw, source) {
   list.forEach((q, i) => {
     const a = raw && typeof raw === "object" ? raw[`q${i}`] : null;
     const key = q.type === "predicate" ? "noul" : q.type, v = a?.[key];
-    const valid = validConfidence(a?.confidence) && (
-      q.type === "choice" ? q.choices.some(c => c.value === v)
-        : q.type === "score" ? Number.isInteger(v) && v >= 0 && v < q.levels.length
-          : validConfidence(v));
+    // 일반 LLM 에는 단계 번호를 정수로 달라고 했으므로 사이 값은 형식 오류다.
+    const valid = validConfidence(a?.confidence) && (key !== "score" || Number.isInteger(v)) && validAnswerValue(key, v, { choices: q.choices?.map(c => c.value), levels: q.levels?.length });
     if (valid) answers[q.name] = { [key]: v, confidence: a.confidence, confidence_source: source };
     else missing.push(q.name);
   });

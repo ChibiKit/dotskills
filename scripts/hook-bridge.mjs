@@ -224,6 +224,69 @@ const CONTEXT_CHARS = 9_800;
 /** 상한을 넘으면 마지막 줄 끝까지의 길이. */
 const cutAt = (text) => (text.length <= CONTEXT_CHARS ? text.length : text.lastIndexOf("\n", CONTEXT_CHARS - 1) + 1 || CONTEXT_CHARS);
 
+// project-journal 이 맨 앞에 싣는 허브 브리프(engine/src/hub/brief.rs 의 compact). 체크포인트와 본문이 각각 JSON 한 줄이라 줄 끝에서 자르면 목표까지 사라진다.
+const BRIEF = /^(\[HUB-OVER-SUMMARY\][^\n]*\nbrief_hash: [a-f0-9]{64}\n(?:[^\n{][^\n]*\n)*?)(?:Latest Checkpoint:\n(\{[^\n]*\})\n)?(\{[^\n]*\})(?=\n|$)/;
+const ISSUE_CORE = ["id", "title", "goal", "status", "priority", "owns", "verifyCmd"], RULE_CORE = ["id", "kind", "title", "body"];
+const pick = (from, keys) => Object.fromEntries(keys.filter((key) => from?.[key] !== undefined).map((key) => [key, from[key]]));
+
+/** 긴 글은 처음과 끝을 남겨 가운데를, 긴 목록은 뒤를 줄이고 줄인 자리를 적는다. */
+function clip(value, chars, items) {
+  if (typeof value === "string" && value.length > chars) {
+    const half = Math.floor(chars / 2);
+    return `${value.slice(0, half).toWellFormed()} …(${value.length - 2 * half} characters cut)… ${value.slice(-half).toWellFormed()}`;
+  }
+  if (Array.isArray(value)) return [...value.slice(0, items).map((item) => clip(item, chars, items)), ...(value.length > items ? [`…(${value.length - items} more)`] : [])];
+  return isObject(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clip(item, chars, items)])) : value;
+}
+
+/**
+ * 브리프를 room 글자 안에 다시 적는다. 덜 중요한 것부터 덜어 내고 목표·제약·체크포인트는 끝까지 남긴다.
+ * 줄였다는 사실과 원문을 읽는 명령을 함께 적고, 남은 두 줄은 여전히 온전한 JSON 이다.
+ */
+function shrinkBrief([, head, checkpointLine, body], room) {
+  const doc = JSON.parse(body), checkpoint = checkpointLine && JSON.parse(checkpointLine);
+  const isRule = (node) => node?.kind === "Constraint" || node?.kind === "Invariant", rules = (doc.nodes ?? []).filter(isRule).map((node) => pick(node, RULE_CORE));
+  const id = /^[\w-]{1,64}$/.test(doc.issue?.id) ? ` ${doc.issue.id}` : "";
+  let saved = checkpoint;
+  const render = () => {
+    const missing = rules.length - (doc.nodes ?? []).filter(isRule).length;
+    const note = `Shortened to fit the host limit${missing ? `; ${missing} of ${rules.length} constraints are missing here` : ""}. Before acting, read the whole brief: \`dotskills hub brief${id}\`.`;
+    return `${head}${note}\n${saved ? `Latest Checkpoint:\n${JSON.stringify(saved)}\n` : ""}${JSON.stringify(doc)}`;
+  };
+  const shortenIssue = (chars) => () => { if (JSON.stringify(doc.issue ?? null).length > room / 2) doc.issue = clip(doc.issue, chars, 10); };
+  const steps = [
+    () => { for (const key of Object.keys(doc)) if (!["issue", "nodes", "spec", "active_owns"].includes(key)) delete doc[key]; },
+    () => { saved = clip(checkpoint, 1000, 20); },
+    () => { delete doc.spec; delete doc.active_owns; doc.nodes = rules; },
+    () => { doc.issue = pick(doc.issue, ISSUE_CORE); },
+    ...[1200, 500, 200].map((chars) => () => { doc.nodes = clip(rules, chars, Infinity); saved = clip(checkpoint, chars, 10); }),
+    ...[1.25, 2, 4, 16].map((part) => shortenIssue(Math.floor(room / part))),
+  ];
+  for (const step of steps) {
+    step();
+    if (render().length <= room) return render();
+  }
+  while (doc.nodes.length && render().length > room) doc.nodes.pop();
+  if (render().length > room) saved = pick(saved, ["headSha", "createdAt"]);
+  return render();
+}
+
+/**
+ * 결정 목록(ours)과 플러그인들의 글(theirs)을 상한 안에서 잇는다. used 는 엔진이 앞에 붙일 결정 목록의 길이다.
+ * 브리프가 없으면 전처럼 마지막 줄 끝에서 자른다.
+ */
+export function fitSessionStart(ours, theirs, used = 0) {
+  const all = [ours, theirs].filter(Boolean).join("\n\n"), brief = BRIEF.exec(theirs), taken = used || ours.length;
+  if (!brief || (used ? used + 2 : 0) + all.length <= CONTEXT_CHARS) return all.slice(0, cutAt(all)).trim();
+  const lines = (text, limit) => (text.length <= limit ? text : text.slice(0, Math.max(0, text.lastIndexOf("\n", limit)))).trim();
+  // 결정 목록이 아무리 길어도 절반은 브리프의 몫이다.
+  const room = Math.max(CONTEXT_CHARS - (taken && taken + 2), CONTEXT_CHARS / 2);
+  let fitted = theirs;
+  if (brief[0].length > room) try { fitted = shrinkBrief(brief, room) + theirs.slice(brief[0].length); } catch { /* 본문이 JSON 이 아니면 줄 끝에서 자른다. */ }
+  fitted = lines(fitted, room);
+  return [lines(ours, CONTEXT_CHARS - fitted.length - 2), fitted].filter(Boolean).join("\n\n");
+}
+
 const HOST_PLUGINS = {
   /** 스킬 폴더의 사본 가운데 사용자가 Claude 에서 끄지 않은 것. */
   claude(skills) {
@@ -249,15 +312,15 @@ const HOST_PLUGINS = {
 };
 
 /** 결정 요약과 여러 플러그인의 세션 시작 훅을 이 프로세스 하나에서 돌려 한 글로 낸다. */
-async function sessionStart(host, where, input, { byEngine = false } = {}) {
+async function sessionStart(host, where, { dotskills_context_used: used, ...input }, { byEngine = false } = {}) {
   // Grok 은 ~/.claude/settings.json 의 훅도 돌린다. 거기서 낸 글은 버려지고, 같은 일은 grok 쪽 등록이 한다.
   const call = normalizeHookEvent(host, "SessionStart", input);
   if (process.env.GROK_HOOK_EVENT || !call) return {};
   const decisions = path.join(dotHome(), "decision-memory", "hooks", "hooks.json"), briefed = byEngine || fs.existsSync(decisions);
   const files = HOST_PLUGINS[host](where).map((dir) => path.join(dir, "hooks", "session-start.json")).filter((file) => fs.existsSync(file));
   const results = await Promise.all([...(briefed && !byEngine ? [decisions] : []), ...files].map((file) => runHooks(file, "SessionStart", { ...input, ...payloadOf(call) }, { briefed })));
-  const all = results.map(({ context }) => context).filter(Boolean).join("\n\n"), text = all.slice(0, cutAt(all)).trim();
-  return renderHookAnswer(host, "SessionStart", { context: text });
+  const texts = results.map(({ context }) => context), ours = briefed && !byEngine ? texts.shift() : "";
+  return renderHookAnswer(host, "SessionStart", { context: fitSessionStart(ours, texts.filter(Boolean).join("\n\n"), byEngine && used > 0 ? used : 0) });
 }
 
 // ── Antigravity ─────────────────────────────────────────────

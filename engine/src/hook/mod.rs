@@ -282,7 +282,15 @@ fn within_budget(call: NormalizedHookEvent, work: Work, ctx: &Context) -> Result
     }
 }
 
-/// 세션 시작의 두 글을 결정 목록부터 잇는다.
+/// 다리에 줄 입력. 앞에 붙일 결정 목록의 길이를 적어, 다리가 남은 자리에 맞춰 허브 브리프를 줄이게 한다.
+/// 다리의 글을 여기서 줄 끝에 맞춰 자르면 한 줄로 적은 목표와 제약이 통째로 빠진다.
+fn with_used(raw: &[u8], ours: &str) -> Vec<u8> {
+    let Ok(Value::Object(mut input)) = serde_json::from_slice(raw) else { return raw.to_vec() };
+    input.insert("dotskills_context_used".into(), ours.encode_utf16().count().into());
+    Value::Object(input).to_string().into_bytes()
+}
+
+/// 세션 시작의 두 글을 결정 목록부터 잇는다. 결정 목록은 2KB 남짓이라 다리가 줄여 준 글과 함께 상한 안에 든다.
 fn merge_start(ours: &str, others: Option<String>) -> Answer {
     let others: Value = others.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
     let theirs = others.pointer("/hookSpecificOutput/additionalContext").and_then(Value::as_str).unwrap_or("");
@@ -305,13 +313,13 @@ fn respond(host: Host, event: Event, target: Option<String>, raw: &[u8]) -> (Str
     let ctx = Context::new(dot, host, event, target);
     if let (Some(call), Some(work)) = (call, work) {
         if !wants_js(&ctx) && ctx.is_decision_memory() {
-            let others = matches!(work, Work::StartWithPlugins).then(|| js::Js::start(host, event, &ctx, raw, &["--briefed"]));
+            let others = matches!(work, Work::StartWithPlugins).then(|| js::Js::start(host, event, &ctx, &["--briefed"]));
             match (within_budget(call, work, &ctx), others) {
                 (Ok(Answer::Context(ours)), Some(others)) => {
-                    return (render(host, event, &merge_start(&ours, others.and_then(js::Js::answer))), "native");
+                    return (render(host, event, &merge_start(&ours, others.and_then(|js| js.answer(&with_used(raw, &ours))))), "native");
                 }
                 (Ok(Answer::Pass | Answer::Deny(_)), Some(others)) => {
-                    return (others.and_then(js::Js::answer).unwrap_or_else(pass), "native");
+                    return (others.and_then(|js| js.answer(raw)).unwrap_or_else(pass), "native");
                 }
                 (Ok(answer), None) => return (render(host, event, &answer), "native"),
                 (Err(Failure(why)), _) => eprintln!("dotskills hook: JS 훅으로 넘깁니다: {why}"),
