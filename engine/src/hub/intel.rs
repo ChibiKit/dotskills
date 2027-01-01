@@ -506,20 +506,34 @@ fn candidates(conn: &Connection, wanted: &BTreeSet<String>, runs: &BTreeSet<Stri
     Ok(order.into_iter().map(|(id, _)| id).collect())
 }
 
-/// 검색이 고른 후보 가운데 핵심어가 실제로 겹치는 명세.
+/// 대소문자·빈칸·문장 부호만 다른 글. 낱말이 하나도 없는 글은 글자 그대로 견준다.
+fn same_text(a: &str, b: &str) -> bool {
+    let (one, other) = (words(a), words(b));
+    if one.is_empty() && other.is_empty() { a.trim() == b.trim() } else { one == other }
+}
+
+/// 제목과 본문이 모두 같은 명세. 핵심어가 하나도 없어 색인으로 찾을 수 없는 글도 잡는다.
+fn identical(conn: &Connection, title: &str, north_star: &str) -> HubResult<Vec<SpecId>> {
+    let specs = all(conn, "SELECT * FROM specs WHERE status<>'archived' ORDER BY rowid", [], spec_row)?;
+    Ok(specs.into_iter().filter(|s| same_text(&s.title, title) && same_text(&s.north_star, north_star)).map(|s| s.id).collect())
+}
+
+/// 글이 똑같은 명세와, 검색이 고른 후보 가운데 핵심어가 실제로 겹치는 명세.
 fn similar(conn: &Connection, title: &str, north_star: &str) -> HubResult<Vec<SimilarSpec>> {
     let limits = Settings::of(conn);
     let lexicon = Lexicon::new(&limits);
     let wanted = lexicon.keywords(&format!("{title} {north_star}"));
-    if wanted.is_empty() {
-        return Ok(Vec::new());
+    let same = identical(conn, title, north_star)?;
+    let mut order = same.clone();
+    if !wanted.is_empty() {
+        let found = candidates(conn, &wanted, &lexicon.cjk_runs(&format!("{title} {north_star}")))?;
+        order.extend(found.into_iter().filter(|id| !same.contains(id)));
     }
-    let runs = lexicon.cjk_runs(&format!("{title} {north_star}"));
     let mut out = Vec::new();
-    for id in candidates(conn, &wanted, &runs)? {
+    for id in order {
         let found = spec(conn, id)?;
         let have = lexicon.keywords(&format!("{} {}", found.title, found.north_star));
-        let same_title = words(&found.title) == words(title);
+        let same_title = same.contains(&id) || words(&found.title) == words(title);
         let Some(score) = lexicon.similarity(&wanted, &have).or(same_title.then_some(1.0)) else { continue };
         let pick = |from: &BTreeSet<String>, other: &BTreeSet<String>, both: bool| -> Vec<String> {
             from.iter().filter(|w| other.iter().any(|o| related(w, o)) == both).cloned().collect()

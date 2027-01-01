@@ -285,7 +285,7 @@ impl HubStore {
                 spec: spec(conn, id)?,
                 nodes: nodes_of_spec(conn, id)?,
                 revisions: self.list_revisions(id)?,
-                linked_issues: self.list_issue_summaries(IssueFilter { spec_id: Some(id), status: None })?,
+                linked_issues: issue_summaries(conn, IssueFilter { spec_id: Some(id), status: None })?,
             })
         })
     }
@@ -398,27 +398,11 @@ impl HubStore {
     }
 
     pub fn list_issues(&self, filter: IssueFilter) -> HubResult<Vec<Issue>> {
-        let sql = "SELECT * FROM issues WHERE (?1 IS NULL OR status=?1) AND (?2 IS NULL OR spec_id=?2) ORDER BY rowid";
-        all(&self.conn, sql, params![filter.status, filter.spec_id], issue_row)
+        issues(&self.conn, filter)
     }
 
     pub fn list_issue_summaries(&self, filter: IssueFilter) -> HubResult<Vec<IssueSummary>> {
-        let count = |sql: &str, id: IssueId| self.conn.prepare_cached(sql)?.query_row([id], |r| r.get(0));
-        self.list_issues(filter)?
-            .into_iter()
-            .map(|issue| {
-                Ok(IssueSummary {
-                    claims: self.list_claims(Some(issue.id), true)?,
-                    stamps: self.list_stamps(issue.id)?,
-                    artifact_count: count("SELECT count(*) FROM artifacts WHERE issue_id=?1", issue.id)?,
-                    constraint_count: count(
-                        "SELECT count(*) FROM nodes WHERE issue_id=?1 AND kind='Constraint' AND superseded=0",
-                        issue.id,
-                    )?,
-                    issue,
-                })
-            })
-            .collect()
+        self.read(|conn| issue_summaries(conn, filter))
     }
 
     /// 끝난 이슈는 고칠 수 없다.

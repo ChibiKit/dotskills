@@ -57,19 +57,19 @@ pub struct BriefView {
 impl HubStore {
     pub fn brief(&self, target: BriefTarget<'_>, request: &BudgetRequest, format: BriefFormat) -> HubResult<String> {
         let budget = request.resolve(&Settings::beside(self.path()));
-        self.read(|conn| Ok(compile(conn, resolve(conn, target)?, budget, request.strict, format)?.render()))
+        self.read(|conn| Ok(compile(conn, resolve(conn, target)?, &budget, request.strict, format)?.render()))
     }
 
     /// 화면이 보여 줄 브리프. `compact` 는 에이전트가 받는 글과 글자까지 같다.
     pub fn brief_view(&self, id: IssueId, request: &BudgetRequest) -> HubResult<BriefView> {
         let budget = request.resolve(&Settings::beside(self.path()));
-        let brief = self.read(|conn| compile(conn, id, budget, request.strict, BriefFormat::Compact))?;
+        let brief = self.read(|conn| compile(conn, id, &budget, request.strict, BriefFormat::Compact))?;
         Ok(BriefView {
             issue_id: id,
             budget_mode: budget.mode(),
             budget_tokens: budget.tokens(),
             context_window: budget.window(),
-            budget_ratio: budget.ratio(),
+            budget_ratio: budget.ratio().cloned(),
             truncated: brief.doc["truncated"] == true,
             token_count: brief.estimate,
             authority: AUTHORITY,
@@ -168,6 +168,12 @@ fn hash(snapshot: &Map<String, Value>) -> String {
     format!("{:x}", Sha256::digest(text(snapshot)))
 }
 
+/// 브리프의 해시로 읽을 수 있는 글인가.
+#[must_use]
+pub(super) fn is_hash(text: &str) -> bool {
+    text.len() == 2 * <Sha256 as Digest>::output_size() && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 pub(super) fn current_hash(conn: &Connection, issue: &Issue) -> HubResult<String> {
     Ok(hash(&snapshot(conn, issue)?))
 }
@@ -198,6 +204,33 @@ impl Brief {
                 // JSON 한 줄로 적어 메모 속 줄바꿈이 다른 지시처럼 보이지 않게 한다.
                 let checkpoint = body.remove(CHECKPOINT).map(|c| format!("Latest Checkpoint:\n{}\n", text(&c))).unwrap_or_default();
                 format!("{HEADER}\nbrief_hash: {}\n{GUARD}\n{checkpoint}{}", self.hash, text(&body))
+            }
+        }
+    }
+
+    /// 머리에 적힌 예산을 바꾼다.
+    fn set_budget(&mut self, budget: &Budget) {
+        self.doc.insert("budget_mode".into(), json!(budget.mode()));
+        self.doc.insert("budget_tokens".into(), json!(budget.tokens()));
+        self.doc.insert("context_window".into(), json!(budget.window()));
+        self.doc.insert("budget_ratio".into(), json!(budget.ratio()));
+    }
+
+    /// 지금 남은 내용을 그대로 담는 가장 작은 예산. 예산이 커지면 그 숫자도 길어지므로 다시 적어 보고 잰다.
+    /// 숫자 하나에 글자가 하나씩 느는 만큼보다 예산이 빨리 늘어 반드시 멈추고, 그보다 큰 예산도 모두 통과한다.
+    #[must_use]
+    fn minimum(&self, budget: &Budget) -> usize {
+        let mut tried = Self { doc: self.doc.clone(), hash: self.hash.clone(), format: self.format, estimate: self.estimate, dropped: Vec::new() };
+        let mut tokens = self.estimate;
+        loop {
+            let needed = budget.retries(tokens).map(|budget| {
+                tried.set_budget(&budget);
+                tried.measure();
+                tried.estimate
+            });
+            match needed.max() {
+                Some(needed) if needed > tokens => tokens = needed,
+                _ => return tokens,
             }
         }
     }
@@ -286,7 +319,7 @@ const EXTRAS: &[&str] = &["events", "artifacts", "other_nodes", "stamps", "claim
 /// 목표·소유 경로·제약·불변 조건·최근 체크포인트는 어느 목록에도 없다.
 const CONTEXT: &[&str] = &["spec_nodes", "spec", "checks", "reads", "needs", "fails", "details"];
 
-fn compile(conn: &Connection, id: IssueId, budget: Budget, strict: bool, format: BriefFormat) -> HubResult<Brief> {
+fn compile(conn: &Connection, id: IssueId, budget: &Budget, strict: bool, format: BriefFormat) -> HubResult<Brief> {
     let limits = Settings::of(conn);
     let issue = issue(conn, id)?;
     let mut doc = snapshot(conn, &issue)?;
@@ -325,10 +358,6 @@ fn compile(conn: &Connection, id: IssueId, budget: Budget, strict: bool, format:
     doc.extend([
         ("brief_hash".into(), json!(hash)),
         ("authority".into(), json!(AUTHORITY)),
-        ("budget_mode".into(), json!(budget.mode())),
-        ("budget_tokens".into(), json!(budget.tokens())),
-        ("context_window".into(), json!(budget.window())),
-        ("budget_ratio".into(), json!(budget.ratio())),
         ("estimated_tokens".into(), json!(0)),
         ("truncated".into(), json!(false)),
         ("dropped_sections".into(), json!([])),
@@ -341,20 +370,26 @@ fn compile(conn: &Connection, id: IssueId, budget: Budget, strict: bool, format:
         doc.insert(CHECKPOINT.into(), checkpoint);
     }
     let mut brief = Brief { doc, hash, format, estimate: 0, dropped: Vec::new() };
+    brief.set_budget(budget);
     brief.measure();
     let Some(limit) = budget.tokens() else {
         EXTRAS.iter().for_each(|section| brief.drop_section(section));
         return Ok(brief);
     };
+    // 덜어 낸 목록도 자리를 차지하므로 다 덜어 낸 것이 언제나 가장 작지는 않다.
+    let mut minimum = usize::MAX;
     for section in EXTRAS.iter().chain(CONTEXT) {
         if brief.estimate <= limit {
             return Ok(brief);
+        }
+        if strict {
+            minimum = minimum.min(brief.minimum(budget));
         }
         brief.drop_section(section);
     }
     if brief.estimate > limit {
         if strict {
-            return Err(HubError::BudgetTooSmall { minimum_tokens: brief.estimate, brief_hash: brief.hash });
+            return Err(HubError::BudgetTooSmall { minimum_tokens: minimum.min(brief.minimum(budget)), brief_hash: brief.hash });
         }
         brief.doc.insert("truncated".into(), json!(true));
         brief.measure();

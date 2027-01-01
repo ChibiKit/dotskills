@@ -9,9 +9,9 @@ use regex::Regex;
 use std::{collections::BTreeSet, sync::LazyLock};
 
 /// 금지나 허용으로 잘못 읽기 쉬운 말. 방향이 없다.
-const NEUTRAL: &str = r"불가피[가-힣]*|不可(?:避|欠|或缺|逆|变|變|见|見|靠|信|能|分割|思|知)|不可用(?:时|時|的|性|$)|不得[不已]|要不要|不必[须須]?";
+const NEUTRAL: &str = r"불가피[가-힣]*|不可(?:避|欠|或缺|逆|变|變|见|見|靠|信|能|分割|思|知)|不可用(?:时|時|的|性|$)|不得[不已]|要不要|是不是|不必[须須]?";
 /// 금지를 부정하거나 꼭 하라는 말. 금지 낱말이 들어 있어도 허용이다.
-const DOUBLE_NEGATIVE: &str = r"\bnot\W+(?:forbidden|prohibited|banned|disallowed)\b|\bno\W+est[áa]n?\W+prohibid[oa]s?\b|\bpas\W+interdit(?:e|s|es)?\b|\bnicht\W+(?:verboten|untersagt)\b|(?:금지|제외)(?:하|되)지 ?(?:않|말)[가-힣]*|지 ?않으면 ?안 ?[된되돼됩][가-힣]*|な(?:く(?:て)?は|ければ)(?:なら|いけ)(?:ない|ません)|禁止(?:し|され)(?:ない|ません|ていない|ていません)|(?:不|未|没有|沒有)(?:被)?禁止";
+const DOUBLE_NEGATIVE: &str = r"\bnot\W+(?:forbidden|prohibited|banned|disallowed)\b|\bno\W+est[áa]n?\W+prohibid[oa]s?\b|\bpas\W+interdit(?:e|s|es)?\b|\bnicht\W+(?:verboten|untersagt)\b|\b(?:no\s+longer|never|not\s+be)\s+(?:forbidden|prohibited|banned|disallowed)\b|\bno\s+(?:bans?|prohibitions?)(?:\s+on)?\b|\b\w+n['’]t\s+(?:be\s+)?(?:forbidden|prohibited|banned|disallowed|forbid|prohibit|ban|disallow)\b|\b(?:not|never)\s+(?:forbid|prohibit|ban|disallow)\b|\bno\s+(?:(?:se|es|son|est[áa]n?|ha\s+sido|han\s+sido)\s+)?(?:proh[íi]be[ns]?|prohibir|prohibid[oa]s?|vetad[oa]s?)\b|\bpas\s+prohib(?:é|ée|és|ées)\b|\bn['’](?:est|était)\s+plus\s+(?:interdite?|prohibée?)\b|\bne\s+sont\s+plus\s+(?:interdite?s|prohibée?s)\b|\bn['’]interdi(?:t|sent)\s+pas\b|\b(?:keineswegs|keinesfalls|nicht\s+(?:mehr|länger))\s+(?:verboten|untersagt)\b|(?:금지|제외)(?:하|되)지 ?(?:않|말)[가-힣]*|(?:금지|제외)(?:된|되는|한|하는)? ?(?:대상|사항|항목|행위|것)?(?:이|은|는|가|도)? ?아(?:니|닙|님|닌|닐)[가-힣]*|지 ?않으면 ?안 ?[된되돼됩][가-힣]*|な(?:く(?:て)?は|ければ)(?:なら|いけ)(?:ない|ません)|禁止(?:し|され)(?:ない|ません|ていない|ていません)|禁(?:止され|止し|じられ|じ)ては?い(?:ない|ません)|禁止(?:対象|事項)?(?:では|じゃ)(?:ない|なく|なかった|ありません)|(?:不|未|没有|沒有)(?:被)?禁止|(?:并非|並非|不是)(?:被)?禁止";
 /// 그 자체로 금지인 말.
 const FORBID: &str = r"\b(?:never|forbids?|forbidden|ban(?:s|ned)?|prohibit(?:s|ed)?|disallow(?:s|ed)?)\b|\b(?:nunca|jamás|jamas|prohibid[oa]s?|prohibir|proh[íi]be[ns]?|vetad[oa]s?)\b|\b(?:jamais|interdi(?:t|te|ts|tes|re|sent|sons|sez)|prohib(?:é|ée|és|ées|er|ent))\b|\b(?:nie|niemals|verboten\w*|verbiet\w*|untersag\w*|unzulässig\w*)\b|(?:금지|불가|제외)[가-힣]*|厳禁|禁止|禁じ|決して|严禁|嚴禁|不得|不可以?|不准|不[许許]可?|不允[许許]|切勿|[请請]勿|[绝絕决決]不";
 /// 허용하거나 요구하는 말.
@@ -122,8 +122,11 @@ fn custom(words: &[String]) -> Option<Regex> {
         let edge = |c: Option<char>| if c.is_some_and(|c| c.is_alphanumeric() && !is_cjk(c)) { r"\b" } else { "" };
         format!("{}{}{}", edge(w.chars().next()), regex::escape(w), edge(w.chars().last()))
     };
+    // 앞에 적힌 짧은 말이 그것으로 시작하는 긴 말을 가리지 않게 긴 것부터 견준다.
+    let mut words: Vec<&String> = words.iter().collect();
+    words.sort_by_key(|word| std::cmp::Reverse(word.len()));
     // 너무 많이 적어 식이 커지면 더한 말 없이 판정한다.
-    (!words.is_empty()).then(|| Regex::new(&words.iter().map(word).collect::<Vec<_>>().join("|")).ok()).flatten()
+    (!words.is_empty()).then(|| Regex::new(&words.into_iter().map(word).collect::<Vec<_>>().join("|")).ok()).flatten()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,12 +241,32 @@ impl Lexicon {
         self.statement(fallback, title, body)
     }
 
+    /// 소문자로 바꾼 글의 문장들. 사용자가 더한 말에 든 문장 부호에서는 나누지 않는다.
+    fn sentences<'a>(&self, lower: &'a str) -> Vec<&'a str> {
+        let own: Vec<_> = [&self.forbid, &self.allow].into_iter().flatten().flat_map(|words| words.find_iter(lower)).map(|found| found.range()).collect();
+        let (mut out, mut start) = (Vec::new(), 0);
+        for (at, mark) in lower.char_indices() {
+            let ends = match mark {
+                '\n' | ';' | '!' | '?' | '。' | '；' | '！' | '？' => true,
+                '.' => lower[at..].starts_with(". "),
+                _ => false,
+            };
+            if ends && !own.iter().any(|word| word.contains(&at)) {
+                out.push(&lower[start..at]);
+                start = at + mark.len_utf8();
+            }
+        }
+        out.push(&lower[start..]);
+        out.retain(|s| !s.trim().is_empty());
+        out
+    }
+
     fn statement(&self, fallback: Option<Polarity>, title: &str, body: &str) -> Statement {
         let text = if body.trim().is_empty() { title.to_owned() } else { format!("{title}: {body}") };
         let title_words = self.rule_words(title);
-        let ends = ['\n', ';', '!', '?', '。', '；', '！', '？'];
-        let mut sentences: Vec<&str> = body.split(ends).flat_map(|s| s.split(". ")).collect();
-        sentences.retain(|s| !s.trim().is_empty());
+        // 낱말의 자리를 소문자에서 찾으므로 나누는 것도 소문자에서 한다.
+        let lower = body.to_lowercase();
+        let mut sentences = self.sentences(&lower);
         if sentences.is_empty() {
             sentences.push(title);
         }

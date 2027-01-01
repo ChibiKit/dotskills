@@ -47,8 +47,10 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 검색: 낱말 색인 `hub_fts` 와 세 글자 색인 `hub_fts_trigram` 을 트리거가 함께 채운다. 표를 바꾸면 `SCHEMA_VERSION` 을 올리고 `schema.rs` 의 `upgrade` 한 트랜잭션에서 옮긴다. 모르는 버전은 열지 않는다.
 - 설정: 한도·비율·기본 포트는 `settings.rs` 에만 적는다(환경변수 → `hub.config.json` → 기본값). 브리프 예산은 `budget.rs` 가 정한다. 주소·CSP·요청 크기는 보안 값이라 설정으로 열지 않는다.
 - 요청 검사: Host·토큰·Origin·크기는 `server.rs` 가 본문을 읽기 전에 본다. `api.rs` 는 길 안내만 한다.
+- 읽기: 여러 번 나눠 읽는 공개 함수는 `HubStore::read` 로 감싸고, 그 안에서는 `&Connection` 을 받는 `sql.rs` 의 조각을 부른다.
+- 옮겨 오기: 이슈는 저장하기 전에 `Entry` 로 읽는다. 생략·`null`·값은 `Given` 으로 가르고, 외부 ID 는 `reference` 하나로만 읽는다.
 - 금지: `cli.rs` 나 서버에 SQL·상태 규칙을 두지 않는다. 규칙은 `HubStore` 에 넣어 명령줄과 API 가 함께 쓴다.
-- 분할 계획: `store.rs` 가 800줄에 닿으면 산출물과 이벤트를, `types.rs` 는 소유권 경로를, `cli.rs` 는 인자 읽기를, `server.rs` 는 요청 머리 읽기를 떼어 낸다.
+- 분할 계획: `store.rs` 가 800줄에 닿으면 산출물과 이벤트를, `types.rs` 는 소유권 경로를, `cli.rs` 는 인자 읽기를, `server.rs` 는 요청 머리 읽기를, `import_linear.rs` 는 내보내기 읽기(`Given`·`Entry`·`ProjectKey`)를 떼어 낸다.
 
 ### `engine/src/hub/ui`
 - 파일: `app.js`, `artifacts.js`, `board.js`, `i18n.js`, `messages.js`, `specs.js`
@@ -131,7 +133,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `mod.rs`
 
 ### `engine/tests/store`
-- 파일: `context_store_size.rs`, `db_claim.rs`, `db_claim2.rs`, `db_claim3.rs`, `db_claim4.rs`, `db_claim5.rs`, `hub_core.rs`, `hub_intel.rs`, `hub_search.rs`, `main.rs`, `map_query.rs`, `runtime_db.rs`
+- 파일: `context_store_size.rs`, `db_claim.rs`, `db_claim2.rs`, `db_claim3.rs`, `db_claim4.rs`, `db_claim5.rs`, `hub_core.rs`, `hub_intel.rs`, `hub_reads.rs`, `hub_rules.rs`, `hub_search.rs`, `main.rs`, `map_query.rs`, `runtime_db.rs`
 - 크레이트 하나. 문맥·지도·실행 상태·스킬 DB.
 
 ### `engine/tests/store/context_mode`
@@ -148,7 +150,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `mod.rs`
 
 ### `engine/tests/workflow`
-- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `hub_cli.rs`, `hub_server.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
+- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `hub_brief.rs`, `hub_cli.rs`, `hub_import.rs`, `hub_server.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
 - 크레이트 하나. 훅·점검표·프로젝트 시작.
 
 ### `engine/tests/workflow/gitrepo`

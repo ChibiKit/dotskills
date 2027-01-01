@@ -53,7 +53,7 @@ fn entries(table: &str) -> Vec<String> {
             }
             (None, '/') if chars.peek() == Some(&'*') => {
                 let mut last = chars.next();
-                while let Some(next) = chars.next() {
+                for next in chars.by_ref() {
                     if last == Some('*') && next == '/' {
                         break;
                     }
