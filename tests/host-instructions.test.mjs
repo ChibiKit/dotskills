@@ -26,12 +26,11 @@ function snapshot(dir) {
   }));
 }
 const rulesOf = (state, host) => state.findings.filter((finding) => finding.hosts.includes(host)).map((finding) => finding.rule);
-const idOf = (state, rule, fix) => state.findings.find((finding) => finding.rule === rule && (!fix || finding.fix === fix)).id;
 /** 은퇴한 도구 절이 든 Codex 파일을 두고 그 절을 지우는 계획을 세운다. */
 function planned({ at, home, env }, codex = `\uFEFF${installed("codex", MINE + RETIRED + TAIL).replaceAll("\n", "\r\n")}`) {
   const file = at(".codex", "AGENTS.md");
   write(file, codex);
-  const state = inspectInstructions({ home, env }), id = idOf(state, "orphan-plugin", "auto"), plan = buildPlan(state, [id]);
+  const state = inspectInstructions({ home, env }), id = state.findings.find((finding) => finding.rule === "orphan-plugin" && finding.edits).id, plan = buildPlan(state, [id]);
   return { file, codex, state, id, plan, hash: plan.hash };
 }
 
@@ -102,7 +101,7 @@ test("나머지 진단 규칙: 우선순위 주장·등록 없는 훅·낡은 �
   assert.deepEqual(got("codex"), ["dup-section", "dup-topic", "dup-topic", "orphan-plugin", "orphan-plugin", "orphan-skill"]);
   assert.deepEqual(got("claude"), []);
   // 정리 계획은 낡은 블록을 지금 판으로 바꾸고, 같은 글의 둘째 절만 지운다.
-  const plan = buildPlan(state), [codex, agy] = ["AGENTS.md", "GEMINI.md"].map((name) => plan.files.find((item) => path.basename(item.file) === name).after);
+  const plan = buildPlan(state, state.findings.filter((finding) => finding.edits).map((finding) => finding.id)), [codex, agy] = ["AGENTS.md", "GEMINI.md"].map((name) => plan.files.find((item) => path.basename(item.file) === name).after);
   assert.equal(codex.split("# 반복").length, 2);
   assert.ok(!codex.includes("codemap query") && codex.includes("`codemap` 은 잊는다") && codex.includes("# 갈래 (둘)"));
   assert.ok(agy.includes(renderBlock("dotskills-noguess", BLOCKS[2].body("antigravity"), "\n")) && agy.includes("다른 모든 지시보다 우선한다"));
@@ -110,7 +109,7 @@ test("나머지 진단 규칙: 우선순위 주장·등록 없는 훅·낡은 �
 
 test("doctor-readonly: 진단과 미리 보기는 파일을 쓰지 않고, 본문과 홈 경로 없이 한 화면에 든다", () => sandbox((box) => {
   const { at, home, tryCli } = box;
-  write(at(".claude", "CLAUDE.md"), installed("claude", MINE)); write(at(".grok", "AGENTS.md"), installed("grok", MINE));
+  write(at(".claude", "CLAUDE.md"), installed("claude", MINE)); write(at(".grok", "AGENTS.md"), installed("grok", MINE).replace("- 짐작으로 구현", "- 옛 글"));
   write(at(".gemini", "GEMINI.md"), `${SECRET}\n<!-- BEGIN dotskills-security -->\n`);
   const { id } = planned(box), before = snapshot(home);
   const screen = tryCli("doctor", "--instructions"), json = tryCli("doctor", "--instructions", "--json"), preview = tryCli("instructions"), one = tryCli("instructions", "--dry-run", "--only", id);
@@ -233,7 +232,7 @@ test("링크를 따라가 계정별 사본에 닿는 파일은 계획에 들지 
   const managed = at("AppData", "Roaming", "orca", "codex-accounts", "one", "home");
   fs.rmdirSync(at(".codex")); fs.mkdirSync(path.dirname(managed), { recursive: true }); fs.renameSync(account, managed);
   fs.symlinkSync(managed, at(".codex"), "junction");
-  assert.equal(buildPlan(inspectInstructions({ home, env: box.env })).hash, null);
+  assert.ok(inspectInstructions({ home, env: box.env }).findings.every((item) => item.fix === "manual"));
 }));
 
 test("미리 본 뒤 링크가 다른 파일을 가리키면 내용이 같아도 쓰지 않는다", () => sandbox((box) => {
@@ -317,4 +316,51 @@ test("제거는 두 호스트가 함께 쓰는 파일을 한 번만 고치고, �
   fs.renameSync(at(".codex"), at("account")); fs.symlinkSync(at("account"), at(".codex"), "junction");
   assert.match(off({ CODEX_HOME: at("account") }).problems.join(), /계정별 사본/);
   assert.equal(fs.readFileSync(file, "utf8"), text);
+}));
+
+test("CLI 를 따로 실행하는 사이 링크가 내용이 같은 다른 파일을 가리키면 적용도 복원도 하지 않는다", () => sandbox((box) => {
+  const { at, dot, home, tryCli } = box, { file, codex, id, hash } = planned(box);
+  const point = (name) => { fs.rmdirSync(at(".codex")); fs.symlinkSync(at(name), at(".codex"), "junction"); };
+  fs.renameSync(at(".codex"), at("one")); fs.cpSync(at("one"), at("two"), { recursive: true });
+  fs.symlinkSync(at("two"), at(".codex"), "junction");
+  const late = tryCli("instructions", "--apply", "--only", id, "--plan", hash);
+  assert.deepEqual([late.status, /PLAN_STALE/.test(late.stderr)], [1, true], late.stdout);
+  assert.equal(fs.readFileSync(file, "utf8"), codex);
+
+  point("one");
+  const plan = /--plan ([0-9a-f]{64})/.exec(tryCli("instructions", "--only", id).stdout)[1];
+  const key = /--restore (\S+)/.exec(tryCli("instructions", "--apply", "--only", id, "--plan", plan).stdout)[1];
+  const applied = fs.readFileSync(file, "utf8"), two = at("two", "AGENTS.md");
+  assert.notEqual(applied, codex);
+  // 지금 가리키는 파일이 적용 결과와 같아도, 원본과 같아도 다른 파일이다.
+  for (const text of [applied, codex]) {
+    write(two, text); point("two");
+    const result = tryCli("instructions", "--restore", key);
+    assert.deepEqual([result.status, result.stdout.split(" ")[0]], [1, "preserved-relinked"]);
+    assert.deepEqual([fs.readFileSync(two, "utf8"), fs.readFileSync(at("one", "AGENTS.md"), "utf8")], [text, applied]);
+  }
+  // 실제 경로가 없는 기록도 믿지 않는다.
+  point("one");
+  const journalFile = path.join(dot, "state", "instructions", key, "journal.json"), saved = fs.readFileSync(journalFile, "utf8"), journal = JSON.parse(saved);
+  delete journal.files[0].realPath; write(journalFile, journal);
+  assert.deepEqual(restorePlan(key, { dotHome: dot, home, env: box.env }).map((item) => item.status), ["preserved-relinked"]);
+  write(journalFile, saved);
+  assert.equal(tryCli("instructions", "--restore", key).status, 0);
+  assert.equal(fs.readFileSync(file, "utf8"), codex);
+}));
+
+test("기본 계획은 dotskills 블록만 담고, 사용자가 쓴 절은 --only 로 골라야 들어간다", () => sandbox(({ at, home, env, tryCli }) => {
+  const file = at(".codex", "AGENTS.md"), user = `${RETIRED}# 반복\n같음\n\n# 반복\n같음\n`;
+  write(file, user);
+  const state = inspectInstructions({ home, env }), ids = state.findings.filter((finding) => finding.edits).map((finding) => finding.id);
+  assert.deepEqual(buildPlan(state), { only: [], files: [], hash: null });
+  assert.deepEqual(state.findings.filter((finding) => finding.edits).map((finding) => [finding.rule, finding.fix]), [["orphan-plugin", "select"], ["dup-topic", "select"]]);
+  const preview = tryCli("instructions");
+  assert.equal(preview.status, 0);
+  assert.ok(preview.stdout.includes(ids.join(", ")) && !preview.stdout.includes("--plan"), preview.stdout);
+  assert.equal(buildPlan(state, ids).files[0].after, "# 반복\n같음\n\n");
+
+  write(file, installed("codex", user).replace("- 짐작으로 구현", "- 옛 글"));
+  const mixed = buildPlan(inspectInstructions({ home, env }));
+  assert.deepEqual([mixed.only.length, mixed.files[0].after], [1, installed("codex", user)]);
 }));

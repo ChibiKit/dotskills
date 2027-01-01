@@ -506,3 +506,11 @@ test("링크된 지시 파일: 계정별 사본에는 쓰지 않고, 두 호스�
   assert.equal(installMasterPrompt({ root: ROOT, home: shared, env }).tier1.some((item) => item.written), false);
   assert.equal(fs.readFileSync(globalFiles(shared).codex, "utf8"), text);
 });
+
+test("제목 경계는 CommonMark 의 ATX 제목이다: 0~3칸 들여쓰기·탭·빈 제목에서 멈추고, 제목이 아닌 줄은 본문이다", () => {
+  for (const next of [" # 다음", "  ## 다음", "   ###### 다음", "#\t다음", "#", "  ##", "  <!-- BEGIN 남의 블록 -->"]) for (const eol of ["\n", "\r\n"]) {
+    const keep = `${next}${eol}남을 글${eol}`;
+    assert.equal(removeHeadingSection(`# A${eol}지울 글${eol}${keep}`, "# A"), keep, JSON.stringify(next));
+  }
+  for (const text of ["    # 코드", "\t# 코드", "####### 일곱", "#붙음", "\u00a0# 공백 아님", "```\n  # 울타리 안\n```"]) assert.equal(removeHeadingSection(`# A\n${text}\n# B\n`, "# A"), "# B\n", JSON.stringify(text));
+});

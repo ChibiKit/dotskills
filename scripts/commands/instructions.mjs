@@ -27,7 +27,7 @@ function options(args) {
 }
 
 function restore(id) {
-  const label = { restored: "되돌림", unchanged: "이미 원본과 같음", "preserved-modified": "적용 뒤 고친 파일이라 그대로 둠", "preserved-unmanaged": "지금 관리하는 지시 파일이 아니라 그대로 둠" };
+  const label = { restored: "되돌림", unchanged: "이미 원본과 같음", "preserved-modified": "적용 뒤 고친 파일이라 그대로 둠", "preserved-relinked": "링크가 적용할 때와 다른 파일을 가리켜 그대로 둠", "preserved-unmanaged": "지금 관리하는 지시 파일이 아니라 그대로 둠" };
   const results = restorePlan(id, { dotHome, home, env });
   for (const { file, status } of results) console.log(`${status}  ${maskHome(file, home)}  ${label[status]}`);
   return results.some(({ status }) => status.startsWith("preserved")) ? 1 : 0;

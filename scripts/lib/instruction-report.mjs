@@ -70,7 +70,7 @@ export function summaryCheck({ findings }) {
 /** 한 화면(24줄, 100칸) 안에 드는 표와 추천. */
 export function describeReport({ hosts, findings }) {
   const row = (...cells) => cells.map((cell, index) => pad(String(cell), [11, 6, 9, 9, 6, 11, 6, 6, 4][index])).join("").trimEnd();
-  const advice = { auto: ({ savedBytes: saved }) => `정리 가능 ${change(saved)}`, manual: () => "수동 안내", blocked: () => "마커부터 고치기" };
+  const advice = { auto: ({ savedBytes: saved }) => `정리 가능 ${change(saved)}`, select: ({ savedBytes: saved }) => `골라서 정리 ${change(saved)}`, manual: () => "수동 안내", blocked: () => "마커부터 고치기" };
   const lines = [row("호스트", "파일", "직접", "유효", "한도", "dotskills", "외부", "수동", "상태")];
   for (const host of hosts) {
     lines.push(row(host.host, host.files.length, size(host.directBytes), size(host.effectiveBytes), host.limitBytes ? `${Math.round(host.directBytes / host.limitBytes * 100)}%` : "-",
@@ -80,14 +80,16 @@ export function describeReport({ hosts, findings }) {
   for (const finding of findings.slice(0, SHOWN)) {
     lines.push(clip(`${pad(finding.id, 4)}${pad(finding.status, 5)}${pad(finding.hosts.join(","), 10)} ${pad(finding.message, 54)}  ${advice[finding.fix](finding)}`, WIDTH));
   }
-  const auto = findings.find((finding) => finding.fix === "auto"), rest = findings.length - SHOWN;
+  const auto = findings.find((finding) => ["auto", "select"].includes(finding.fix)), rest = findings.length - SHOWN;
   if (findings.length) lines.push(`${rest > 0 ? `외 ${rest}건   ` : ""}자세히: --json${auto ? `   정리 미리 보기: dotskills instructions --only ${auto.id}` : ""}`);
   return lines;
 }
 
 /** 계획의 파일별 요약. */
 export function describePlan(plan, { findings }, { home }) {
-  if (!plan.files.length) return ["정리할 수 있는 항목이 없습니다."];
+  const rest = findings.filter((finding) => finding.fix === "select" && !plan.only.includes(finding.id)).map((finding) => finding.id);
+  const more = rest.length ? [`직접 쓴 절이라 골라야만 정리하는 항목: ${rest.join(", ")} (--only 로 적어 주십시오)`] : [];
+  if (!plan.files.length) return more.length ? more : ["정리할 수 있는 항목이 없습니다."];
   const lines = plan.files.flatMap(({ file, before, after, ids }) => [
     `${showPath(file, home)}  ${size(before.bytes.length)} → ${size(byteLength(after))} (${change(before.bytes.length - byteLength(after))})`,
     ...findings.filter((finding) => ids.includes(finding.id)).flatMap((finding) => finding.edits.map(([segment, next]) => {
@@ -95,5 +97,5 @@ export function describePlan(plan, { findings }, { home }) {
       return `  ${pad(finding.id, 4)}${next ? "교체" : "제거"}  L${segment.line}-${last}  ${change(byteLength(segment.raw) - byteLength(next))}  ${finding.rule}`;
     })),
   ]);
-  return [...lines, "", `계획 해시: ${plan.hash}`];
+  return [...lines, ...more, "", `계획 해시: ${plan.hash}`];
 }

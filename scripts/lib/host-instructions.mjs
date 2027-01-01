@@ -94,7 +94,8 @@ const MARKER = /^[ \t]*<!-- (BEGIN|END) ([A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+)*) -
 // CommonMark: 울타리 앞은 스페이스 0~3칸뿐이고, 닫는 줄 뒤에는 스페이스와 탭만 온다. NBSP 같은 다른 공백은 글자다.
 const FENCE = /^ {0,3}(`{3,}|~{3,})([^]*)$/;
 // 마커 규격에 맞지 않는 BEGIN 주석도 남의 블록일 수 있다. 앞 절에 붙여 함께 지우지 않도록 여기서 나눈다.
-const SECTION_START = /^(?:#{1,6} |<!-- BEGIN )/;
+// CommonMark 의 ATX 제목: 스페이스 0~3칸, # 1~6개, 그 뒤는 스페이스·탭이나 줄 끝.
+const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/, BEGIN_LIKE = /^[ \t]*<!-- BEGIN /;
 
 /** 글의 첫 줄바꿈. 없으면 빈 글. */
 export const firstEol = (raw) => /\r?\n/.exec(raw)?.[0] ?? "";
@@ -122,7 +123,7 @@ export function parseInstructionSegments(raw) {
   for (const lineRaw of body.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
     const text = lineRaw.replace(/\r?\n$/, ""), ticks = FENCE.exec(text);
     line += 1;
-    let marker = null, starts = false;
+    let marker = null, isHeading = false, starts = false;
     if (fence) {
       if (ticks && ticks[1][0] === fence.char && ticks[1].length >= fence.length && /^[ \t]*$/.test(ticks[2])) fence = null;
     } else if (ticks && !(ticks[1][0] === "`" && ticks[2].includes("`"))) {
@@ -130,7 +131,8 @@ export function parseInstructionSegments(raw) {
       fence = { char: ticks[1][0], length: ticks[1].length };
     } else {
       marker = MARKER.exec(text);
-      starts = SECTION_START.test(text);
+      isHeading = HEADING.test(text);
+      starts = isHeading || BEGIN_LIKE.test(text);
     }
     if (marker?.[1] === "BEGIN") {
       if (open) broken("unclosed-begin", open);
@@ -147,7 +149,7 @@ export function parseInstructionSegments(raw) {
       manual = null;
       broken("unmatched-end", { id: marker[2], line, raw: lineRaw });
     } else {
-      if (!manual || starts) segments.push(manual = { kind: "manual", line, raw: "", ...(starts && text.startsWith("#") && { heading: text }) });
+      if (!manual || starts) segments.push(manual = { kind: "manual", line, raw: "", ...(isHeading && { heading: text }) });
       manual.raw += lineRaw;
     }
   }
@@ -194,12 +196,11 @@ export const hasHash = (file, expected) => (fs.existsSync(file) ? sha256(fs.read
 const isLink = (file) => { try { return fs.lstatSync(file).isSymbolicLink(); } catch { return false; } };
 
 /**
- * 바꿔 넣기 직전에 부를 검사. 부른 때와 같은 실제 파일이고 내용이 그 해시면 true 다.
+ * 바꿔 넣기 직전에 부를 검사. 실제 파일이 real 그대로이고 내용이 그 해시면 true 다.
  * 그사이 링크가 다른 파일로 바뀌었거나, 끊어진 링크라 바꿔 넣으면 링크가 사라질 때도 false 다.
  */
-export function fileGuard(file, expected) {
-  const key = pathKey(file);
-  return () => pathKey(file) === key && (fs.existsSync(file) || !isLink(file)) && hasHash(file, expected);
+export function fileGuard(file, expected, real = pathKey(file)) {
+  return () => pathKey(file) === real && (fs.existsSync(file) || !isLink(file)) && hasHash(file, expected);
 }
 
 /** 적용 기록과 백업을 두는 폴더. */

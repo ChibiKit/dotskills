@@ -2,7 +2,8 @@
  * instruction-findings — 전역 지시 파일의 중복·충돌·고아·손상을 찾는다. 읽기만 하고 아무것도 쓰지 않는다.
  *
  * 뜻을 읽어야 아는 모순은 찾지 않는다. 오탐이 쌓이면 화면 전체를 믿지 않게 된다.
- * fix: auto(고칠 내용을 만들 수 있음) · manual(사람이 정할 일) · blocked(손상된 마커부터 고쳐야 함)
+ * fix: auto(dotskills 블록이라 기본 계획에 듦) · select(사용자나 남의 글이라 --only 로 골라야만 고침)
+ *      · manual(사람이 정할 일) · blocked(손상된 마커부터 고쳐야 함)
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -78,7 +79,7 @@ function reader() {
 
 /**
  * 다섯 호스트의 지시 파일을 읽고 찾은 것을 위험 순으로 돌려준다.
- * finding.edits 는 [조각, 새 글 또는 빈 글] 의 배열이고 fix 가 auto 나 blocked 인 것에만 있다.
+ * finding.edits 는 [조각, 새 글 또는 빈 글] 의 배열이고 fix 가 manual 이 아닌 것에만 있다.
  */
 export function inspectInstructions({ home, env }) {
   const sources = instructionSources({ home, env }), read = reader(), reads = resolveReads(sources, read), skills = skillFinder({ home, env });
@@ -90,7 +91,8 @@ export function inspectInstructions({ home, env }) {
   const found = [];
   const add = (rule, hosts, message, { file, segments = [], lines = segments.map((segment) => segment.line), edits: wanted } = {}) => {
     const edits = writable.has(file) ? wanted : undefined;
-    found.push({ rule, status: RULES[rule], hosts, message, file, lines, edits, fix: !edits ? "manual" : read(file).issues.length ? "blocked" : "auto" });
+    const isOurs = edits?.every(([segment]) => segment.kind === "owned" || segment.kind === "retired");
+    found.push({ rule, status: RULES[rule], hosts, message, file, lines, edits, fix: !edits ? "manual" : read(file).issues.length ? "blocked" : isOurs ? "auto" : "select" });
   };
   const removal = (segments) => segments.map((segment) => [segment, ""]);
 
