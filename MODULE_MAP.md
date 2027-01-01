@@ -5,7 +5,7 @@
 The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native source builds call `preflight` in `scripts/lib/engine-toolchain.mjs`. Keep toolchain discovery independent of installation state and never select link.exe from PATH. `linkerFailure` translates known diagnostics before Cargo output is truncated. Tests use isolated compiler layouts and simulated process results.
 
 ### `benchmarks`
-- 파일: `run-bench.mjs`
+- 파일: `run-bench.mjs`, `tools.mjs`, `versions.mjs`
 
 ### `engine`
 - 파일: `build.rs`

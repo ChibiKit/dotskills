@@ -5,6 +5,7 @@
  *   node benchmarks/run-bench.mjs                  엔진을 임시 폴더에 빌드해 잰다(cargo 필요, CARGO_TARGET_DIR 을 따른다)
  *   node benchmarks/run-bench.mjs --engine <파일>   이미 있는 엔진 실행 파일로 잰다
  *   node benchmarks/run-bench.mjs --json           JSON 으로 낸다
+ *   node benchmarks/run-bench.mjs --baseline <폴더>  옛 판의 체크아웃과도 견준다. 예: git worktree add <폴더> v1.44.4
  *
  * 합성 데이터만 쓴다. 홈·데이터 폴더를 임시 폴더로 돌려 실제 설정과 기록을 읽지도 쓰지도 않고, 끝나면 지운다.
  * 바이트 수와 삭제 건수는 항상 같다. 시간은 PC 와 그때의 부하에 따라 달라진다.
@@ -14,19 +15,22 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { openStore } from "../plugins/decision-memory/lib/store.mjs";
 import { hostlessEnv } from "../scripts/lib/hostless-env.mjs";
 import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
+import { benchTools } from "./tools.mjs";
+import { benchVersions } from "./versions.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const EXE = process.platform === "win32" ? "dotskills.exe" : "dotskills";
 const RUNS = 20, SCANS = 5;
 const STORED_OUTPUTS = 100, DECISIONS = 1000, FOLDERS = 500, FILES_PER_FOLDER = 20;
 
-const args = process.argv.slice(2), at = args.indexOf("--engine"), given = at < 0 ? null : args[at + 1];
-const rest = args.filter((_, i) => at < 0 || (i !== at && i !== at + 1));
-if ((at >= 0 && !given) || rest.some((arg) => arg !== "--json")) {
-  console.error("사용법: node benchmarks/run-bench.mjs [--engine <파일>] [--json]");
+let options;
+try { options = parseArgs({ options: { engine: { type: "string" }, baseline: { type: "string" }, json: { type: "boolean" } } }).values; } catch { /* 아래에서 사용법을 보인다. */ }
+if (!options || options.engine === "" || options.baseline === "") {
+  console.error("사용법: node benchmarks/run-bench.mjs [--engine <파일>] [--baseline <폴더>] [--json]");
   process.exit(2);
 }
 
@@ -39,9 +43,9 @@ const env = {
   HOME: home, USERPROFILE: home, TEMP: base, TMP: base, TMPDIR: base, DOTSKILLS_HOME: dotHome,
 };
 
-function run(file, argv, { input, extra } = {}) {
+function run(file, argv, { input, extra, cwd = home } = {}) {
   const started = performance.now();
-  const result = spawnSync(file, argv, { cwd: home, env: { ...env, ...extra }, input, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const result = spawnSync(file, argv, { cwd, env: { ...env, ...extra }, input, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
   const ms = performance.now() - started;
   if (result.error || result.status !== 0) throw new Error(`${path.basename(file)} ${argv.slice(0, 2).map((arg) => path.basename(arg)).join(" ")} 실패(종료 ${result.status})`);
   return { ms, stdout: result.stdout };
@@ -171,7 +175,35 @@ function environment() {
 
 const count = (n) => n.toLocaleString("en-US"), ms = (n) => `${n.toFixed(1)} ms`;
 
-function markdown({ environment: host, context, decisions, cleanup }) {
+function toolTables({ map, affected, guideBytes }) {
+  return [
+    "| Finding a module in this repository | Bytes | Estimated tokens |",
+    "|---|---:|---:|",
+    `| Read all of \`MODULE_MAP.md\` | ${count(map.mapBytes)} B | ${count(Math.round(map.mapBytes / 4))} |`,
+    `| \`map query --with-guide\`, median of ${map.queries} queries (${map.min} to ${map.max} B) | ${count(map.median)} B, ${map.savedPercent.toFixed(1)}% less | ${count(Math.round(map.median / 4))} |`,
+    `| \`GUIDE.md\`, limit 3,072 B | ${count(guideBytes)} B | ${count(Math.round(guideBytes / 4))} |`,
+    "",
+    "| `test-affected` in a generated project | Mode | Tests selected |",
+    "|---|---|---:|",
+    ...affected.map((row) => `| ${row.name} | \`${row.mode}\` | ${row.selected} of ${row.total} |`),
+  ];
+}
+
+function versionTable({ before, after }) {
+  const change = (from, to) => `${((to / from - 1) * 100).toFixed(1)}%`;
+  const row = (name, pick, show) => `| ${name} | ${show(pick(before))} | ${show(pick(after))} | ${change(pick(before), pick(after))} |`;
+  return [
+    `| Same work on both versions | ${before.version} | ${after.version} | Change |`,
+    "|---|---:|---:|---:|",
+    row("Session-start hook commands, core plugins", (side) => side.sessionStart.commands, String),
+    row(`Session start, all hooks finished, median of ${after.sessionStart.runs}`, (side) => side.sessionStart.median, ms),
+    row(`Repeated decision check, nothing changed, median of ${after.decisionCheck.runs}`, (side) => side.decisionCheck.median, (n) => `${n.toFixed(2)} ms`),
+    row(`\`cli.mjs --help\`, median of ${after.help.runs}`, (side) => side.help.median, ms),
+    row("Six large `SKILL.md` files", (side) => side.skillBytes, (n) => `${count(n)} B`),
+  ];
+}
+
+function markdown({ environment: host, context, decisions, cleanup, tools, versions }) {
   const timing = (name, { median, p95, runs }) => `| ${name} | ${ms(median)} | ${ms(p95)} | ${runs} |`;
   return [
     `Environment: ${host.os}, Node.js ${host.node}, Rust ${host.rust}`,
@@ -187,6 +219,10 @@ function markdown({ environment: host, context, decisions, cleanup }) {
     timing(`\`dm.mjs search\`, ${count(DECISIONS)} decisions`, decisions.search),
     timing("Session-start hook with the decision brief", decisions.hook),
     timing("Empty Node.js process, for comparison", decisions.node),
+    timing("`dotskills map query --with-guide`", tools.map.time),
+    timing("`node scripts/cli.mjs --help`", tools.help),
+    timing("`eval-gate`, only documentation changed", tools.evalGate.skip),
+    timing(`\`eval-gate\`, a skill changed, ${tools.evalGate.suites} suites run`, tools.evalGate.trigger),
     timing(`\`tmp-clean --dry-run\`, ${count(cleanup.folders)} folders and ${count(cleanup.files)} files`, cleanup.scan),
     "",
     "| Cleanup safety | Result |",
@@ -195,13 +231,17 @@ function markdown({ environment: host, context, decisions, cleanup }) {
     `| Folders with \`.dotskills-protect\` kept | ${cleanup.kept.marker.join(" of ")} |`,
     `| Folders with \`tmpclean.protected\` kept | ${cleanup.kept.tmpcleanProtected.join(" of ")} |`,
     `| Protected folders deleted by mistake | ${cleanup.wronglyRemoved} |`,
+    "",
+    ...toolTables(tools),
+    ...(versions ? ["", ...versionTable(versions)] : []),
   ].join("\n");
 }
 
 try {
-  const engine = given ? path.resolve(given) : buildEngine();
-  const result = { environment: environment(), context: benchContext(engine), decisions: benchDecisions(), cleanup: benchCleanup(engine), checks };
-  console.log(rest.includes("--json") ? JSON.stringify(result, null, 2) : markdown(result));
+  const engine = options.engine ? path.resolve(options.engine) : buildEngine();
+  const result = { environment: environment(), context: benchContext(engine), decisions: benchDecisions(), cleanup: benchCleanup(engine), tools: benchTools({ root: ROOT, base, engine, run, times, check }), checks };
+  if (options.baseline) result.versions = await benchVersions({ root: ROOT, baseline: path.resolve(options.baseline), base, env, times });
+  console.log(options.json ? JSON.stringify(result, null, 2) : markdown(result));
   for (const { name } of checks.filter((item) => !item.ok)) { console.error(`실패: ${name}`); process.exitCode = 1; }
 } catch (error) {
   console.error(error.message);
