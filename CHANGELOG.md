@@ -128,7 +128,7 @@ code 2. See Changed for details.
 ### Added
 
 **dotskills hub**
-- Keep specs, issues, file claims, review evidence and artifacts in one local SQLite database with `dotskills hub`. It uses WAL mode and FTS5, is part of the Rust engine and adds no Cargo dependency. `dotskills hub init` creates `.dotskills/hub.sqlite` in the project.
+- Keep specs, issues, file claims, review evidence and artifact metadata in SQLite with `dotskills hub`. The hub stores artifact files on disk in `.dotskills/hub-artifacts/`. It uses WAL mode and FTS5, is part of the Rust engine and adds no Cargo dependency. `dotskills hub init` creates `.dotskills/hub.sqlite` in the project.
 - Write specs as typed nodes: `Goal`, `Requirement`, `Invariant`, `AcceptanceCheck`, `NonGoal`, `Constraint` and `Decision`. Each revision needs a note and stores a full snapshot.
 - Find similar specs and contradicting rules offline with `hub spec propose`. A similar spec returns `SIMILAR_FOUND` and creates nothing unless you pass `--force-new`. A contradiction returns `CONFLICT_DETECTED` and keeps the proposal as a draft. Rules can be written in English, Korean, Japanese, Simplified or Traditional Chinese, Spanish, French or German. Add words for other languages or your own terms with `DOTSKILLS_HUB_FORBID_WORDS` and `DOTSKILLS_HUB_ALLOW_WORDS`, or in `hub.config.json`.
 - Refuse to approve a spec while it has an open rule conflict. `hub spec resolve-conflict` closes one with `supersede`, `keep-existing` or `amend`, and needs a note. `amend` rewrites the proposal with `--amended-text` and is refused if the new text still contradicts the rule. A replaced rule names what replaced it in `supersededBy`.

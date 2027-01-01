@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { hubBrief } from "../plugins/project-journal/hooks-handlers/hub-brief.mjs";
 import { projectId, repoRoot } from "../plugins/decision-memory/lib/project.mjs";
+import { correctionRef } from "../plugins/decision-memory/lib/enforce.mjs";
 import { findGitRoot } from "../plugins/project-journal/scripts/checklist.mjs";
 import { planExcludes } from "../scripts/lib/git-exclude.mjs";
 import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
@@ -71,6 +72,21 @@ test("empty Git markers do not create a project, checklist root or exclude plan"
   assert.notEqual(projectId(child), "default");
   assert.equal(findGitRoot(child), root);
   assert.equal(repoRoot(child), root);
+});
+
+test("task enforcement and project identity ignore an empty nested Git marker", t => {
+  const root = fixture(t), cwd = path.join(root, "nested");
+  assert.equal(spawnSync("git", ["init", "-q", root]).status, 0);
+  fs.mkdirSync(path.join(cwd, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".dualtrack"));
+  fs.writeFileSync(path.join(root, ".dualtrack/tasks.json"), JSON.stringify({
+    tasks: { guard: { state: "spec", check: "node --test guard.test.mjs" } },
+  }));
+  const file = path.join(root, "guard.test.mjs");
+  fs.writeFileSync(file, "");
+  assert.equal(projectId(cwd), projectId(root));
+  const ref = correctionRef({ cwd, "enforce-task": "guard", "enforce-test": file });
+  assert.equal(ref, `enforce-task:${root}#guard#${file}`.replaceAll("\\", "/"));
 });
 
 const cli = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/cli.mjs", import.meta.url)), ...args], { encoding: "utf8" });

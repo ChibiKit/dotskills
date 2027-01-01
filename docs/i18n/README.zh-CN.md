@@ -331,7 +331,8 @@ brief_hash: <64 hex digits>
   直接指定 token 数。token 数按字节数除以 4 估算。最先丢弃近期事件和产物。目标、所有权路径、约束、不变量和最新检查点即使超出预算
   也绝不丢弃或缩短。`truncated` 和 `dropped_sections` 会列出省略的内容。加上 `--strict-budget` 后，超出预算时命令会以
   `budget_too_small` 失败。不知道上下文窗口大小时，只省略近期活动，命令照常成功。
-  宿主可能根据自身的长度限制进一步缩短 CLI 简报。
+- **格式。** 默认是 `--format compact`。`--format json` 输出纯 JSON。
+- 宿主可能根据自身的长度限制进一步缩短 CLI 简报。
 
 - **过期的任务。** 议题、所引用规格的最新获批版本的内容、适用规则、进度或所有权路径发生变化时，`brief_hash` 也会变化。用 `--brief-hash` 把它传给 `issue move` 或 `stamp`，
   若任务已经改变，命令会以 `STALE_BRIEF` 失败并返回新的哈希。 草稿用 `baseVersion` 检测编辑冲突。

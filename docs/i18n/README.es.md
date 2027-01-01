@@ -354,7 +354,8 @@ brief_hash: <64 hex digits>
 ```
 
 - **Límite de tokens.** Es la ventana de contexto del modelo multiplicada por una proporción, del 2 % por defecto. Ajústalas con `--context-window` y `--budget-ratio`, o fija un número exacto con `--budget-tokens`. El hub estima los tokens dividiendo el número de bytes entre 4. Omite primero los eventos recientes y los artefactos. Nunca elimina ni recorta el objetivo, las rutas reservadas, las restricciones, los invariantes ni el último punto de control, aunque superen el límite. `truncated` y `dropped_sections` indican lo que falta. Con `--strict-budget`, el comando falla con `budget_too_small` si no caben. Si no se conoce la ventana de contexto, la ficha omite la actividad reciente y el comando funciona igual.
-  El host puede acortar la ficha de la CLI según su propio límite.
+- **Formato.** El valor predeterminado es `--format compact`. Con `--format json` obtienes JSON sin texto adicional.
+- El host puede acortar la ficha de la CLI según su propio límite.
 
 - **Ficha desactualizada.** `brief_hash` cambia si cambian la issue, el contenido de la última versión aprobada de la especificación referenciada, las reglas aplicables, el progreso o las rutas reservadas con `--owns`. Pásalo a `issue move` o `stamp` con `--brief-hash`. Si la tarea ha cambiado, el comando falla con `STALE_BRIEF` y devuelve el nuevo hash. Los borradores usan `baseVersion` para detectar conflictos.
 - **Carga automática.** En Claude Code, los hooks de `project-journal` añaden la ficha al inicio de la sesión y tras la compactación. `DOTSKILLS_AGENT` tiene prioridad sobre el nombre o ID del agente que indica el host. Si no hay agente, el hub elige la issue más urgente en curso.

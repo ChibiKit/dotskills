@@ -348,7 +348,8 @@ brief_hash: <64 hex digits>
   목표, 소유 경로, 제약, 불변 조건, 최근 체크포인트는 예산을 넘어도 빼거나 줄이지 않습니다. 빠진 내용은 `truncated`와
   `dropped_sections`에 나옵니다. `--strict-budget`을 주면 예산을 넘을 때 `budget_too_small`로 실패합니다. 컨텍스트 크기를 모르면
   최근 활동만 빼고 정상적으로 출력합니다.
-  호스트의 글자 수 제한에 따라 CLI 브리프가 더 짧아질 수 있습니다.
+- **형식.** 기본값은 `--format compact`입니다. `--format json`은 JSON을 그대로 출력합니다.
+- 호스트의 글자 수 제한에 따라 CLI 브리프가 더 짧아질 수 있습니다.
 
 - **낡은 작업.** 이슈, 참조하는 명세의 마지막 승인본 내용, 적용되는 규칙, 진행 상태, 점유 경로가 바뀌면 `brief_hash`도 바뀝니다. `issue move`나 `stamp`에 `--brief-hash`로 넘기면,
   그사이 작업이 바뀐 경우 `STALE_BRIEF`로 실패하고 새 해시를 돌려줍니다. 초안 편집 충돌은 `baseVersion`으로 확인합니다.

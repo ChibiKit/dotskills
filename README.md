@@ -354,7 +354,8 @@ brief_hash: <64 hex digits>
   are dropped first. The goal, owned paths, constraints, invariants and the latest checkpoint are never dropped or shortened, even over
   budget. `truncated` and `dropped_sections` show what was left out. With `--strict-budget`, the command fails with `budget_too_small`
   instead. If the context window is unknown, the brief leaves out recent activity and still succeeds.
-  The host may shorten the CLI brief to fit its own limit.
+- **Format.** `--format compact` is the default. `--format json` prints plain JSON.
+- The host may shorten the CLI brief to fit its own limit.
 
 - **Stale work.** `brief_hash` changes when the issue, its progress, the content of the latest approved spec it references, applicable rules or its owned paths change. Pass it to
   `issue move` or `stamp` with `--brief-hash`. If the task has changed, the command fails with `STALE_BRIEF` and returns the new hash. Draft edits use `baseVersion` for conflict detection.

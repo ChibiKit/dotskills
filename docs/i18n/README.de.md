@@ -355,7 +355,8 @@ brief_hash: <64 hex digits>
 ```
 
 - **Tokenbudget.** Es ergibt sich aus dem Kontextfenster des Modells mal einem Anteil von standardmäßig 2 %. Beides stellst du mit `--context-window` und `--budget-ratio` ein, oder du legst mit `--budget-tokens` eine genaue Zahl fest. Der Hub schätzt die Tokenzahl, indem er die Bytezahl durch 4 teilt. Zuerst lässt er die jüngsten Ereignisse und Artefakte weg. Ziel, reservierte Pfade, Einschränkungen, Invarianten und der letzte Checkpoint bleiben immer vollständig erhalten, auch über das Budget hinaus. `truncated` und `dropped_sections` zeigen, was fehlt. Mit `--strict-budget` bricht der Befehl stattdessen mit `budget_too_small` ab. Ist das Kontextfenster unbekannt, lässt das Briefing die jüngsten Aktivitäten weg und der Befehl gelingt trotzdem.
-  Der Host kann das CLI-Briefing zusätzlich kürzen.
+- **Format.** Standard ist `--format compact`. Mit `--format json` bekommst du reines JSON.
+- Der Host kann das CLI-Briefing zusätzlich kürzen.
 
 - **Veraltetes Briefing.** `brief_hash` ändert sich, sobald sich das Issue, der Inhalt der zuletzt genehmigten referenzierten Spezifikation, die geltenden Regeln, der Fortschritt oder die mit `--owns` reservierten Pfade ändern. Übergib den Hash mit `--brief-hash` an `issue move` oder `stamp`. Hat sich die Aufgabe geändert, bricht der Befehl mit `STALE_BRIEF` ab und gibt den neuen Hash zurück. Bei Entwürfen erkennt `baseVersion` Bearbeitungskonflikte.
 - **Automatisches Laden.** In Claude Code fügen die Hooks von `project-journal` das Briefing beim Sitzungsstart und nach der Komprimierung ein. `DOTSKILLS_AGENT` hat Vorrang vor dem Namen oder der ID des Agenten vom Host. Ohne Agentenangabe wählt der Hub das dringendste laufende Issue.

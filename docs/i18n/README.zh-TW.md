@@ -331,7 +331,8 @@ brief_hash: <64 hex digits>
   直接指定 token 數。token 數以位元組數除以 4 估算。最先捨棄近期事件和產出物。目標、擁有路徑、限制、不變條件和最新檢查點即使超出預算
   也絕不捨棄或縮短。`truncated` 和 `dropped_sections` 會列出省略的內容。加上 `--strict-budget` 後，超出預算時指令會以
   `budget_too_small` 失敗。不知道上下文視窗大小時，只省略近期活動，指令照常成功。
-  主機可能依自身的長度限制進一步縮短 CLI 任務提要。
+- **格式。** 預設為 `--format compact`。`--format json` 印出純 JSON。
+- 主機可能依自身的長度限制進一步縮短 CLI 任務提要。
 
 - **過時的任務。** 議題、所引用規格的最新核准版本內容、適用規則、進度或擁有路徑一有變動，`brief_hash` 就會改變。用 `--brief-hash` 把它傳給 `issue move` 或 `stamp`，
   若任務已經改變，指令會以 `STALE_BRIEF` 失敗並回傳新的雜湊值。 草稿用 `baseVersion` 偵測編輯衝突。

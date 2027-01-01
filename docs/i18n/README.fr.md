@@ -356,7 +356,8 @@ brief_hash: <64 hex digits>
 ```
 
 - **Budget.** Il correspond à la fenêtre de contexte du modèle multipliée par un ratio, de 2 % par défaut. Réglez-les avec `--context-window` et `--budget-ratio`, ou fixez un nombre exact avec `--budget-tokens`. Le hub divise le nombre d’octets par 4 pour estimer le nombre de tokens. Il écarte d’abord les événements récents et les artefacts. Il conserve toujours en entier l’objectif, les chemins réservés, les contraintes, les invariants et le dernier point de reprise, même au-delà du budget. `truncated` et `dropped_sections` indiquent ce qui manque. Avec `--strict-budget`, la commande échoue alors avec `budget_too_small`. Si la fenêtre de contexte est inconnue, la fiche omet l’activité récente et la commande réussit.
-  L’hôte peut raccourcir la fiche de la CLI selon sa propre limite.
+- **Format.** Le format par défaut est `--format compact`. `--format json` affiche uniquement du JSON.
+- L’hôte peut raccourcir la fiche de la CLI selon sa propre limite.
 
 - **Fiche périmée.** `brief_hash` change dès que l’issue, le contenu de la dernière version approuvée de la spécification référencée, les règles applicables, l’avancement ou les chemins réservés avec `--owns` changent. Transmettez-le à `issue move` ou à `stamp` avec `--brief-hash`. Si la tâche a changé, la commande échoue avec `STALE_BRIEF` et renvoie le nouveau hash. Pour les brouillons, `baseVersion` sert à détecter les conflits.
 - **Chargement automatique.** Dans Claude Code, les hooks de `project-journal` ajoutent la fiche au début de la session et après la compression. `DOTSKILLS_AGENT` prime sur le nom ou l’identifiant de l’agent fourni par l’hôte. À défaut d’agent, le hub choisit l’issue en cours la plus urgente.

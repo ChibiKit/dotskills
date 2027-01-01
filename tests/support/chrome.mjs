@@ -128,7 +128,7 @@ async function start(url, profile, started) {
   const env = { ...process.env };
   if (process.platform === "linux") {
     // Chromium adds a 45-byte SingletonSocket suffix to TMPDIR (107 bytes usable).
-    const prefix = path.join(path.dirname(profile), "c-");
+    const prefix = path.join(profile, "c-");
     started.scratch = fs.mkdtempSync(Buffer.byteLength(prefix) + 6 <= 62 ? prefix : "/tmp/c-");
     env.TMPDIR = env.TMP = env.TEMP = started.scratch;
   }
