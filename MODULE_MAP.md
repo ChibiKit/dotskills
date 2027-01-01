@@ -206,10 +206,10 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `on-pre-dispatch.mjs`
 
 ### `plugins/jev/scripts`
-- 파일: `ask-cache.mjs`, `backend.mjs`, `cli-adapters.mjs`, `cli-run.mjs`, `cli.mjs`, `credit.mjs`, `decisions.mjs`, `dispatch-args.mjs`, `fallback.mjs`, `hook-host.mjs`, `jev.mjs`, `lite-models.mjs`, `llm-api.mjs`, `llm-schema.mjs`, `llm-text.mjs`, `model-resolver.mjs`, `providers.mjs`, `retry-prompt.mjs`, `review-models.mjs`, `review-request.mjs`, `review-safety.mjs`, `review-store.mjs`, `review-tier.mjs`, `state-file.mjs`, `tier-brief.mjs`, `tier-guard.mjs`, `tier-records.mjs`, `tier-rules.mjs`, `tier-targets.mjs`, `tier.mjs`, `tiers.mjs`
+- 파일: `ask-cache.mjs`, `backend.mjs`, `cli-adapters.mjs`, `cli-guard.mjs`, `cli-run.mjs`, `cli.mjs`, `credit.mjs`, `decisions.mjs`, `dispatch-args.mjs`, `fallback.mjs`, `hook-host.mjs`, `jev.mjs`, `lite-models.mjs`, `llm-api.mjs`, `llm-schema.mjs`, `llm-text.mjs`, `model-resolver.mjs`, `providers.mjs`, `retry-prompt.mjs`, `review-models.mjs`, `review-request.mjs`, `review-safety.mjs`, `review-store.mjs`, `review-tier.mjs`, `state-file.mjs`, `tier-brief.mjs`, `tier-guard.mjs`, `tier-records.mjs`, `tier-rules.mjs`, `tier-targets.mjs`, `tier.mjs`, `tiers.mjs`
 - 진입점: `jev.mjs`(CLI 와 공개 이름), `providers.mjs`(`ask`), `review-tier.mjs`, `tier-guard.mjs`. 나머지는 이 넷이 부르는 부품이고, 모든 파일은 400줄 이하로 둔다.
 - 질문: `backend.mjs`(백엔드 선택·신뢰도 출처), `llm-text.mjs`(비밀 가림·지시문) → `credit.mjs`(크레딧 부족 판정·알림), `decisions.mjs`(Decisions API 변환·호출) → `providers.mjs`
-- 3~5순위: `lite-models.mjs`(최경량 모델), `llm-schema.mjs`(JSON 스키마·답 정규화) → `llm-api.mjs`(3순위), `cli-adapters.mjs`(CLI 별 인자)·`cli-run.mjs`(격리 실행·시간 초과, 4순위), `ask-cache.mjs` → `fallback.mjs`(사다리·강등 응답)
+- 3~5순위: `lite-models.mjs`(최경량 모델), `llm-schema.mjs`(JSON 스키마·답 정규화) → `llm-api.mjs`(3순위), `cli-adapters.mjs`(CLI 별 인자)·`cli-run.mjs`(격리 실행·시간 초과, 4순위)·`cli-guard.mjs`(CLI 를 띄우고 프로세스 트리를 끝내는 별도 프로세스), `ask-cache.mjs` → `fallback.mjs`(사다리·강등 응답)
 - 작업 등급: `tiers.mjs`(등급표·사용자 설정) → `tier-rules.mjs`(모델 없이 정하는 규칙) → `tier.mjs`(판정), `tier-targets.mjs`(호스트별 모델 배정), `tier-brief.mjs`(판정용 요약), `retry-prompt.mjs`
 - 검수 등급: `review-models.mjs`, `review-request.mjs`(요청서·커밋 범위), `review-safety.mjs`(안전 규칙·프로젝트 설정), `review-store.mjs`(캐시·계획) → `review-tier.mjs`
 - 난이도 가드: `tier-records.mjs`(설정·기록), `dispatch-args.mjs`(명령줄 읽기·비교), `hook-host.mjs`(호스트 판정) → `tier-guard.mjs`

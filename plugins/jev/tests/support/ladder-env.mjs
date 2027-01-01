@@ -10,8 +10,8 @@ export const FAKE_KEY = ["zz", "FAKE", "LADDERKEY0123456789"].join("-");
 let n = 0;
 
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
-/** 그 프로세스가 5초 안에 끝나는지. */
-export const gone = async pid => { for (let i = 0; i < 50 && alive(pid); i++) await new Promise(r => setTimeout(r, 100)); return !alive(pid); };
+/** 그 프로세스가 ms 안에 끝나는지. */
+export const gone = async (pid, ms = 5000) => { for (const until = Date.now() + ms; alive(pid) && Date.now() < until;) await new Promise(r => setTimeout(r, 100)); return !alive(pid); };
 
 /** 시험마다 새 홈. clis 에 적은 CLI 만 설치된 것으로 보인다. answer 는 모델이 낼 {q0: …}, cleanup 은 세션 정리가 걸릴 시간과 종료 코드 {ms, code}. */
 export function ladder({ clis = [], answer = { q0: { noul: 0.9, confidence: 0.8 } }, mode = {}, cleanup = {}, ...extra } = {}) {

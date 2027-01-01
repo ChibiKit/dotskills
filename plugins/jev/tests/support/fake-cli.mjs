@@ -16,12 +16,13 @@ if (cleanup) {
   await new Promise(resolve => setTimeout(resolve, ms));
   process.exit(code);
 }
-if (mode === "hang") {
+if (mode === "hang" || mode === "leave") {
   // 시험이 중간에 죽어도 남지 않게, 시험의 홈이 지워지거나 2분이 지나면 스스로 끝난다. 시험의 상한(12초)보다 훨씬 길어 정리 여부의 판정은 가리지 않는다.
   const home = path.dirname(log), linger = home => { setTimeout(() => process.exit(), 120_000); setInterval(() => process.getBuiltinModule("node:fs").existsSync(home) || process.exit(), 200); };
   // 손자 프로세스까지 끝나는지 본다. 윈도우에서는 떼어 놓아야 부모가 죽을 때 저절로 따라 죽지 않는다.
-  const child = spawn(process.execPath, ["-e", `(${linger})(process.argv.at(-1))`, "jev-hang-fixture", home], { stdio: "ignore", detached: process.platform === "win32" });
+  const child = spawn(process.execPath, ["-e", `(${linger})(process.argv.at(-1))`, "jev-hang-fixture", home], { stdio: ["ignore", mode === "leave" ? "inherit" : "ignore", "ignore"], detached: process.platform === "win32" });
   record({ grandchild: child.pid });
+  if (mode === "leave") process.exit(0); // 출력을 쥔 손자만 남기고 먼저 끝난다
   linger(home);
 } else {
   const inner = mode === "recurse" ? spawnSync(process.execPath, [jev, "noul", "x", "--state", "안쪽 질문"], { encoding: "utf8" }) : null;

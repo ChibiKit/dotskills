@@ -12,7 +12,35 @@ const NAMES = ["claude", "codex", "gemini", "opencode", "grok"];
 const CLI_RUN = new URL("../scripts/cli-run.mjs", import.meta.url).href;
 /** 멈추는 CLI 를 쓰는 시험의 환경. 단언이 실패해도 시험이 띄운 것을 모두 끝낸다. */
 const hanging = (t, options) => { const f = ladder(options); t.after(f.reap); return f; };
-const assertTreeGone = async call => { for (const pid of [call.pid, call.grandchild]) assert.ok(await gone(pid), `${pid} 가 살아 있다`); };
+// 정리는 jev 가 답하고 나간 뒤에도 cli-guard 의 상한(30초)까지 이어질 수 있다. 손자는 2분 뒤에야 스스로 끝나므로, 이 안에 끝났으면 정리된 것이다.
+const assertTreeGone = async call => { for (const pid of [call.pid, call.grandchild]) assert.ok(await gone(pid, 35_000), `${pid} 가 살아 있다`); };
+/** 프로세스가 닫히기를 기다린다. 상한을 넘기면 끝내고 실패한다. */
+const closed = async (p, ms = 60_000) => { try { return await once(p, "close", { signal: AbortSignal.timeout(ms) }); } catch (e) { p.kill("SIGKILL"); throw new Error(`${ms}ms 안에 닫히지 않았다`, { cause: e }); } };
+
+/** runProcess 를 한 번 부르고 저절로 끝나는 프로세스를 돌린다. taskkill 은 모두 기록하고, 앞의 failures 번은 멈추거나(hang) 실패한다(fail). */
+async function runOnce(f, { failures = 0, how = "fail" } = {}) {
+  const log = path.join(f.home, "taskkill.log"), shim = path.join(f.home, "shim.cjs");
+  fs.writeFileSync(log, "");
+  fs.writeFileSync(shim, `const child = require("child_process"), fs = require("fs"), log = ${JSON.stringify(log)};
+    for (const name of ["spawn", "spawnSync"]) {
+      const real = child[name];
+      child[name] = (file, args, options) => {
+        if (!/taskkill/.test(file)) return real(file, args, options);
+        const fake = fs.readFileSync(log, "utf8").split("\\n").length <= ${failures};
+        const p = fake ? real(process.execPath, ["-e", ${JSON.stringify(how === "hang" ? "setTimeout(() => {}, 120000)" : "process.exit(1)")}], options) : real(file, args, options);
+        fs.appendFileSync(log, p.pid + "\\n");
+        return p;
+      };
+    }
+    require("module").syncBuiltinESMExports();`);
+  const script = `const { runProcess } = await import(${JSON.stringify(CLI_RUN)});
+    const r = await runProcess({ file: process.execPath, args: [process.argv[1], "--no-session-persistence"] }, { timeoutMs: 3000, killMs: 50 });
+    console.log(JSON.stringify(r));`;
+  const t0 = Date.now(), p = spawn(process.execPath, ["--input-type=module", "-e", script, FAKE], { env: { ...f.env, NODE_OPTIONS: `--require "${shim.replaceAll("\\", "/")}"` }, windowsHide: true });
+  let out = ""; p.stdout.on("data", c => { out += c; });
+  await closed(p);
+  return { ms: Date.now() - t0, result: JSON.parse(out), kills: () => fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map(Number) };
+}
 
 /** CLI 마다 도구·MCP·훅·세션을 끄는 인자나 환경. 하나라도 빠지면 격리가 깨진다. */
 const ISOLATION = {
@@ -93,56 +121,49 @@ test("시간 초과: 자식과 손자를 모두 끝낸 뒤 상한 안에서 강�
   const calls = f.asked();
   assert.deepEqual(calls.map(c => c.kind), ["claude"], "남은 시간이 없으면 다음 CLI 를 띄우지 않는다");
   await assertTreeGone(calls[0]);
+  for (const until = Date.now() + 5000; fs.existsSync(calls[0].cwd) && Date.now() < until;) await new Promise(r => setTimeout(r, 50));
+  assert.ok(!fs.existsSync(calls[0].cwd), "끊은 뒤 임시 폴더도 지운다");
   const strict = await f.jev([...noul, "--strict", "--timeout-ms", "800"]);
   assert.equal(strict.status, 1);
   assert.match(strict.json.error, /800ms/);
 });
 
-test("끊기가 기다리는 시간보다 오래 걸려도, 답을 돌려준 뒤 나가기 전에 자식과 손자를 끝낸다", async t => {
-  const f = hanging(t, { clis: ["claude"], mode: { claude: "hang" } });
-  // taskkill 은 50ms 안에 끝나지 않는다. 그때 끊기를 그만두면 손자가 남는다.
-  const script = `const { runProcess } = await import(${JSON.stringify(CLI_RUN)});
-    const r = await runProcess({ file: process.execPath, args: [process.argv[1], "--no-session-persistence"] }, { timeoutMs: 3000, killMs: 50 });
-    console.log(JSON.stringify(r)); process.exit(0);`;
-  const p = spawn(process.execPath, ["--input-type=module", "-e", script, FAKE], { env: f.env, windowsHide: true });
-  let out = ""; p.stdout.on("data", c => { out += c; });
-  await once(p, "close");
-  assert.match(JSON.parse(out).error, /시간 초과/);
+const WINDOWS_ONLY = { skip: process.platform !== "win32" && "taskkill 은 윈도우에만 있다" };
+
+test("끊기가 오래 걸려도 호출자는 바로 끝나고, 자식과 손자는 그 뒤에 끝난다", async t => {
+  const f = hanging(t, { clis: ["claude"], mode: { claude: "hang" } }), { ms, result } = await runOnce(f);
+  assert.match(result.error, /시간 초과/);
+  assert.ok(ms < 10_000, `${ms}ms`);
   await assertTreeGone(f.asked()[0]);
 });
 
-test("taskkill 이 거듭 실패해도 CLI 만 먼저 끝내지 않고 다시 불러 손자까지 끝낸다", { skip: process.platform !== "win32" && "taskkill 은 윈도우에만 있다" }, async t => {
-  // 바로 나가면 나가기 직전의 정리가, 그냥 두면 뒤에서 도는 정리가 다시 부른다.
-  await Promise.all([true, false].map(async exitNow => {
-    const f = hanging(t, { clis: ["claude"], mode: { claude: "hang" } });
-    const script = `import child from "node:child_process"; import { syncBuiltinESMExports } from "node:module";
-      let calls = 0;
-      for (const name of ["spawn", "spawnSync"]) {
-        const real = child[name];
-        child[name] = (file, args, options) => /taskkill/.test(file) && ++calls <= 3 ? real(process.execPath, ["-e", "process.exit(1)"], options) : real(file, args, options);
-      }
-      syncBuiltinESMExports();
-      const { runProcess } = await import(${JSON.stringify(CLI_RUN)});
-      process.on("exit", () => console.log(calls));
-      await runProcess({ file: process.execPath, args: [process.argv[1], "--no-session-persistence"] }, { timeoutMs: 3000, killMs: 50 });
-      if (${exitNow}) process.exit(0);`;
-    const p = spawn(process.execPath, ["--input-type=module", "-e", script, FAKE], { env: f.env, windowsHide: true });
-    let out = ""; p.stdout.on("data", c => { out += c; });
-    await once(p, "close");
+test("taskkill 이 거듭 실패하거나 멈춰도 호출자를 막지 않고, 다시 불러 손자까지 끝낸다", WINDOWS_ONLY, async t => {
+  await Promise.all([["fail", 3], ["hang", 1]].map(async ([how, failures]) => {
+    const f = hanging(t, { clis: ["claude"], mode: { claude: "hang" } }), { ms, kills } = await runOnce(f, { how, failures });
+    assert.ok(ms < 10_000, `${how}: ${ms}ms`);
     await assertTreeGone(f.asked()[0]);
-    if (!exitNow) assert.ok(Number(out) > 3, `실패한 뒤 다시 부른 횟수: ${out}`);
+    assert.ok(kills().length > failures, `${how}: 다시 불렀다`);
+    assert.ok(await gone(kills()[0]), `${how}: 멈춘 taskkill 도 끝낸다`);
   }));
 });
 
-test("신호로 끝나도 자식과 손자를 먼저 끝내고 같은 신호로 나간다", { skip: process.platform === "win32" && "윈도우의 kill 은 신호를 전하지 않고 바로 끝낸다" }, async t => {
-  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
-    const f = hanging(t, { clis: ["claude"], mode: { claude: "hang" } }), p = spawn(process.execPath, [JEV, ...noul], { env: f.env }), closed = once(p, "close");
+test("CLI 가 먼저 끝났으면 다시 쓰였을 수 있는 그 PID 로 taskkill 을 부르지 않는다", WINDOWS_ONLY, async t => {
+  const f = hanging(t, { clis: ["claude"], mode: { claude: "leave" } }), { ms, result, kills } = await runOnce(f);
+  assert.match(result.error, /시간 초과/);
+  assert.ok(ms < 10_000, `${ms}ms`);
+  assert.deepEqual(kills(), []);
+});
+
+test("jev 가 신호나 강제 종료로 끝나도 자식과 손자가 남지 않는다", async t => {
+  await Promise.all(["SIGTERM", "SIGINT", "SIGKILL", ...(process.platform === "win32" ? [] : ["SIGHUP"])].map(async signal => {
+    const f = hanging(t, { clis: ["claude"], mode: { claude: "hang" } }), p = spawn(process.execPath, [JEV, ...noul], { env: f.env, windowsHide: true }), end = closed(p);
     p.stdin.end();
-    while (!f.asked().length && p.exitCode === null) await new Promise(r => setTimeout(r, 50));
+    for (const until = Date.now() + 30_000; !f.asked().length && p.exitCode === null && Date.now() < until;) await new Promise(r => setTimeout(r, 50));
     p.kill(signal);
-    assert.deepEqual(await closed, [null, signal]);
+    assert.deepEqual(await end, [null, signal]);
+    assert.equal(f.asked().length, 1, "CLI 가 뜬 뒤에 끝냈다");
     await assertTreeGone(f.asked()[0]);
-  }
+  }));
 });
 
 test("세션 정리: 요청의 상한 안에서 끝내고, 못 지운 것은 결과에 드러낸다", async t => {
