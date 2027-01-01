@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { loadConfig, readUserConfig, resolvePortablePath } from "../dotskills-config.mjs";
 import { grokHooksFile, readJsonOrEmpty } from "../lib/hook-files.mjs";
 import { inspectInstructions } from "../lib/instruction-findings.mjs";
-import { describeReport, instructionReport, maskHome, summaryCheck } from "../lib/instruction-report.mjs";
+import { describeReport, instructionReport, summaryCheck } from "../lib/instruction-report.mjs";
 import { detectMachine, findCommand, writeMachine } from "../lib/machine.mjs";
 import { disablePlugins, readManifest } from "../lib/ownership.mjs";
 import { loadLocalPlugins, loadRegistry, missingRequirements, resolveHosts, resolvePlugins } from "../lib/registry.mjs";
@@ -14,13 +14,17 @@ export function doctor(args) {
   const { has } = parse(args, ["--json", "--discover", "--instructions"]);
   // --discover 는 찾은 것을 적어 둔다. 지시 파일 진단은 아무것도 쓰지 않는다고 약속한다.
   if (has("--instructions") && has("--discover")) throw new UsageError("--instructions 와 --discover 는 함께 쓸 수 없습니다");
-  const state = inspectInstructions({ home, env }), report = instructionReport(state, { home });
-  if (has("--instructions") && !has("--json")) {
-    for (const line of describeReport(report)) console.log(line);
-    return report.findings.some((finding) => finding.status === "fail") ? 1 : 0;
-  }
   const checks = [];
   const add = (status, name, detail) => checks.push({ status, name, detail });
+  const state = inspectInstructions({ home, env }), report = instructionReport(state, { home });
+  add(...summaryCheck(state));
+  if (has("--instructions")) {
+    // 나머지 점검은 하지 않는다. PC 감지가 띄우는 PowerShell 은 홈에 빈 프로필 폴더를 만들 수 있다.
+    const ok = checks[0].status !== "fail";
+    if (has("--json")) console.log(JSON.stringify({ ok, checks, instructions: report }, null, 2));
+    else for (const line of describeReport(report)) console.log(line);
+    return ok ? 0 : 1;
+  }
   const loaded = loadConfig({ env, home, cwd: process.cwd() }), { config } = loaded;
   if (loaded.ok) add("ok", "config", fs.existsSync(loaded.files.user) ? loaded.files.user : "설정 파일 없음(기본값 사용)");
   for (const line of loaded.errors) add("fail", "config", `${line} — 고칠 때까지 자동 정리를 멈춥니다`);
@@ -71,8 +75,6 @@ export function doctor(args) {
     if (item.path && !(target && fs.existsSync(target))) add("warn", "protectedPaths", `이 PC 에 없습니다: ${item.path}`);
     if (item.gitRootCommit && !machine.repositories.some((repo) => repo.rootCommit === item.gitRootCommit)) add("warn", "protectedPaths", `저장소를 찾지 못했습니다: ${item.gitRootCommit.slice(0, 12)}${has("--discover") ? "" : " (--discover 로 다시 찾을 수 있습니다)"}`);
   }
-  add(...summaryCheck(state));
-  if (has("--instructions")) for (const check of checks) check.detail = maskHome(check.detail, home);
   const failed = checks.some((item) => item.status === "fail");
   if (has("--json")) console.log(JSON.stringify({ ok: !failed, checks, instructions: report }, null, 2));
   else for (const { status, name, detail } of checks) console.log(`${status.padEnd(4)}  ${name.padEnd(30)}  ${detail}`);

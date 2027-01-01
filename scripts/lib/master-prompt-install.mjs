@@ -23,11 +23,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { loadLocalState } from "../dotskills-config.mjs";
+import { loadLocalState, pathKey } from "../dotskills-config.mjs";
 import { writeTextAtomic } from "./hook-files.mjs";
 import {
-  backupBytes, beginMarker, BLOCKS, BrokenMarkerError, endMarker, firstEol, globalInstructionFiles, hasHash,
-  instructionStateDir, markerId, parseInstructionSegments, readInstructionFile, renderBlock, stateId,
+  backupBytes, beginMarker, BLOCKS, BrokenMarkerError, endMarker, fileGuard, firstEol, globalInstructionFiles,
+  instructionSources, instructionStateDir, markerId, parseInstructionSegments, readInstructionFile, renderBlock, stateId,
 } from "./host-instructions.mjs";
 import { ALL_HOSTS } from "./machine.mjs";
 import { installStandaloneSkill } from "./standalone-skill-install.mjs";
@@ -86,12 +86,12 @@ const upsertOwned = (content, { id, body }, host, anchor) => upsertBlock(content
 export const upsertPrinciplesBlock = (content) => upsertOwned(content, BLOCKS[0]);
 
 /**
- * 손으로 복붙된 비마커 섹션을 제거한다. 제목이 같거나, 제목 뒤에 괄호 설명만 더 붙은 것만 지운다.
+ * 손으로 복붙된 비마커 섹션을 제거한다. 제목 줄이 글자까지 같을 때만 지운다(줄 끝의 스페이스·탭만 무시한다).
  * 섹션은 제목 줄부터 다음 제목(어느 레벨이든)이나 마커 직전까지다. 코드 울타리 안의 제목은 본문이다.
  */
 export function removeHeadingSection(content, heading) {
   const { bom, segments } = parseInstructionSegments(content);
-  const matches = (segment) => segment.kind === "manual" && (segment.heading?.trimEnd() === heading || segment.heading?.startsWith(`${heading} (`));
+  const matches = (segment) => segment.kind === "manual" && segment.heading?.replace(/[ \t]+$/, "") === heading;
   return bom + segments.filter((segment) => !matches(segment)).map((segment) => segment.raw).join("");
 }
 
@@ -150,24 +150,35 @@ export function installMasterPrompt({
   }
 
   // ---- 1층: 다섯 호스트 글로벌 지시문 파일에 핵심 원칙 블록 삽입·갱신 ----
-  const globalFiles = globalInstructionFiles({ home, env }).filter(([host]) => hosts.includes(host));
+  const globalFiles = instructionSources({ home, env }).filter((source) => source.role === "source" && hosts.includes(source.host));
   const pruneHeadings = pruneProjectRules ? loadLocalState({ env, home }).projectRuleHeadings : [];
   const tier1 = [];
   const dotHome = env.DOTSKILLS_HOME || path.join(home, ".dotskills"), backupDir = instructionStateDir(dotHome, `install-${stateId()}`);
-  for (const [host, file] of globalFiles) {
+  const owners = new Map();
+  for (const { host, file, writable } of globalFiles) {
+    // 링크로 이어진 파일에 두 번 쓰면 호스트별 이름이 번갈아 바뀐다. 사본에 쓰면 원본과 어긋난다.
+    const key = pathKey(file), owner = owners.get(key);
+    if (!writable || owner) {
+      tier1.push({ host, file, written: false });
+      notes.push(`${host} 지시 파일은 건너뜀: ${owner ? `${owner} 와 같은 파일입니다` : "링크를 따라가면 계정별 사본입니다"}(${file})`);
+      continue;
+    }
+    owners.set(key, host);
     try {
-      const before = readInstructionFile(file), prev = before?.text ?? "";
+      const before = readInstructionFile(file), isCurrent = fileGuard(file, before?.sha256 ?? null), prev = before?.text ?? "";
       const unreadable = before?.issues.filter((issue) => issue.reason === "invalid-utf8") ?? [];
       if (unreadable.length) throw new BrokenMarkerError(unreadable, file);
       const next = upsertCommonBlocks(upsertPrinciplesBlock(prev), host, { pruneHeadings });
       const written = next !== prev;
       if (written && !dry) {
         if (before) backupBytes(backupDir, `${host}-${path.basename(file)}`, before.bytes);
-        if (!writeTextAtomic(file, next, () => hasHash(file, before?.sha256 ?? null))) throw new Error("읽은 뒤 다른 프로그램이 파일을 고쳐 쓰지 않았습니다. 다시 설치하십시오");
+        if (!writeTextAtomic(file, next, isCurrent)) throw new Error("읽은 뒤 다른 프로그램이 파일을 고쳐 쓰지 않았습니다. 다시 설치하십시오");
       }
       tier1.push({ host, file, written });
       if (written) notes.push(`${host} 핵심 원칙 블록 ${prev === "" ? "생성" : "갱신"}: ${file}`);
       if (pruneProjectRules) {
+        const near = pruneHeadings.filter(h => parseInstructionSegments(prev).segments.some(s => s.kind === "manual" && s.heading?.startsWith(`${h} (`)));
+        if (near.length) notes.push(`${host}: projectRuleHeadings 의 제목 ${near.length}개는 파일의 제목과 정확히 같지 않아 남겼습니다. 괄호 설명까지 그대로 적으십시오`);
         const moved = pruneHeadings.filter(h => removeHeadingSection(prev, h) !== prev);
         if (moved.length) notes.push(`${host}: 프로젝트 전용 규칙 ${moved.length}개를 전역에서 흡수함 — 해당 프로젝트 루트(예: 프로젝트의 CLAUDE.md·.dotskills)로 이관하십시오: ${moved.map(h => h.replace(/^#\s*/, "").split(" (")[0]).join(", ")}`);
       }

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { CORE_COMMANDS, loadLocalPlugins } from "../scripts/lib/registry.mjs";
 import { ROOT, sandbox, write } from "./support/hook-sandbox.mjs";
 
 const CLI = path.join(ROOT, "scripts", "cli.mjs");
@@ -18,6 +19,17 @@ test("입구에는 정적 import 가 없고 사용법에 모든 명령이 있다
   for (const name of names) assert.match(help.stdout, new RegExp(`^ {2}${name} `, "m"));
   for (const args of [[], ["-h"], ["help"]]) assert.deepEqual([run(args).status, run(args).stdout], [0, help.stdout]);
 });
+
+test("예약 명령은 모두 실제 명령이고, 로컬 플러그인은 instructions 를 덮지 못한다", () => sandbox(({ home, dot, env }) => {
+  const source = fs.readFileSync(CLI, "utf8");
+  for (const name of CORE_COMMANDS) assert.match(source, new RegExp(`^ {2}"?${name}"?: async`, "m"));
+  assert.ok(CORE_COMMANDS.includes("instructions"));
+  const dir = path.join(dot, "local-plugins", "mine");
+  write(path.join(dir, "SKILL.md"), "x"); write(path.join(dir, "dotskills.plugin.json"), { commands: ["instructions"] });
+  const { plugins, errors } = loadLocalPlugins({ registry: new Map(), config: { localPlugins: [{ name: "local/mine", source: "folder" }] }, home, env });
+  assert.deepEqual([plugins, errors.length], [[], 1]);
+  assert.match(errors[0], /이미 있는 명령을 덮으려 합니다: instructions/);
+}));
 
 test("--version 은 package.json 의 판이고, 모르는 명령과 잘못 쓴 명령은 사용법과 함께 2 로 끝난다", () => sandbox(async ({ env, work }) => {
   const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));

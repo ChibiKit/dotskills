@@ -3,23 +3,26 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { BLOCKS, instructionSources, joinSegments, parseInstructionSegments, renderBlock, resolveReads } from "../scripts/lib/host-instructions.mjs";
 import { inspectInstructions } from "../scripts/lib/instruction-findings.mjs";
 import { applyPlan, buildPlan, restorePlan } from "../scripts/lib/instruction-plan.mjs";
 import { columns, maskHome } from "../scripts/lib/instruction-report.mjs";
 import { upsertCommonBlocks, upsertPrinciplesBlock } from "../scripts/lib/master-prompt-install.mjs";
-import { sandbox, write } from "./support/hook-sandbox.mjs";
+import { disablePlugins } from "../scripts/lib/ownership.mjs";
+import { ROOT, sandbox, write } from "./support/hook-sandbox.mjs";
 
-const SECRET = "본문비밀문구";
+const SECRET = "본문비밀문구", CLI = path.join(ROOT, "scripts", "cli.mjs");
 const installed = (host, user = "") => upsertCommonBlocks(upsertPrinciplesBlock(user), host);
 const RETIRED = `## codemap 탐색 원칙\n- \`codemap query\` 를 먼저 쓴다 ${SECRET}\n\n`;
 const MINE = `# 내 규칙\n- ${SECRET} 은 남는다\n\n`, TAIL = "# 끝\n마지막 줄에 줄바꿈 없음";
 
-/** 폴더 안 모든 파일의 내용과 고친 시각. */
+/** 폴더 안 모든 파일의 내용과 고친 시각. 빈 폴더가 생겨도 알 수 있게 폴더도 담는다. */
 function snapshot(dir) {
-  return Object.fromEntries(fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => {
+  return Object.fromEntries(fs.readdirSync(dir, { recursive: true, withFileTypes: true }).map((entry) => {
     const file = path.join(entry.parentPath, entry.name);
-    return [path.relative(dir, file), [fs.readFileSync(file).toString("base64"), fs.statSync(file).mtimeMs]];
+    return [path.relative(dir, file), [entry.isFile() ? fs.readFileSync(file).toString("base64") : "폴더", fs.statSync(file).mtimeMs]];
   }));
 }
 const rulesOf = (state, host) => state.findings.filter((finding) => finding.hosts.includes(host)).map((finding) => finding.rule);
@@ -110,8 +113,9 @@ test("doctor-readonly: 진단과 미리 보기는 파일을 쓰지 않고, 본�
   write(at(".claude", "CLAUDE.md"), installed("claude", MINE)); write(at(".grok", "AGENTS.md"), installed("grok", MINE));
   write(at(".gemini", "GEMINI.md"), `${SECRET}\n<!-- BEGIN dotskills-security -->\n`);
   const { id } = planned(box), before = snapshot(home);
-  const screen = tryCli("doctor", "--instructions"), json = tryCli("doctor", "--instructions", "--json"), plain = tryCli("doctor", "--json"), preview = tryCli("instructions"), one = tryCli("instructions", "--dry-run", "--only", id);
+  const screen = tryCli("doctor", "--instructions"), json = tryCli("doctor", "--instructions", "--json"), preview = tryCli("instructions"), one = tryCli("instructions", "--dry-run", "--only", id);
   assert.deepEqual(snapshot(home), before);
+  const plain = tryCli("doctor", "--json");
   assert.deepEqual([screen.status, json.status, preview.status, one.status], [1, 1, 0, 0], preview.stderr);
   const lines = screen.stdout.trimEnd().split("\n");
   assert.ok(lines.length <= 24 && lines.every((line) => columns(line) <= 100), screen.stdout);
@@ -128,6 +132,14 @@ test("doctor-readonly: 진단과 미리 보기는 파일을 쓰지 않고, 본�
     for (const dir of [home, fs.realpathSync.native(home)]) assert.ok(!text.includes(dir.replaceAll("\\", "/").toLowerCase()), text);
   }
   assert.equal(tryCli("doctor", "--instructions", "--discover").status, 2);
+  // 아무 호스트도 없는 빈 홈에서도 폴더 하나 만들지 않는다.
+  const empty = path.join(box.base, "empty"), env = { ...box.env, HOME: empty, USERPROFILE: empty };
+  fs.mkdirSync(empty);
+  for (const args of [["doctor", "--instructions"], ["doctor", "--instructions", "--json"], ["instructions"]]) {
+    const result = spawnSync(process.execPath, [CLI, ...args], { env, cwd: box.work, encoding: "utf8", windowsHide: true });
+    assert.equal(result.stderr, "", args.join(" "));
+    assert.deepEqual(fs.readdirSync(empty), [], args.join(" "));
+  }
 }));
 
 test("apply-gate: 고른 ID 와 해시가 모두 있어야 하고, 계획 뒤 파일이 바뀌면 쓰지 않는다", () => sandbox((box) => {
@@ -186,12 +198,15 @@ test("restore-user-edited: 적용 뒤 고친 파일은 그대로 두고 종료 �
   assert.throws(() => restorePlan(id, { dotHome: dot, home, env }), /백업이 기록과 달라/);
 }));
 
-test("쓴 결과가 계획과 다르면 원본으로 되돌리고 그때의 내용을 남기며, 쓰기 직전에 바뀐 파일은 덮지 않는다", () => sandbox((box) => {
-  const { dot } = box, { file, codex, plan, hash } = planned(box), states = () => fs.readdirSync(path.join(dot, "state", "instructions")).sort();
-  const damage = (target, text) => { fs.writeFileSync(target, `${text}덧붙은 글`); return true; };
-  assert.throws(() => applyPlan(plan, { expected: hash, dotHome: dot, now: new Date(0), write: damage }), /원본으로 되돌렸습니다/);
+test("쓴 결과가 고른 것과 다르면 원본으로 되돌리고, 쓴 뒤나 쓰기 직전에 남이 고친 파일은 덮지 않는다", () => sandbox((box) => {
+  const { dot } = box, { file, codex, plan, hash } = planned(box);
+  // 계획은 그대로 썼지만 고르지 않은 조각이 사라진 경우다.
+  const wrong = { ...plan, files: plan.files.map((item) => ({ ...item, selected: [] })) };
+  assert.throws(() => applyPlan(wrong, { expected: hash, dotHome: dot, now: new Date(0) }), /원본으로 되돌렸습니다/);
   assert.equal(fs.readFileSync(file, "utf8"), codex);
-  assert.match(fs.readFileSync(path.join(dot, "state", "instructions", states()[0], "0-undone-AGENTS.md"), "utf8"), /덧붙은 글$/);
+  const racing = (target, text, isCurrent) => { assert.ok(isCurrent()); fs.writeFileSync(target, `${text}남이 더한 글`); return true; };
+  assert.throws(() => applyPlan(plan, { expected: hash, dotHome: dot, now: new Date(1), write: racing }), { code: "PRESERVED_MODIFIED" });
+  assert.match(fs.readFileSync(file, "utf8"), /남이 더한 글$/);
   fs.writeFileSync(file, "그사이 바뀜");
   assert.throws(() => applyPlan(plan, { expected: hash, dotHome: dot }), { code: "PLAN_STALE" });
   assert.equal(fs.readFileSync(file, "utf8"), "그사이 바뀜");
@@ -201,3 +216,105 @@ test("maskHome 은 구분자가 다른 표기도 바꾸고, 이름이 더 긴 �
   const home = path.resolve("/people/ab");
   assert.equal(maskHome(`${home}${path.sep}x ${home.replaceAll("\\", "/")}/y ${home}cd`, home), `~${path.sep}x ~/y ${home}cd`);
 });
+
+test("링크를 따라가 계정별 사본에 닿는 파일은 계획에 들지 않고, 되돌리기로도 쓰지 않는다", () => sandbox((box) => {
+  const { at, home, dot } = box, account = at("account"), env = { ...box.env, CODEX_HOME: account };
+  const { file, codex, plan, hash } = planned(box), { id } = applyPlan(plan, { expected: hash, dotHome: dot });
+  fs.renameSync(at(".codex"), account);
+  fs.symlinkSync(account, at(".codex"), "junction");
+  const applied = fs.readFileSync(file, "utf8");
+  assert.deepEqual(restorePlan(id, { dotHome: dot, home, env }).map((item) => item.status), ["preserved-unmanaged"]);
+  assert.equal(fs.readFileSync(file, "utf8"), applied);
+  write(file, codex);
+  const state = inspectInstructions({ home, env }), finding = state.findings.find((item) => item.rule === "orphan-plugin");
+  assert.equal(finding.fix, "manual");
+  assert.equal(buildPlan(state).hash, null);
+  // Orca 가 관리하는 폴더는 CODEX_HOME 으로 가리키지 않아도 막는다.
+  const managed = at("AppData", "Roaming", "orca", "codex-accounts", "one", "home");
+  fs.rmdirSync(at(".codex")); fs.mkdirSync(path.dirname(managed), { recursive: true }); fs.renameSync(account, managed);
+  fs.symlinkSync(managed, at(".codex"), "junction");
+  assert.equal(buildPlan(inspectInstructions({ home, env: box.env })).hash, null);
+}));
+
+test("미리 본 뒤 링크가 다른 파일을 가리키면 내용이 같아도 쓰지 않는다", () => sandbox((box) => {
+  const { at, dot } = box, { file, codex, plan, hash } = planned(box);
+  fs.renameSync(at(".codex"), at("moved")); fs.symlinkSync(at("moved"), at(".codex"), "junction");
+  assert.throws(() => applyPlan(plan, { expected: hash, dotHome: dot }), { code: "PLAN_STALE" });
+  assert.equal(fs.readFileSync(file, "utf8"), codex);
+}));
+
+test("쓰이는 override 가 손상되면 알리되 고치지는 않고, 비어 있으면 세지 않는다", () => sandbox(({ at, home, env, tryCli }) => {
+  write(at(".codex", "AGENTS.md"), "정상\n"); write(at(".codex", "AGENTS.override.md"), `${RETIRED}<!-- END other -->\n`);
+  const state = inspectInstructions({ home, env }), broken = state.findings.find((finding) => finding.rule === "broken-marker");
+  assert.deepEqual([broken?.file, broken?.hosts, broken?.status], [at(".codex", "AGENTS.override.md"), ["codex"], "fail"]);
+  assert.equal(state.findings.find((finding) => finding.rule === "orphan-plugin").fix, "manual");
+  assert.equal(tryCli("doctor", "--instructions").status, 1);
+  write(at(".codex", "AGENTS.override.md"), "\n");
+  assert.deepEqual(rulesOf(inspectInstructions({ home, env }), "codex"), []);
+}));
+
+test("본문에 적힌 worklog 작성자 이름을 화면과 JSON 에 내보내지 않는다", () => sandbox(({ at, tryCli }) => {
+  write(at(".claude", "CLAUDE.md"), "node worklog.mjs append --agent private-name-one\nnode worklog.mjs append --agent private-name-two\n");
+  const outputs = [["doctor", "--instructions"], ["doctor", "--json"], ["doctor"], ["instructions"]].map((args) => tryCli(...args).stdout).join("");
+  assert.match(outputs, /conflict-agent/);
+  assert.doesNotMatch(outputs, /private-name/);
+}));
+
+test("대화형 적용은 대상을 보이고 한 번 더 묻는다. y 가 아니면 쓰지 않는다", () => sandbox((box) => {
+  const { env, work, home, base } = box, { file, codex, id, hash } = planned(box), tty = path.join(base, "tty.mjs");
+  write(tty, "process.stdin.isTTY = true; process.stdout.isTTY = true;\n");
+  const apply = (input, plan = hash) => spawnSync(process.execPath, ["--import", new URL(`file:///${tty.replaceAll("\\", "/").replace(/^\//, "")}`).href, CLI, "instructions", "--apply", "--only", id, "--plan", plan], { env, cwd: work, input, encoding: "utf8", windowsHide: true, timeout: 60000 });
+  const before = snapshot(home);
+  for (const input of ["n\n", "\n", ""]) {
+    const result = apply(input);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stdout, /제거 +L[\s\S]*적용할까요\? \[y\/N\][\s\S]*취소했습니다/);
+  }
+  assert.doesNotMatch(apply("y\n", "0".repeat(64)).stdout, /적용할까요/);
+  assert.deepEqual(snapshot(home), before);
+  const accepted = apply("y\n");
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.notEqual(fs.readFileSync(file, "utf8"), codex);
+}));
+
+/** 제거가 백업을 쓰는 순간에 끼어든다. */
+function duringBackup(act, run) {
+  const real = fs.writeFileSync;
+  fs.writeFileSync = (file, data, ...rest) => {
+    const isBackup = String(file).includes("uninstall-backup") && String(file).endsWith("CLAUDE.md");
+    real(file, data, ...rest);
+    if (isBackup) act(file, real);
+  };
+  syncBuiltinESMExports();
+  try { return run(); } finally { fs.writeFileSync = real; syncBuiltinESMExports(); }
+}
+
+test("제거도 원본 바이트를 백업해 확인하고, 그사이 바뀐 파일과 UTF-8 이 아닌 파일은 덮지 않는다", () => sandbox(({ at, home, env, dot }) => {
+  const file = at(".claude", "CLAUDE.md"), text = installed("claude", MINE), off = () => disablePlugins({ root: ROOT, home, env, plugins: new Set(["master-prompt"]) });
+  write(file, text);
+  assert.throws(() => duringBackup((backup, real) => real(backup, "상한 백업"), off), /백업을 다시 읽으니/);
+  assert.equal(fs.readFileSync(file, "utf8"), text);
+  assert.throws(() => duringBackup((backup, real) => real(file, `${text}새 규칙\n`), off), /덮지 않고 멈췄습니다/);
+  assert.equal(fs.readFileSync(file, "utf8"), `${text}새 규칙\n`);
+
+  const legacy = Buffer.concat([Buffer.from(text), Buffer.from([0xb0, 0xa1, 0x0a])]);
+  fs.writeFileSync(file, legacy);
+  assert.match(off().problems.join(), /UTF-8 이 아니라/);
+  assert.ok(fs.readFileSync(file).equals(legacy));
+
+  fs.writeFileSync(file, text);
+  const done = off();
+  assert.deepEqual([done.problems, fs.readFileSync(file, "utf8")], [[], MINE]);
+  assert.ok(done.backupDir.startsWith(dot) && fs.readdirSync(done.backupDir).some((name) => fs.readFileSync(path.join(done.backupDir, name), "utf8") === text));
+}));
+
+test("제거는 두 호스트가 함께 쓰는 파일을 한 번만 고치고, 계정별 사본에는 쓰지 않는다", () => sandbox(({ at, home, env }) => {
+  const file = at(".codex", "AGENTS.md"), text = installed("codex", MINE), off = (extra) => disablePlugins({ root: ROOT, home, env: { ...env, ...extra }, plugins: new Set(["master-prompt"]) });
+  write(file, text);
+  const shared = off({ GROK_HOME: at(".codex") });
+  assert.deepEqual([shared.problems, shared.edited.length, fs.readFileSync(file, "utf8")], [[], 1, MINE]);
+  write(file, text);
+  fs.renameSync(at(".codex"), at("account")); fs.symlinkSync(at("account"), at(".codex"), "junction");
+  assert.match(off({ CODEX_HOME: at("account") }).problems.join(), /계정별 사본/);
+  assert.equal(fs.readFileSync(file, "utf8"), text);
+}));

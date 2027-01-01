@@ -2,21 +2,22 @@
  * instruction-plan — 고른 항목만 고치는 계획을 만들고, 백업한 뒤 적용하고, 되돌린다.
  *
  * 계획 해시는 대상 파일·원본·고른 ID·결과를 모두 담는다. 본 계획과 지금 계획이 다르면 아무것도 쓰지 않는다.
- * 쓸 수 있는 것은 role 이 source 인 파일뿐이다. 계정별 사본과 호스트가 만든 파일은 계획에 들어오지 못한다.
+ * 쓸 수 있는 것은 writable 인 파일뿐이다. 계정별 사본과 Orca 의 파일은 링크를 거쳐서도 계획에 들어오지 못한다.
+ * 적용·자동 되돌리기·복원 모두 바꿔 넣기 직전에 해시를 다시 본다. 다른 프로그램이 고친 글은 덮지 않는다.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { pathKey, writeJsonAtomic } from "../dotskills-config.mjs";
 import { writeTextAtomic } from "./hook-files.mjs";
-import { backupBytes, BrokenMarkerError, hasHash, instructionSources, instructionStateDir, joinSegments, parseInstructionSegments, readInstructionFile, sha256, stateId } from "./host-instructions.mjs";
+import { backupBytes, BrokenMarkerError, fileGuard, hasHash, instructionSources, instructionStateDir, joinSegments, parseInstructionSegments, readInstructionFile, sha256, stateId } from "./host-instructions.mjs";
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
 const stale = (why) => fail("PLAN_STALE", `PLAN_STALE: ${why}. 아무것도 쓰지 않았습니다. 미리 보기를 다시 실행하십시오`);
-const writableFiles = (sources) => sources.filter((source) => source.role === "source").map((source) => source.file);
+const writableFiles = (sources) => sources.filter((source) => source.writable).map((source) => source.file);
 
 /**
  * @param only 고를 ID 들. null 이면 고칠 수 있는 것 전부
- * @returns {{only:string[], hash:string|null, files:{file:string, before:object, after:string, afterSha256:string, selected:object[], ids:string[]}[]}}
+ * @returns {{only:string[], hash:string|null, files:{file:string, before:object, after:string, afterSha256:string, selected:object[], ids:string[], isOriginal:()=>boolean, isApplied:()=>boolean}[]}}
  */
 export function buildPlan({ findings, sources, read }, only = null) {
   const wanted = only ? [...new Set(only)] : findings.filter((finding) => finding.fix === "auto").map((finding) => finding.id);
@@ -33,7 +34,8 @@ export function buildPlan({ findings, sources, read }, only = null) {
     if (!mine.length) return [];
     const before = read(file), edits = new Map(mine.flatMap((finding) => finding.edits));
     const after = joinSegments({ bom: before.bom, segments: before.segments.map((segment) => (edits.has(segment) ? { raw: edits.get(segment) } : segment)) });
-    return [{ file, before, after, afterSha256: sha256(after), selected: [...edits.keys()], ids: mine.map((finding) => finding.id) }];
+    const afterSha256 = sha256(after);
+    return [{ file, before, after, afterSha256, selected: [...edits.keys()], ids: mine.map((finding) => finding.id), isOriginal: fileGuard(file, before.sha256), isApplied: fileGuard(file, afterSha256) }];
   });
   const ids = chosen.map((finding) => finding.id);
   return { only: ids, files, hash: files.length ? sha256(JSON.stringify({ version: 1, only: ids, files: files.map((item) => [item.file, item.before.sha256, item.afterSha256]) })) : null };
@@ -47,17 +49,15 @@ function verifyWritten({ file, before, afterSha256, selected }) {
   if (left !== kept || written.sha256 !== afterSha256) throw new Error("쓴 뒤 다시 읽으니 고르지 않은 내용이 계획과 다릅니다");
 }
 
-/** 되돌리기 전에 지금 내용도 남긴다. 그사이 다른 프로그램이 고친 글일 수 있다. */
-function undo(files, dir) {
-  for (const { item, index } of files.toReversed()) {
-    if (hasHash(item.file, item.before.sha256)) continue;
-    if (fs.existsSync(item.file)) backupBytes(dir, `${index}-undone-${path.basename(item.file)}`, fs.readFileSync(item.file));
-    writeTextAtomic(item.file, item.before.bytes);
-  }
+/** 우리가 쓴 그대로인 파일만 원본으로 되돌린다. 그사이 바뀌었거나 되돌리지 못한 파일의 경로를 돌려준다. */
+function undo(items) {
+  return items.toReversed().filter((item) => {
+    try { return !item.isOriginal() && !writeTextAtomic(item.file, item.before.bytes, item.isApplied); } catch { return true; }
+  }).map((item) => item.file);
 }
 
 /**
- * 계획을 적용한다. 백업과 기록을 먼저 쓰고 다시 읽어 확인한 뒤에만 지시 파일을 바꾼다. 도중에 어긋나면 모두 되돌린다.
+ * 계획을 적용한다. 백업과 기록을 먼저 쓰고 다시 읽어 확인한 뒤에만 지시 파일을 바꾼다. 도중에 어긋나면 쓴 것을 되돌리되, 그사이 바뀐 파일은 그대로 두고 알린다.
  * @param expected 사용자가 본 계획의 해시
  */
 export function applyPlan(plan, { expected, dotHome, now = new Date(), write = writeTextAtomic }) {
@@ -69,13 +69,14 @@ export function applyPlan(plan, { expected, dotHome, now = new Date(), write = w
   writeJsonAtomic(path.join(dir, "journal.json"), { id, createdAt: now.toISOString(), planHash: plan.hash, only: plan.only, files });
   const written = [];
   try {
-    for (const [index, item] of plan.files.entries()) {
-      if (!write(item.file, item.after, () => hasHash(item.file, item.before.sha256))) throw stale("적용하는 사이 파일이 바뀌었습니다");
-      written.push({ item, index });
+    for (const item of plan.files) {
+      if (!write(item.file, item.after, item.isOriginal)) throw stale("적용하는 사이 파일이 바뀌었습니다");
+      written.push(item);
       verifyWritten(item);
     }
   } catch (error) {
-    undo(written, dir);
+    const kept = undo(written);
+    if (kept.length) throw fail("PRESERVED_MODIFIED", `적용을 멈췄습니다. 그사이 바뀐 파일은 덮지 않고 그대로 두었습니다(preserved-modified): ${kept.join(", ")}. 원본은 ${dir} 에 있습니다`);
     if (error.code === "PLAN_STALE") throw error;
     throw new Error(`적용하지 못해 원본으로 되돌렸습니다: ${error.message}`);
   }
@@ -94,9 +95,10 @@ export function restorePlan(id, { dotHome, home, env }) {
   // 하나라도 백업이 상했으면 일부만 되돌리지 않는다.
   for (const item of items) if (sha256(item.bytes) !== item.beforeSha256) throw new Error(`백업이 기록과 달라 되돌리지 않습니다: ${item.backupFile}`);
   return items.map(({ file: target, bytes, beforeSha256, afterSha256 }) => {
+    const isApplied = fileGuard(target, afterSha256);
     const status = !writable.has(pathKey(target)) ? "preserved-unmanaged"
       : hasHash(target, beforeSha256) ? "unchanged"
-      : hasHash(target, afterSha256) && writeTextAtomic(target, bytes, () => hasHash(target, afterSha256)) ? "restored"
+      : writeTextAtomic(target, bytes, isApplied) ? "restored"
       : "preserved-modified";
     return { file: target, status };
   });

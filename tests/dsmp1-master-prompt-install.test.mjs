@@ -284,7 +284,7 @@ test("거짓말 탐지기 — 흡수할 제목을 넘겼을 때만 프로젝트 
   // 0% 오탐: 기본(보존)
   assert.match(upsertCommonBlocks(base, "claude"), /# 육안검수 보고 게이트 규율/);
   // 100% 동작: 명시 플래그
-  assert.doesNotMatch(upsertCommonBlocks(base, "claude", { pruneHeadings: ["# 육안검수 보고 게이트 규율"] }), /# 육안검수 보고 게이트 규율/);
+  assert.doesNotMatch(upsertCommonBlocks(base, "claude", { pruneHeadings: ["# 육안검수 보고 게이트 규율 (모든 에이전트 공통 — 무조건 적용, 예외 없음)"] }), /# 육안검수 보고 게이트 규율/);
 });
 
 test("답변 언어 규칙은 전역 블록으로 넣지 않는다(사용자마다 다르므로 각자의 지시 파일이나 로컬 플러그인에 둔다)", () => {
@@ -339,7 +339,7 @@ test("--prune-project-rules 흡수 시 이관 안내를 남긴다(무단 삭제 
   // 흡수할 제목은 이 PC 의 로컬 상태에만 적는다(공개 코드에 프로젝트 규칙 이름을 두지 않는다).
   const state = path.join(home, ".dotskills", "state");
   fs.mkdirSync(state, { recursive: true });
-  fs.writeFileSync(path.join(state, "local.json"), JSON.stringify({ projectRuleHeadings: ["# 육안검수 보고 게이트 규율"] }));
+  fs.writeFileSync(path.join(state, "local.json"), JSON.stringify({ projectRuleHeadings: ["# 육안검수 보고 게이트 규율 (모든 에이전트 공통 — 무조건 적용, 예외 없음)"] }));
   const res = installMasterPrompt({ root: ROOT, home, env: {}, dry: false, pruneProjectRules: true });
   assert.doesNotMatch(fs.readFileSync(gf.claude, "utf8"), /# 육안검수 보고 게이트 규율/, "prune 인데 보존됨");
   assert.ok(res.notes.some(n => /이관/.test(n)), "이관 안내가 없음");
@@ -463,4 +463,46 @@ test("F3: 설치는 원본을 백업하고, 손상된 호스트와 UTF-8 이 아
   assert.equal(others.length, 0);
   assert.deepEqual(fs.readdirSync(path.join(state, dir)), ["claude-CLAUDE.md"]);
   assert.ok(fs.readFileSync(path.join(state, dir, "claude-CLAUDE.md")).equals(original));
+});
+
+test("제목은 글자까지 같아야 지운다: 괄호 설명이 붙거나 괄호로 시작하는 다른 절은 남는다", () => {
+  const others = ["# A (내 메모)", "## (A) 절", "# (A)", "# A\u00a0", "# AB", "## A"];
+  for (const heading of others) assert.equal(removeHeadingSection(`${heading}\n남을 글\n`, "# A"), `${heading}\n남을 글\n`, heading);
+  assert.equal(removeHeadingSection(`## (A) 절\n하나\n## (A) 다른 절\n둘\n`, "## (A) 절"), "## (A) 다른 절\n둘\n");
+  assert.equal(removeHeadingSection("# A \t\r\n지울 글\r\n# B\r\n", "# A"), "# B\r\n");
+  const home = freshHome("near"), file = globalFiles(home).claude;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "# 규칙 (내 메모)\n- 남을 글\n");
+  fs.mkdirSync(path.join(home, ".dotskills", "state"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".dotskills", "state", "local.json"), JSON.stringify({ projectRuleHeadings: ["# 규칙"] }));
+  const res = installMasterPrompt({ root: ROOT, home, env: {}, pruneProjectRules: true });
+  assert.match(fs.readFileSync(file, "utf8"), /# 규칙 \(내 메모\)\n- 남을 글/);
+  assert.ok(res.notes.some((note) => note.includes("정확히 같지 않아 남겼습니다")), res.notes.join("\n"));
+});
+
+test("울타리는 CommonMark 대로 닫힌다: NBSP 가 붙은 줄은 닫지 않고, 스페이스·탭은 닫는다", () => {
+  for (const mark of ["```", "~~~"]) {
+    for (const fake of [`${mark}\u00a0`, `\u00a0${mark}`, `${mark}\u3000`, `    ${mark}`, `\t${mark}`]) {
+      const text = `${mark}\n${fake}\n${X[0]}\n예시\n${X[1]}\n# A\n예시\n${mark} \t\n`;
+      assert.equal(upsertBlock(text, ...X, "새 본문"), `${X[0]}\n새 본문\n${X[1]}\n\n${text}`, JSON.stringify(fake));
+      assert.equal(removeHeadingSection(`${text}# A\n지울 글\n`, "# A"), text, JSON.stringify(fake));
+    }
+  }
+});
+
+test("링크된 지시 파일: 계정별 사본에는 쓰지 않고, 두 호스트가 함께 쓰는 파일에는 한 번만 쓴다", () => {
+  const home = freshHome("linked"), account = path.join(home, "account"), file = path.join(account, "AGENTS.md");
+  fs.mkdirSync(account);
+  fs.writeFileSync(file, USER);
+  fs.symlinkSync(account, path.join(home, ".codex"), "junction");
+  const res = installMasterPrompt({ root: ROOT, home, env: { CODEX_HOME: account }, hosts: ["codex"] });
+  assert.equal(fs.readFileSync(file, "utf8"), USER);
+  assert.ok(res.notes.some((note) => /codex .*건너뜀.*계정별 사본/.test(note)), res.notes.join("\n"));
+
+  const shared = freshHome("shared"), env = { GROK_HOME: path.join(shared, ".codex") };
+  installMasterPrompt({ root: ROOT, home: shared, env });
+  const text = fs.readFileSync(globalFiles(shared).codex, "utf8");
+  assert.match(text, /--agent codex/);
+  assert.equal(installMasterPrompt({ root: ROOT, home: shared, env }).tier1.some((item) => item.written), false);
+  assert.equal(fs.readFileSync(globalFiles(shared).codex, "utf8"), text);
 });

@@ -82,11 +82,16 @@ function reader() {
  */
 export function inspectInstructions({ home, env }) {
   const sources = instructionSources({ home, env }), read = reader(), reads = resolveReads(sources, read), skills = skillFinder({ home, env });
-  // 링크로 여러 호스트가 함께 쓰는 파일은 한 번만 본다.
-  const files = uniqueDirs(sources.filter((source) => source.role === "source").map((source) => source.file)).filter((file) => read(file));
-  const targets = files.map((file) => ({ file, host: sources.find((source) => source.file === file).host, doc: read(file) }));
+  // 링크로 여러 호스트가 함께 쓰는 파일은 한 번만 본다. 지금 쓰이는 override 도 보되 고치지는 않는다.
+  const overrides = reads.map((item) => item.overriddenBy).filter((file) => file && reads.some((item) => item.effectiveFiles.includes(file)));
+  const files = uniqueDirs([...sources.filter((source) => source.role === "source").map((source) => source.file), ...overrides]).filter((file) => read(file));
+  const targets = files.map((file) => ({ file, host: sources.find((source) => source.file === file || source.overriddenBy === file).host, doc: read(file) }));
+  const writable = new Set(sources.filter((source) => source.writable).map((source) => source.file));
   const found = [];
-  const add = (rule, hosts, message, { file, segments = [], lines = segments.map((segment) => segment.line), edits } = {}) => found.push({ rule, status: RULES[rule], hosts, message, file, lines, edits, fix: !edits ? "manual" : read(file).issues.length ? "blocked" : "auto" });
+  const add = (rule, hosts, message, { file, segments = [], lines = segments.map((segment) => segment.line), edits: wanted } = {}) => {
+    const edits = writable.has(file) ? wanted : undefined;
+    found.push({ rule, status: RULES[rule], hosts, message, file, lines, edits, fix: !edits ? "manual" : read(file).issues.length ? "blocked" : "auto" });
+  };
   const removal = (segments) => segments.map((segment) => [segment, ""]);
 
   for (const { host, effectiveFiles, directFiles, limitBytes } of reads) {
@@ -94,7 +99,7 @@ export function inspectInstructions({ home, env }) {
     const twice = BLOCKS.filter(({ id }) => docs.filter((doc) => doc.segments.some((segment) => segment.kind === "owned" && segment.id === id)).length > 1);
     if (twice.length) add("dup-effective", [host], `함께 읽는 파일들에 dotskills 블록 ${twice.length}개가 겹칩니다`);
     const agents = new Set(docs.flatMap((doc) => [...doc.text.matchAll(/worklog\.mjs[^\n]*?--agent\s+([\w-]+)/g)].map((match) => match[1])));
-    if (agents.size > 1) add("conflict-agent", [host], `worklog 작성자가 ${[...agents].join(", ")} 로 갈립니다`);
+    if (agents.size > 1) add("conflict-agent", [host], `worklog 작성자(--agent)가 ${agents.size}가지로 갈립니다`);
     const [own] = effectiveFiles.filter((file) => directFiles.includes(file));
     const ratio = own && limitBytes ? read(own).bytes.length / limitBytes : 0;
     if (ratio >= BLOAT_RATIO) add("bloat", [host], `지시 파일이 한도의 ${Math.round(ratio * 100)}% 입니다`, { file: own });

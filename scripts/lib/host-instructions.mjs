@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { pathKey } from "../dotskills-config.mjs";
 import { codexHomes, uniqueDirs } from "./codex-homes.mjs";
 import { grokHome } from "./hook-files.mjs";
 import { ALL_HOSTS } from "./machine.mjs";
@@ -90,7 +91,8 @@ export const renderBlock = (id, body, eol) => [beginMarker(id), body, endMarker(
 
 // ---- 파서 ------------------------------------------------------------------
 const MARKER = /^[ \t]*<!-- (BEGIN|END) ([A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+)*) -->[ \t]*$/;
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+// CommonMark: 울타리 앞은 스페이스 0~3칸뿐이고, 닫는 줄 뒤에는 스페이스와 탭만 온다. NBSP 같은 다른 공백은 글자다.
+const FENCE = /^ {0,3}(`{3,}|~{3,})([^]*)$/;
 // 마커 규격에 맞지 않는 BEGIN 주석도 남의 블록일 수 있다. 앞 절에 붙여 함께 지우지 않도록 여기서 나눈다.
 const SECTION_START = /^(?:#{1,6} |<!-- BEGIN )/;
 
@@ -122,7 +124,7 @@ export function parseInstructionSegments(raw) {
     line += 1;
     let marker = null, starts = false;
     if (fence) {
-      if (ticks && ticks[1][0] === fence.char && ticks[1].length >= fence.length && !ticks[2].trim()) fence = null;
+      if (ticks && ticks[1][0] === fence.char && ticks[1].length >= fence.length && /^[ \t]*$/.test(ticks[2])) fence = null;
     } else if (ticks && !(ticks[1][0] === "`" && ticks[2].includes("`"))) {
       // ``` 뒤에 ` 가 또 있으면 울타리가 아니라 한 줄짜리 코드다.
       fence = { char: ticks[1][0], length: ticks[1].length };
@@ -189,6 +191,17 @@ export function readInstructionFile(file) {
 /** 지금 파일이 그 해시인지. 없는 파일은 null 로 견준다. */
 export const hasHash = (file, expected) => (fs.existsSync(file) ? sha256(fs.readFileSync(file)) : null) === expected;
 
+const isLink = (file) => { try { return fs.lstatSync(file).isSymbolicLink(); } catch { return false; } };
+
+/**
+ * 바꿔 넣기 직전에 부를 검사. 부른 때와 같은 실제 파일이고 내용이 그 해시면 true 다.
+ * 그사이 링크가 다른 파일로 바뀌었거나, 끊어진 링크라 바꿔 넣으면 링크가 사라질 때도 false 다.
+ */
+export function fileGuard(file, expected) {
+  const key = pathKey(file);
+  return () => pathKey(file) === key && (fs.existsSync(file) || !isLink(file)) && hasHash(file, expected);
+}
+
 /** 적용 기록과 백업을 두는 폴더. */
 export const instructionStateDir = (dotHome, id) => path.join(dotHome, "state", "instructions", id);
 /** 기록 폴더의 이름. 되돌리기가 받는 ID 이기도 하다. */
@@ -216,15 +229,25 @@ export const globalInstructionFiles = ({ home, env }) => {
   return ALL_HOSTS.map((host) => [host, files[host]]);
 };
 
+/** Orca 가 만들고 되돌려 놓는 폴더. 여기 있는 지시 파일은 고치지 않는다. */
+const ORCA_MANAGED = /(?:^|\/)orca\/(?:codex-accounts|codex-runtime-home|claude-profiles|acp-instructions-folders)\//i;
+
 /**
- * 호스트마다 무엇을 어떤 순서로 읽는지. role 이 source 인 것만 고치고, mirror(계정별 사본)는 견주기만 한다.
+ * 호스트마다 무엇을 어떤 순서로 읽는지. role 이 source 이고 writable 인 것만 고친다. mirror(계정별 사본)는 견주기만 한다.
+ * 링크를 따라가면 계정별 사본이나 Orca 의 파일에 닿는 source 는 writable 이 false 다.
  * 읽는 순서와 한도는 2027-01-01 의 각 호스트 공식 문서 기준이다. 호스트 판이 바뀌면 다시 확인한다.
  */
 export function instructionSources({ home, env }) {
   const files = Object.fromEntries(globalInstructionFiles({ home, env })), beside = (file, name) => path.join(path.dirname(file), name);
-  // 링크로 같은 파일을 가리키는 사본은 따로 세지 않는다.
-  const [, ...mirrors] = uniqueDirs([files.codex, ...codexHomes({ home, env }).map((dir) => path.join(dir, "AGENTS.md")).filter((file) => fs.existsSync(file))]);
-  return [
+  // 같은 실제 파일을 둘이 가리키면 링크가 아닌 쪽이 주인이다. 주인이 원본이면 그 사본은 따로 세지 않는다.
+  const owns = (file) => !isLink(file) && !isLink(path.dirname(file)), codexKey = pathKey(files.codex);
+  const mirrors = uniqueDirs(codexHomes({ home, env }).map((dir) => path.join(dir, "AGENTS.md")).filter((file) => fs.existsSync(file) && (pathKey(file) !== codexKey || (owns(file) && !owns(files.codex)))));
+  const mirrorKeys = new Set(mirrors.filter(owns).map(pathKey));
+  const isWritable = (file) => {
+    const key = pathKey(file), inHome = path.relative(pathKey(home), key), real = inHome.startsWith("..") || path.isAbsolute(inHome) ? key : inHome;
+    return !mirrorKeys.has(key) && !ORCA_MANAGED.test(real.replaceAll("\\", "/"));
+  };
+  const sources = [
     { host: "claude", role: "source", file: files.claude, reads: "always" },
     { host: "codex", role: "source", file: files.codex, reads: "first-nonempty", overriddenBy: beside(files.codex, "AGENTS.override.md"), limitBytes: 32_768 },
     ...mirrors.map((file) => ({ host: "codex", role: "mirror", file, of: files.codex })),
@@ -232,6 +255,7 @@ export function instructionSources({ home, env }) {
     { host: "opencode", role: "source", file: files.opencode, reads: "first-existing", fallback: files.claude },
     { host: "grok", role: "source", file: files.grok, reads: "merge", alsoReads: [files.claude], compatConfig: beside(files.grok, "config.toml") },
   ];
+  return sources.map((source) => ({ ...source, writable: source.role === "source" && isWritable(source.file) }));
 }
 
 /**
@@ -256,9 +280,11 @@ function claudeCompatOff(file) {
  */
 export function resolveReads(sources, read = readInstructionFile) {
   const exists = (file) => read(file) !== null;
+  // 읽지 못한 override 는 비어 있는지 알 수 없다. 쓰이는 것으로 보고 손상을 알린다.
+  const isActive = (file) => { const doc = file && read(file); return Boolean(doc && (doc.issues.length || doc.text.trim())); };
   return sources.filter((source) => source.role === "source").map((source) => {
     const { file, reads, overriddenBy, fallback, alsoReads, compatConfig } = source;
-    const own = overriddenBy && read(overriddenBy)?.text.trim() ? overriddenBy : file;
+    const own = isActive(overriddenBy) ? overriddenBy : file;
     const wanted = reads === "first-existing" && !exists(file) ? [fallback] : [own, ...(alsoReads && !claudeCompatOff(compatConfig) ? alsoReads : [])];
     return { ...source, directFiles: [overriddenBy, file].filter((target) => target && exists(target)), effectiveFiles: wanted.filter(exists) };
   });

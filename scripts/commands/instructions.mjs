@@ -1,4 +1,5 @@
 /** instructions — 전역 지시 파일의 정리를 미리 보고, 고른 것만 적용하고, 되돌린다. 기본은 아무것도 쓰지 않는다. */
+import { createInterface } from "node:readline";
 import { inspectInstructions } from "../lib/instruction-findings.mjs";
 import { applyPlan, buildPlan, restorePlan } from "../lib/instruction-plan.mjs";
 import { describePlan, maskHome } from "../lib/instruction-report.mjs";
@@ -32,7 +33,16 @@ function restore(id) {
   return results.some(({ status }) => status.startsWith("preserved")) ? 1 : 0;
 }
 
-function run({ only, plan: expected, restore: id, apply }) {
+/** 답을 받지 못하고 입력이 끝나면 아니오로 본다. */
+function confirm(question) {
+  return new Promise((resolve) => {
+    const lines = createInterface({ input: process.stdin, output: process.stdout });
+    lines.once("close", () => resolve(false));
+    lines.question(question, (answer) => { resolve(/^y(?:es)?$/i.test(answer.trim())); lines.close(); });
+  });
+}
+
+async function run({ only, plan: expected, restore: id, apply }) {
   if (id) return restore(id);
   const state = inspectInstructions({ home, env });
   let plan;
@@ -47,14 +57,19 @@ function run({ only, plan: expected, restore: id, apply }) {
     console.log(plan.hash ? `아무것도 쓰지 않았습니다. 적용: dotskills instructions --apply --only ${plan.only.join(",")} --plan ${plan.hash}` : "자세히: dotskills doctor --instructions");
     return 0;
   }
+  // 대화형이면 대상과 줄어드는 양을 보이고 한 번 더 묻는다. 비대화형은 계획 해시가 확인을 대신한다.
+  if (plan.hash === expected && process.stdin.isTTY && process.stdout.isTTY) {
+    for (const line of describePlan(plan, state, { home })) console.log(line);
+    if (!await confirm("적용할까요? [y/N] ")) { console.log("취소했습니다. 아무것도 쓰지 않았습니다."); return 1; }
+  }
   const result = applyPlan(plan, { expected, dotHome });
   console.log(`적용함: 파일 ${result.files.length}개. 되돌리려면 dotskills instructions --restore ${result.id}`);
   return 0;
 }
 
-export function instructions(args) {
+export async function instructions(args) {
   const chosen = options(args);
-  try { return run(chosen); } catch (error) {
+  try { return await run(chosen); } catch (error) {
     error.message = maskHome(error.file ? `${error.file}: ${error.message}` : error.message, home);
     throw error;
   }

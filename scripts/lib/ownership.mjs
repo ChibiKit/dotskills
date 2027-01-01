@@ -15,7 +15,8 @@ import { dotskillsHome, pathKey, writeJsonAtomic } from "../dotskills-config.mjs
 import { codexHomes, disableCodexPlugins } from "./codex-homes.mjs";
 import { copyAside, disabledDir, discoverAgyConfigDirs, grokHooksFile, hostJson, openCodePluginKey, SHARED_HOOK_FILES, writeTextAtomic } from "./hook-files.mjs";
 import { collectMap, OPENCODE_PLUGINS } from "./install-map.mjs";
-import { removeCommonBlocks, globalInstructionFiles } from "./master-prompt-install.mjs";
+import { backupBytes, fileGuard, instructionSources, sha256 as hashOf } from "./host-instructions.mjs";
+import { removeCommonBlocks } from "./master-prompt-install.mjs";
 import { bridgeFile, hookKey, openCodeFolder } from "./plugin-hooks-install.mjs";
 import { hostSkillRoots, loadRegistry } from "./registry.mjs";
 import { isLink, linksTo, removeLink, sharedSkillDir } from "./shared-skill.mjs";
@@ -255,10 +256,15 @@ function unregister({ home, env, owned: files, hooks, plugins }) {
   const failed = new Set();
   const edit = (file, change) => {
     if (!isFile(file)) return;
-    const before = fs.readFileSync(file, "utf8");
+    // 링크로 이어진 같은 파일은 앞에서 고친 글에 이어 고친다.
+    const key = pathKey(file), earlier = edits.find((item) => item.key === key);
+    const bytes = earlier?.bytes ?? fs.readFileSync(file), isCurrent = earlier?.isCurrent ?? fileGuard(file, hashOf(bytes)), original = bytes.toString("utf8"), before = earlier?.after ?? original;
     try {
       const after = change(before);
-      if (after !== null && after !== before) edits.push({ file, before, after });
+      if (after === null || after === before) return;
+      if (!Buffer.from(original, "utf8").equals(bytes)) throw new Error("UTF-8 이 아니라 다시 쓰면 글자가 깨집니다. 직접 지우십시오");
+      if (earlier) earlier.after = after;
+      else edits.push({ file, key, bytes, after, isCurrent });
     } catch (error) { failed.add(keyOf(file)); problems.push(`${file}: ${error.message}`); }
   };
   const editJson = (file, change) => edit(file, (before) => {
@@ -324,7 +330,13 @@ function unregister({ home, env, owned: files, hooks, plugins }) {
     const rest = !plugins || plugins.has("gortex") ? dropGortexSection(before) : before;
     return plugins ? disableCodexPlugins(rest, plugins) : rest;
   });
-  if (!plugins || plugins.has("master-prompt")) for (const [, file] of globalInstructionFiles({ home, env })) edit(file, removeCommonBlocks);
+  if (!plugins || plugins.has("master-prompt")) for (const { file, role, writable } of instructionSources({ home, env })) {
+    if (role === "source") edit(file, (before) => {
+      const after = removeCommonBlocks(before);
+      if (after !== before && !writable) throw new Error("링크를 따라가면 계정별 사본이라 고치지 않습니다");
+      return after;
+    });
+  }
   return { edits, problems, undo, failed };
 }
 
@@ -447,12 +459,13 @@ export function removeOwned({ home = os.homedir(), env = process.env, plugins = 
   // 등록을 먼저 뺀다. 순서가 반대면 중간에 멈췄을 때 없는 파일을 부르는 훅이 남는다.
   if (edits.length) {
     result.backupDir = path.join(dotHome, "state", "uninstall-backup", new Date().toISOString().replace(/[:.]/g, "-"));
-    fs.mkdirSync(result.backupDir, { recursive: true });
-    edits.forEach(({ file, before, after }, index) => {
-      fs.writeFileSync(path.join(result.backupDir, `${index}-${path.basename(file)}`), before);
-      if (after === "" && file === grokHooksFile({ home, env })) { fs.rmSync(file); pruneEmpty(path.dirname(file), home); return; }
-      writeTextAtomic(file, after);
-    });
+    edits.forEach(({ file, bytes }, index) => backupBytes(result.backupDir, `${index}-${path.basename(file)}`, bytes));
+    for (const { file, after, isCurrent } of edits) {
+      const isEmptied = after === "" && file === grokHooksFile({ home, env });
+      // 등록이 남은 채 파일을 지우면 없는 훅을 부르게 되므로 여기서 멈춘다. 설치 목록은 그대로라 다시 실행하면 이어진다.
+      if (isEmptied ? !isCurrent() : !writeTextAtomic(file, after, isCurrent)) throw new Error(`읽은 뒤 다른 프로그램이 고친 파일이라 덮지 않고 멈췄습니다: ${file}. 다시 실행하십시오. 고치기 전 사본: ${result.backupDir}`);
+      if (isEmptied) { fs.rmSync(file); pruneEmpty(path.dirname(file), home); }
+    }
   }
   const failed = new Set(), inUse = [];
   for (const item of unchanged) {
