@@ -1,0 +1,195 @@
+// node --test tests/py-guard.test.mjs
+// py-guard 가 작업 폴더가 아니라 대상 파일의 프로젝트로 판정하는지, 예외·mode·자기 보호가 지켜지는지 확인한다.
+// 호스트마다 다른 입력 모양은 plugins/verify-harness/tests 가 본다.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
+import { checkPythonPolicy, detectProjectKind, loadPyGuardConfig, shouldEnforcePyGuard } from "../plugins/verify-harness/scripts/py-guard.mjs";
+
+const HOOK = fileURLToPath(new URL("../plugins/verify-harness/hooks-handlers/on-pre-write.mjs", import.meta.url));
+
+/** 폴더 하나에 저장소들과 따로 떨어진 DOTSKILLS_HOME 을 만든다. `config` 가 없으면 설정 파일도 없다. */
+function sandbox(t, files, config) {
+  const root = createTempDir("dotskills-py-guard-");
+  t.after(() => removeTempDir(root));
+  const at = (...parts) => path.join(root, ...parts);
+  for (const file of files) {
+    fs.mkdirSync(path.dirname(at(file)), { recursive: true });
+    if (file.endsWith("/")) fs.mkdirSync(at(file), { recursive: true }); else fs.writeFileSync(at(file), "");
+  }
+  const dotHome = at("home", ".dotskills");
+  const configure = (value) => {
+    fs.mkdirSync(dotHome, { recursive: true });
+    fs.writeFileSync(path.join(dotHome, "py-allow.json"), typeof value === "string" ? value : JSON.stringify(value));
+  };
+  if (config) configure(config);
+  const check = (payload) => checkPythonPolicy(payload, { dotHome });
+  return {
+    at, dotHome, configure, check,
+    write: (file, cwd = "") => check({ tool_name: "Write", cwd: at(cwd), tool_input: { file_path: file, content: "x = 1" } }).deny,
+    shell: (command, cwd = "") => check({ tool_name: "Bash", cwd: at(cwd), tool_input: { command } }).deny,
+  };
+}
+
+const MONOREPO = ["docker/Cargo.toml", "docker/src/main.rs", "docker/apps/epub-trans/pyproject.toml", "docker/apps/epub-trans/src/main.py", "docker/apps/epub-trans2/old.py", "docker/tools/"];
+
+test("이중 구조 저장소: 작업 폴더가 Rust 루트여도 Python 하위 프로젝트의 파일은 허용한다", (t) => {
+  const box = sandbox(t, MONOREPO);
+  for (const file of ["apps/epub-trans/src/main.py", "apps/epub-trans/not/yet/there/new.py", box.at("docker/apps/epub-trans/new.py")]) assert.equal(box.write(file, "docker"), false, file);
+  assert.equal(box.shell("echo ok > apps/epub-trans/new.py", "docker"), false);
+  assert.equal(box.shell("cd apps/epub-trans && python - <<'EOF'\nprint(1)\nEOF", "docker"), false);
+  // 반대로 Python 폴더에서 불러도 Rust 쪽 파일은 막는다.
+  for (const file of ["../../tools/new.py", box.at("docker/src/new.py")]) assert.equal(box.write(file, "docker/apps/epub-trans"), true, file);
+  assert.equal(box.shell("cd ../.. && echo ok > tools/new.py", "docker/apps/epub-trans"), true);
+  assert.equal(box.shell("cd nowhere; echo ok > tools/new.py", "docker"), true, "없는 폴더로는 옮겨지지 않는다");
+});
+
+test("모든 입력 모양에서 대상 경로로 판정한다", (t) => {
+  const box = sandbox(t, MONOREPO);
+  const inputs = {
+    file_path: (file) => ({ tool_name: "Edit", tool_input: { file_path: file } }),
+    path: (file) => ({ tool_name: "write", tool_input: { path: file } }),
+    TargetFile: (file) => ({ toolCall: { name: "write_to_file", args: { TargetFile: file } } }),
+    Path: (file) => ({ toolCall: { name: "edit_file", args: { Path: file } } }),
+    patch: (file) => ({ tool_name: "apply_patch", tool_input: { command: `*** Begin Patch\n*** Update File: ${file}\n@@\n+x\n*** End Patch` } }),
+  };
+  for (const [name, payload] of Object.entries(inputs)) {
+    for (const [file, deny] of [["apps/epub-trans/src/main.py", false], ["tools/new.py", true]]) assert.equal(box.check({ cwd: box.at("docker"), ...payload(file) }).deny, deny, `${name} ${file}`);
+  }
+  // 한 패치가 두 프로젝트를 건드리면 막아야 할 쪽이 이긴다.
+  assert.equal(box.check({ cwd: box.at("docker"), tool_name: "apply_patch", tool_input: { command: "*** Add File: apps/epub-trans/a.py\n+x\n*** Add File: tools/b.py\n+x" } }).deny, true);
+});
+
+test("프로젝트 성격: 가까운 마커가 이기고, 같은 폴더에서는 Cargo.toml 이 이긴다", (t) => {
+  const markers = ["pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "Pipfile", "uv.lock", "poetry.lock", ".venv/", "environment.yml", "environment.yaml", "conda-meta/"];
+  const box = sandbox(t, ["rust/Cargo.toml", "rust/mixed/Cargo.toml", "rust/mixed/pyproject.toml", "plain/a.py", ...markers.map((name, n) => `rust/p${n}/${name}`)]);
+  markers.forEach((name, n) => assert.equal(detectProjectKind(box.at(`rust/p${n}/deep/er`)), "python", name));
+  assert.equal(detectProjectKind(box.at("rust/mixed")), "rust");
+  assert.equal(detectProjectKind(box.at("rust/src")), "rust");
+  assert.equal(detectProjectKind(box.at("plain")), "unknown");
+});
+
+test("기본 동작: 마커 없는 Python 폴더는 만들기·고치기·인라인 실행을 허용하고, Rust 저장소는 막는다", (t) => {
+  const box = sandbox(t, ["scripts/old.py", "rust/Cargo.toml", "rust/old.py"]);
+  for (const file of ["old.py", "new.py", "requirements.txt"]) assert.equal(box.write(file, "scripts"), false, file);
+  for (const command of ["echo ok > new.py", "python -c 'print(1)'", "python old.py"]) assert.equal(box.shell(command, "scripts"), false, command);
+  for (const file of ["old.py", "src/new.pyi", "pyproject.toml", "sub/uv.lock"]) assert.equal(box.write(file, "rust"), true, file);
+  for (const command of ["echo ok > new.py", "python -c 'print(1)'", "rm Cargo.toml"]) assert.equal(box.shell(command, "rust"), true, command);
+  assert.equal(box.shell("python old.py", "rust"), false, "blockPythonExec 는 기본으로 꺼져 있다");
+  assert.equal(box.write("src/main.rs", "rust"), false);
+});
+
+test("allowPaths: 대상과 작업 폴더 양쪽에서 풀고, 이름이 앞부분만 같은 폴더는 맞지 않는다", (t) => {
+  const box = sandbox(t, ["docker/Cargo.toml", "docker/apps/epub-trans/a.py", "docker/apps/epub-trans2/a.py"], { allowPaths: ["apps/epub-trans/"] });
+  for (const cwd of ["docker", "", "docker/apps/epub-trans"]) {
+    assert.equal(box.write(box.at("docker/apps/epub-trans/new.py"), cwd), false, `허용: ${cwd}`);
+    for (const other of ["epub-trans2", "my-epub-trans", "epub"]) assert.equal(box.write(box.at(`docker/apps/${other}/new.py`), cwd), true, `차단: ${other} ${cwd}`);
+    assert.equal(box.write(box.at("docker/myapps/epub-trans/new.py"), cwd), true, `차단: myapps ${cwd}`);
+  }
+  assert.equal(box.write("apps/epub-trans/../other/new.py", "docker"), true, "..은 풀고 나서 본다");
+  assert.equal(box.write("apps/epub-trans/pyproject.toml", "docker"), false, "허용한 폴더에는 마커도 만들 수 있다");
+  assert.equal(box.shell("cd apps/epub-trans && python -c 'print(1)'", "docker"), false);
+
+  box.configure({ allowPaths: ["apps\\epub-trans"] });
+  assert.equal(box.write(box.at("docker/apps/epub-trans/new.py")), false, "역슬래시로 적은 예외");
+  box.configure({ allowPaths: [box.at("docker/apps/epub-trans")] });
+  assert.equal(box.write("apps/epub-trans/new.py", "docker"), false, "절대 경로 예외");
+  assert.equal(box.write("apps/epub-trans2/new.py", "docker"), true);
+  // `.` 은 작업 폴더만 뜻한다. 모든 파일의 예외가 되면 안 된다.
+  box.configure({ allowPaths: ["."] });
+  assert.equal(box.write(box.at("docker/new.py"), "docker/apps"), true);
+  assert.equal(box.write("new.py", "docker/apps"), false);
+  box.configure({ allowPaths: ["APPS/Epub-Trans"] });
+  assert.equal(box.write("apps/epub-trans/new.py", "docker"), process.platform !== "win32", "대소문자는 Windows 에서만 무시한다");
+});
+
+test("mode: off·rust-only·auto·always", (t) => {
+  const box = sandbox(t, ["rust/Cargo.toml", "python/pyproject.toml", "plain/a.py"]);
+  const expected = { off: [false, false, false], "rust-only": [true, false, false], auto: [true, false, false], always: [true, true, true] };
+  for (const [mode, denied] of Object.entries(expected)) {
+    for (const key of ["mode", "scope"]) {
+      box.configure({ [key]: mode });
+      assert.equal(loadPyGuardConfig({ dotHome: box.dotHome }).mode, mode);
+      assert.deepEqual(["rust", "python", "plain"].map((dir) => box.write("new.py", dir)), denied, `${key}: ${mode}`);
+    }
+    assert.equal(shouldEnforcePyGuard(box.at("plain"), { mode }), mode === "always");
+  }
+});
+
+test("blockPythonExec: 스크립트가 속한 프로젝트와 mode 로 판정하고, 기존 예외를 지킨다", (t) => {
+  const box = sandbox(t, [...MONOREPO, "plain/a.py", "docker/tools/a.py"]);
+  const run = (mode, config = {}) => {
+    box.configure({ mode, blockPythonExec: true, ...config });
+    return [["python tools/a.py", "docker"], ["python apps/epub-trans/src/main.py", "docker"], ["python a.py", "plain"], ["python -m http.server", "docker"]].map(([command, cwd]) => box.shell(command, cwd));
+  };
+  assert.deepEqual(run("off"), [false, false, false, false]);
+  assert.deepEqual(run("rust-only"), [true, false, false, true]);
+  assert.deepEqual(run("auto"), [true, false, true, true], "켠 사람의 기존 동작: 성격을 모르는 폴더도 막는다");
+  assert.deepEqual(run("always"), [true, true, true, true]);
+  assert.deepEqual(run("always", { allowPaths: ["tools", "apps/epub-trans"], allowModules: ["http.server"] }), [false, false, true, false]);
+  assert.deepEqual(run("always", { blockPythonExec: false }), [false, false, false, false]);
+  assert.equal(box.shell("python --version", "docker"), false);
+});
+
+test("기존 설정 파일: 옛 이름과 모르는 값, 깨진 파일", (t) => {
+  const box = sandbox(t, ["rust/Cargo.toml"]);
+  const load = (value) => { box.configure(value); const { mode, blockPythonExec, allowPaths, allowModules, corrupt } = loadPyGuardConfig({ dotHome: box.dotHome }); return [mode, blockPythonExec, allowPaths, allowModules, corrupt]; };
+  const missing = loadPyGuardConfig({ dotHome: box.at("none") });
+  assert.deepEqual([missing.mode, missing.blockPythonExec, missing.allowPaths, missing.corrupt], ["auto", false, [], false]);
+  assert.deepEqual(load({ scope: "always", blockPythonExec: true, allowPaths: [" a ", ""], allowModules: ["pip"], approvedBy: "user" }), ["always", true, ["a"], ["pip"], false]);
+  assert.equal(load({ mode: "off", scope: "always" })[0], "off", "새 이름이 이긴다");
+  assert.equal(load({ mode: "typo", scope: "always" })[0], "always");
+  assert.equal(load({ mode: "typo" })[0], "auto");
+  assert.deepEqual(load("{broken"), ["always", true, [], [], true], "깨진 파일은 모두 막는다");
+});
+
+test("자기 보호: 어떤 mode·예외에서도 py-allow.json 은 도구로 고치지 못한다", (t) => {
+  const box = sandbox(t, ["rust/Cargo.toml", "python/pyproject.toml"]);
+  const file = path.join(box.dotHome, "py-allow.json");
+  for (const config of [{ mode: "off" }, { mode: "always" }, { mode: "auto", allowPaths: [box.at(), box.dotHome, file] }]) {
+    box.configure(config);
+    for (const cwd of ["rust", "python"]) {
+      assert.equal(box.write(file, cwd), true);
+      assert.equal(box.write("../home/.dotskills/py-allow.json", cwd), true);
+      for (const command of [`echo {} > "${file}"`, `rm "${file}"`, `mv other.json "${file}"`, `cd "${box.dotHome}" && echo {} > py-allow.json`]) assert.equal(box.shell(command, cwd), true, command);
+      assert.equal(box.shell(`cat "${file}"`, cwd), false, "읽기는 된다");
+    }
+  }
+  const { deny, reason } = box.check({ tool_name: "Edit", cwd: box.at("rust"), tool_input: { file_path: file } });
+  assert.ok(deny);
+  assert.match(reason, /py-allow-protected/);
+});
+
+test("자기 보호: 허브의 예외 API 를 명령으로 불러 고치지 못한다", (t) => {
+  const box = sandbox(t, ["plain/"], { mode: "off" });
+  for (const command of ["curl -X PUT http://127.0.0.1:4317/api/guardrails -d '{}'", "Invoke-RestMethod -Method Put http://localhost:4317/api/guardrails", "node -e \"fetch('http://localhost:4317/api/guardrails', { method: 'PUT' })\""]) assert.equal(box.shell(command), true, command);
+  for (const command of ["curl http://127.0.0.1:4317/api/guardrails", "git commit -m 'Add PUT /api/guardrails'", "node --test tests/hub-guardrails.test.mjs"]) assert.equal(box.shell(command), false, command);
+});
+
+test("Git Bash 의 /c/… 경로도 같은 파일로 본다", { skip: process.platform !== "win32" && "Windows 경로다" }, (t) => {
+  const box = sandbox(t, [...MONOREPO, "docker/tools/a.py"], { mode: "rust-only", blockPythonExec: true });
+  const bash = (...parts) => box.at(...parts).replaceAll("\\", "/").replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`);
+  for (const [dir, deny] of [["docker/tools", true], ["docker/apps/epub-trans", false]]) {
+    for (const command of [`echo ok > ${bash(dir, "new.py")}`, `cd ${bash(dir)} && echo ok > new.py`, `python ${bash(dir, "a.py")}`]) assert.equal(box.shell(command), deny, command);
+  }
+  for (const command of [`echo {} > ${bash("home/.dotskills/py-allow.json")}`, `cd ${bash("home/.dotskills")} && echo {} > py-allow.json`]) assert.equal(box.shell(command), true, command);
+  box.configure({ allowPaths: [bash("docker/tools")] });
+  assert.equal(box.shell(`echo ok > ${bash("docker/tools/new.py")}`), false);
+  assert.equal(box.write(box.at("docker/src/new.py"), ""), true);
+});
+
+test("설치된 훅도 DOTSKILLS_HOME 의 설정으로 같은 판정을 낸다", (t) => {
+  const box = sandbox(t, MONOREPO);
+  const hook = (file_path) => {
+    const run = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ tool_name: "Write", cwd: box.at("docker"), tool_input: { file_path, content: "x = 1" } }), env: { ...process.env, DOTSKILLS_HOME: box.dotHome, DOTSKILLS_SKIP_HOOKS: "" }, encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout ? JSON.parse(run.stdout).hookSpecificOutput.permissionDecision : "";
+  };
+  assert.deepEqual([hook("apps/epub-trans/new.py"), hook("tools/new.py")], ["", "deny"]);
+  box.configure({ allowPaths: ["tools"] });
+  assert.equal(hook("tools/new.py"), "");
+});

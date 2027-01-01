@@ -149,7 +149,7 @@ Los hooks se ejecutan en momentos fijos de la sesión, así que no dependen de q
 recuerde una regla. Añaden decisiones al prompt, acortan la salida de las herramientas o rechazan una llamada.
 
 - `verify-harness` bloquea las ediciones que escriben claves de API, tokens o rutas personales en el
-  código fuente. **Fuera de los proyectos de Python también bloquea la escritura de archivos Python.** Este
+  código fuente. **Dentro de los proyectos de Rust también bloquea la escritura de archivos Python.** Este
   comportamiento [se puede cambiar](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard).
 - `maintenance` solo borra un worktree si está limpio, fusionado y sin usar. Un archivo
   `.dotskills-protect` vacío en la raíz de un proyecto desactiva la limpieza en él.

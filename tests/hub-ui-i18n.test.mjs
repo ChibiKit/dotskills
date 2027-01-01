@@ -14,7 +14,7 @@ import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
 const HUB = fileURLToPath(new URL("../engine/src/hub/", import.meta.url));
 const read = (name) => fs.readFileSync(path.join(HUB, name), "utf8");
 const ENGINE = process.env.DOTSKILLS_HUB_LIVE_ENGINE;
-const VIEWS = ["app.js", "specs.js", "board.js", "artifacts.js", "i18n.js", "messages.js"];
+const VIEWS = ["app.js", "specs.js", "board.js", "artifacts.js", "guardrails.js", "i18n.js", "messages.js"];
 
 /** 브라우저의 전역을 시험마다 바꿔 끼운다. */
 const browser = { languages: [], language: undefined, stored: new Map(), blocked: false, events: [], html: { lang: "en" } };

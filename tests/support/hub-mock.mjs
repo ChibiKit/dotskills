@@ -12,7 +12,7 @@ import { isBlockedPort, layoutProblems, openBrowser } from "./chrome.mjs";
 
 export const UI = fileURLToPath(new URL("../../engine/src/hub/ui/", import.meta.url));
 export const LOCALES = ["en", "ko", "ja", "zh-CN", "zh-TW", "es", "fr", "de"];
-const SCRIPTS = ["app.js", "i18n.js", "messages.js", "specs.js", "board.js", "artifacts.js", ...LOCALES.map((code) => `locales/${code}.js`)];
+const SCRIPTS = ["app.js", "i18n.js", "messages.js", "specs.js", "board.js", "artifacts.js", "guardrails.js", ...LOCALES.map((code) => `locales/${code}.js`)];
 export const dictionaries = Object.fromEntries(await Promise.all(LOCALES.map(async (code) => [code, (await import(`../../engine/src/hub/ui/locales/${code}.js`)).default])));
 export const ASSETS = ["index.html", "styles.css", ...SCRIPTS];
 const read = (name) => fs.readFileSync(path.join(UI, name), "utf8");
@@ -36,6 +36,7 @@ const BODY_KEYS = {
   "POST revise": "title northStar note author addNodes updateNodes", "PATCH node": "title body priority checked", "POST resolve": "action note amendedText", "POST generate": "",
   "POST issue": "title goal specId parentId priority assignee owns reads needs fails verifyCmd", "PATCH issue": "title goal status priority assignee owns reads needs fails verifyCmd briefHash",
   "POST claims": "agent patterns mode", "DELETE claims": "agent", "POST constraints": "title body createdBy", "POST artifact": "issueId specId title mimeType contentBase64 createdBy",
+  "PUT guardrails": "mode blockPythonExec allowPaths",
   "POST stamps": "stage commitSha testCmd testSummary reviewerModel authorModel artifactSha256 verdict notes briefHash",
 };
 
@@ -53,7 +54,8 @@ export const NEXT = {
 
 export function createHub() {
   const now = (minutesAgo = 0) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
-  const db = { specs: [], nodes: [], revisions: [], conflicts: [], issues: [], claims: [], stamps: [], artifacts: [], events: [] };
+  const db = { specs: [], nodes: [], revisions: [], conflicts: [], issues: [], claims: [], stamps: [], artifacts: [], events: [],
+    guardrails: { mode: "auto", blockPythonExec: false, allowPaths: [], configPath: "dotskills-home/py-allow.json", exists: false } };
   const requests = [];
   const issued = [TOKEN];
   const gate = { issued, get token() { return issued.at(-1); }, set token(next) { issued.push(next); }, dbPath: "hub.db", refuse: [] }; // token: 지금 받는 토큰. refuse: 한 번씩 503 으로 대신할 요청 { method, path }
@@ -219,6 +221,8 @@ export function createHub() {
       const compact = [`ISSUE ${issue.id} ${issue.status} ${issue.priority}`, `GOAL ${issue.goal}`, `OWNS ${issue.owns.join(" ")}`, `READS ${issue.reads.join(" ")}`, `NEEDS ${issue.needs.join(" ")}`, ...issue.fails.map((text) => `FAIL ${text}`), `VERIFY ${issue.verifyCmd}`].join("\n");
       return { issueId: key, briefHash: crypto.createHash("sha256").update(compact).digest("hex"), ...budget, tokenCount: 318, authority: "HUB-OVER-SUMMARY", compact, structured: { id: issue.id, owns: issue.owns } };
     }],
+    ["GET", /^\/api\/guardrails$/, () => db.guardrails],
+    ["PUT", /^\/api\/guardrails$/, (_, body) => Object.assign(db.guardrails, body, { exists: true }), "PUT guardrails"],
     ["GET", /^\/api\/artifacts$/, () => db.artifacts.map(publicArtifact)],
     ["POST", /^\/api\/artifacts$/, (_, { contentBase64, ...body }) => {
       if (!MIMES.includes(body.mimeType)) throw new Refusal(422, "unsupported_mime", `${body.mimeType} is not allowed.`);

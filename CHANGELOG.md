@@ -3,6 +3,18 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## [Unreleased]
+
+### Added
+- Edit the `py-guard` exceptions in the browser. The **Guardrails** button of `dotskills hub serve` sets the mode, blocking of Python runs and the allowed paths in `~/.dotskills/py-allow.json`, in all eight languages. Fields it does not know are kept.
+- Set `mode` in `py-allow.json` to `off`, `rust-only`, `auto` or `always`. The older `scope` field still works.
+
+### Changed
+- `py-guard` no longer blocks writing Python in folders without a `Cargo.toml` above them. Set `mode` to `always` to block it everywhere.
+
+### Fixed
+- `py-guard` judges the project of the file being changed instead of the working directory, so a Python app inside a Rust repository is no longer blocked. A relative entry in `allowPaths` now matches from any working directory.
+
 ## [2.0.0] - 2027-01-01
 
 **v2.0.0 is backward-compatible with v1.x hooks, skills, and CLI workflows.** Two behaviors of the optional `jev` plugin change on

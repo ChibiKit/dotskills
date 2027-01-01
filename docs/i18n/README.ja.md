@@ -145,7 +145,7 @@ dotskills install
 フックはセッションの決まった時点で動きます。そのため、エージェントがルールを覚えているかどうかに左右されません。
 プロンプトに決定を加えたり、ツールの出力を短くしたり、呼び出しを拒否したりします。
 
-- `verify-harness` は、API キー、トークン、個人のホームパスをソースファイルに書く編集を止めます。**Python プロジェクト以外では、
+- `verify-harness` は、API キー、トークン、個人のホームパスをソースファイルに書く編集を止めます。**Rust プロジェクト内では、
   Python ファイルの作成も止めます。** この動作は
   [変更できます](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard)。
 - `maintenance` が削除するのは、変更がなく、マージ済みで、使われていないワークツリーだけです。プロジェクトのルートに空の

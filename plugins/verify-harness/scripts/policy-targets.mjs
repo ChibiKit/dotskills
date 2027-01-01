@@ -16,6 +16,11 @@ export function changesPolicyEnv(command) {
   return assignment.test(command);
 }
 
+/** Git Bash 가 쓰는 `/c/repo` 를 `C:/repo` 로 바꾼다. 그대로 풀면 `C:\c\repo` 가 되어 보호와 프로젝트 판정을 모두 비켜 간다. */
+export function nativePath(file) {
+  return process.platform === "win32" ? file.replace(/^\/([a-z])(?=\/|$)/i, "$1:/").replace(/^([a-z]:)\/\//i, "$1/") : file;
+}
+
 export function resolveTarget(file, cwd, dotHome) {
   const expanded = file.replace(/^~(?=[\\/])/, os.homedir())
     .replace(/^(?:\$(?:env:)?(\w+)|%(\w+)%)(?=[\\/])/i, (token, a, b) => {
@@ -24,7 +29,7 @@ export function resolveTarget(file, cwd, dotHome) {
       if (name === "HOME" || name === "USERPROFILE") return os.homedir();
       return variables.includes(name) && process.env[name] || token;
     });
-  return path.resolve(cwd, expanded);
+  return path.resolve(nativePath(cwd), nativePath(expanded));
 }
 
 // 설치 위치 아래에서만 보호한다. 같은 이름의 저장소 소스와 테스트 픽스처는 편집할 수 있다.

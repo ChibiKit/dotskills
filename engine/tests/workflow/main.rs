@@ -8,6 +8,7 @@ mod hook_common;
 mod hook_cli;
 mod hook_differential;
 mod hook_golden;
+mod hub_guardrails;
 mod hub_server;
 mod kind;
 mod kind_id_suffix;
