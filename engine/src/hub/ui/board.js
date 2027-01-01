@@ -17,7 +17,7 @@ export function createBoardView(root, ctx) {
   let mode = "kanban";
   let filter = "";
   let openId;
-  let drawer = null; // { id, body, banner } while an issue is open
+  let drawer = null; // { id, body, banner, seen } while an issue is open; `seen` is its newest answer, whose briefHash goes with an edit
   let opening; // the issue whose first answer is on its way
   let failed; // the issue whose drawer shows a load error
   let refused = null; // a move refused on the board, shown once its issue opens
@@ -313,6 +313,7 @@ export function createBoardView(root, ctx) {
   const none = (text) => h("p.muted", null, text);
 
   function renderIssue({ events, ...detail }) {
+    drawer.seen = detail;
     const [main, history] = drawer.body.children;
     const needs = (detail.issue.needs ?? []).map((id) => issues.find((item) => item.id === id)?.status);
     ctx.redraw(main, [detail, needs, conflictsOf(detail.issue).map((event) => event.seq)], () => drawIssue(main, detail));
@@ -415,8 +416,12 @@ export function createBoardView(root, ctx) {
     return forms;
   }
 
-  /** Sends only the edited fields. One that somebody else changed meanwhile is named first, and saving again replaces it. */
+  /**
+   * Sends only the edited fields, for the brief the drawer shows. One that somebody else changed meanwhile is named first, and saving again replaces it.
+   * When the server has a newer brief, the form keeps what was typed and the next save goes by the newer one.
+   */
   function editBoundaries(issue) {
+    const source = drawer;
     const fields = ctx.boundaryFields(issue, true);
     const text = (value) => (Array.isArray(value) ? value.join("\n") : value ?? "");
     const base = Object.fromEntries(fields.map(({ name }) => [name, text(issue[name])]));
@@ -428,15 +433,25 @@ export function createBoardView(root, ctx) {
         ctx.checkNeeds(values);
         const edited = fields.filter(({ name }) => text(values[name]) !== base[name]);
         if (!edited.length) return;
-        // shortcut: read, then write, so a change between the two requests is missed. Upgrade once GET /api/issues/{id} returns the briefHash PATCH accepts.
-        const { issue: latest } = await api("GET", `/api/issues/${seg(issue.id)}`);
-        const changed = edited.filter(({ name }) => text(latest[name]) !== base[name] && text(latest[name]) !== text(values[name]));
-        for (const { name } of changed) base[name] = text(latest[name]);
-        if (changed.length) {
+        const checkMoved = () => {
+          const latest = source.seen.issue;
+          const changed = edited.filter(({ name }) => text(latest[name]) !== base[name] && text(latest[name]) !== text(values[name]));
+          for (const { name } of changed) base[name] = text(latest[name]);
+          if (!changed.length) return;
           const changes = () => changed.map((field) => `${field.label()}: ${text(latest[field.name]).replaceAll("\n", ", ") || "–"}`).join("; ");
           throw ctx.problem(tr("issue.boundaryMoved", { changes }));
+        };
+        checkMoved();
+        const address = `/api/issues/${seg(issue.id)}`;
+        try {
+          await api("PATCH", address, { ...Object.fromEntries(edited.map(({ name }) => [name, values[name]])), briefHash: source.seen.briefHash });
+        } catch (error) {
+          if (error.code !== "STALE_BRIEF") throw error;
+          source.seen = await api("GET", address);
+          live.soon();
+          checkMoved();
+          throw error;
         }
-        await api("PATCH", `/api/issues/${seg(issue.id)}`, Object.fromEntries(edited.map(({ name }) => [name, values[name]])));
         live.soon();
       },
     });

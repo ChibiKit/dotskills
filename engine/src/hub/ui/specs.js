@@ -37,7 +37,8 @@ export function createSpecsView(root, ctx) {
   // What a person typed on a conflict card and has not sent or cancelled, by conflict id. It outlives every redraw.
   const drafts = new Map();
   const heldTexts = new Map(); // spec id and field -> text that was not saved because the spec had changed somewhere else
-  const writes = new Map(); // address and field -> its newest write, which the next one waits for
+  const writes = new Map(); // spec id -> its newest write, which the next one waits for
+  const bases = new Map(); // spec id -> the version the editor shows, which goes with every write as `baseVersion`
   const edits = new Map(); // text field -> the number of its newest edit; equal texts are still different edits
   let editSeq = 0;
   let texts = []; // the saved-in-place fields on the page: { key, el, isDirty, commit }
@@ -144,9 +145,15 @@ export function createSpecsView(root, ctx) {
     else render(next);
   }
 
+  /** What the editor shows is as new as `version`. While a write is on its way the version follows from the write, so a change that slipped in between is still refused. */
+  function showsVersion({ id, version }) {
+    if (!writes.has(id)) bases.set(id, version);
+  }
+
   function render(next) {
     if (detail?.spec.id !== next.spec.id) addForms.clear();
     detail = next;
+    showsVersion(next.spec);
     renderList();
     renderEditor();
     renderRail();
@@ -183,6 +190,7 @@ export function createSpecsView(root, ctx) {
   function hold(next) {
     pending = next;
     stale = fingerprint(next) !== fingerprint(detail);
+    if (!stale) showsVersion(next.spec);
     Object.assign(detail, { revisions: next.revisions, linkedIssues: next.linkedIssues });
     detail.spec.version = next.spec.version;
     showVersion();
@@ -206,7 +214,9 @@ export function createSpecsView(root, ctx) {
     render(next);
   }
 
+  /** The person read the notice and chose their own text, so it goes on top of the version the notice was about. */
   async function saveHeld() {
+    if (pending) bases.set(pending.spec.id, Math.max(bases.get(pending.spec.id), pending.spec.version));
     let refused = false;
     for (const field of texts.filter((item) => item.isDirty())) if (!await field.commit()) refused = true;
     if (!refused) await reload();
@@ -215,6 +225,7 @@ export function createSpecsView(root, ctx) {
   /* ---------- New spec: propose first, so a near-duplicate is revised instead of copied ---------- */
 
   function newSpec() {
+    const create = ctx.creation();
     ctx.formDialog({
       title: tr("action.newSpec"),
       submitLabel: tr("specs.propose"),
@@ -224,7 +235,7 @@ export function createSpecsView(root, ctx) {
       ],
       onSubmit: async (values) => {
         const proposal = { ...values, createdBy: ctx.HUMAN };
-        const result = await api("POST", "/api/specs/propose", proposal);
+        const result = await create("/api/specs/propose", proposal);
         // Saved: the router reads the list again, and a failure there must not offer the same form.
         if (result.spec && result.action !== "similar_found") ctx.go("specs", result.spec.id);
         else openCompare(proposal, result);
@@ -236,9 +247,10 @@ export function createSpecsView(root, ctx) {
 
   function openCompare(proposal, { similar }) {
     const ranked = [...similar].sort((a, b) => b.score - a.score);
+    const send = ctx.creation();
     const create = async () => {
       // Still a proposal, so the server keeps checking the new spec for rule conflicts.
-      const { spec } = await api("POST", "/api/specs/propose", { ...proposal, forceNew: true });
+      const { spec } = await send("/api/specs/propose", { ...proposal, forceNew: true });
       dialog.close();
       ctx.go("specs", spec.id);
     };
@@ -274,30 +286,44 @@ export function createSpecsView(root, ctx) {
 
   /* ---------- Editor ---------- */
 
-  /** Writes to one field reach the server one at a time, in the order they were made, so a slow one cannot undo a newer one. */
-  async function patch(address, field, value, more) {
-    const lane = `${address} ${field}`;
-    const send = () => api("PATCH", address, { [field]: value, ...more });
-    const write = (writes.get(lane) ?? Promise.resolve()).then(send, send);
-    writes.set(lane, write);
+  /**
+   * Writes to one spec and its blocks reach the server one at a time, in the order they were made: a slow one cannot undo a newer one,
+   * and each names the version the one before it made. The server refuses it when somebody else made a version in between.
+   */
+  async function patch(specId, address, field, value, more) {
+    const send = async () => {
+      const baseVersion = bases.get(specId);
+      const reply = await api("PATCH", address, { [field]: value, ...more, baseVersion });
+      // A write that names its version makes exactly the next one. A live read may have brought that one before this answer, so it is not counted again.
+      bases.set(specId, Math.max(bases.get(specId), baseVersion + 1));
+      return reply;
+    };
+    const write = (writes.get(specId) ?? Promise.resolve()).then(send, send);
+    writes.set(specId, write);
+    const settleLane = () => { if (writes.get(specId) === write) writes.delete(specId); };
     try {
       const reply = await write;
       // A read sent before this answer may still hold the older value. The caller asks for a new one.
       if (detail && detail.spec.id === wantedId) takenSeq = ++detailReqSeq;
       return reply;
+    } catch (error) {
+      if (error.code !== "STALE_BRIEF") throw error;
+      settleLane();
+      await live.now(); // what was in the way arrives before the notice, so the bar can offer it at once
+      throw ctx.problem(tr("specs.stale"));
     } finally {
-      if (writes.get(lane) === write) writes.delete(lane);
+      settleLane();
+      live.soon();
     }
   }
 
   /** Saves in place, so the cursor stays where the person moved it. */
   async function patchSpec(field, value) {
     const { spec } = detail;
-    const reply = pick(await patch(`/api/specs/${seg(spec.id)}`, field, value, { author: ctx.HUMAN }), "spec");
+    const reply = pick(await patch(spec.id, `/api/specs/${seg(spec.id)}`, field, value, { author: ctx.HUMAN }), "spec");
     // Only what was sent: anything else in the reply is a change from somewhere else that the editor does not show yet.
     Object.assign(spec, { [field]: value, version: Math.max(spec.version, reply.version) });
     if (detail?.spec === spec) { showVersion(); recheck(); }
-    live.soon();
   }
 
   /**
@@ -500,10 +526,10 @@ export function createSpecsView(root, ctx) {
   }
 
   function renderNode(node) {
+    const specId = detail.spec.id;
     const save = async (field, value) => {
-      await patch(`/api/nodes/${seg(node.id)}`, field, value);
+      await patch(specId, `/api/nodes/${seg(node.id)}`, field, value);
       node[field] = value;
-      live.soon();
     };
     const readOnly = node.immutable || node.superseded;
     const check = node.kind === "AcceptanceCheck" && h("input.check", {

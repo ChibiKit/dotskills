@@ -13,7 +13,7 @@ const MIME_BY_EXTENSION = {
   json: "application/json", txt: "text/plain", md: "text/markdown",
 };
 const TYPES = ["all", "page", "image", "text"];
-// shortcut: ARTIFACT_BODY_LIMIT of server.rs written again. Upgrade once /api/health reports the limit.
+/** Used when /api/health does not answer with `artifactLimit`. The same as ARTIFACT_BODY_LIMIT of server.rs. */
 const BODY_LIMIT = 20 * 1024 * 1024;
 const MAX_INDENT = 200;
 
@@ -24,10 +24,10 @@ export function mimeOf(name) {
   return Object.hasOwn(MIME_BY_EXTENSION, extension) ? MIME_BY_EXTENSION[extension] : undefined;
 }
 
-/** The largest file that fits in one request next to `fields`. Base64 writes every 3 bytes as 4. */
-export function fileLimit(fields) {
+/** The largest file that fits in one request of `bodyLimit` bytes next to `fields`. Base64 writes every 3 bytes as 4. */
+export function fileLimit(fields, bodyLimit = BODY_LIMIT) {
   const around = new TextEncoder().encode(JSON.stringify({ ...fields, contentBase64: "" })).length;
-  return Math.max(0, Math.floor((BODY_LIMIT - around) / 4) * 3);
+  return Math.max(0, Math.floor((bodyLimit - around) / 4) * 3);
 }
 
 /** Indents JSON without reading its values: a parsed number would be rounded, and the report must show what was stored. */
@@ -248,13 +248,16 @@ export function createArtifactsView(root, ctx) {
 
   /* ---------- Upload ---------- */
 
+  /** The size this server takes, or nothing when it does not say. The server checks the size again, so a guess loses nothing. */
+  const serverLimit = () => api("GET", "/api/health").then((health) => (Number.isSafeInteger(health?.artifactLimit) && health.artifactLimit > 0 ? health.artifactLimit : undefined), () => undefined);
+
   async function upload() {
-    const [issueOptions, specOptions] = await Promise.all([ctx.issueOptions(tr("option.noIssue")), ctx.specOptions(tr("option.noSpec"))]);
+    const [issueOptions, specOptions, bodyLimit] = await Promise.all([ctx.issueOptions(tr("option.noIssue")), ctx.specOptions(tr("option.noSpec")), serverLimit()]);
     ctx.formDialog({
       title: tr("artifacts.uploadTitle"),
       submitLabel: tr("artifacts.upload"),
       fields: [
-        { name: "file", label: tr("artifacts.file"), type: "file", required: true, accept: Object.keys(MIME_BY_EXTENSION).map((extension) => `.${extension}`).join(","), hint: tr("artifacts.fileHint", { limit: ctx.formatBytes(fileLimit({})) }) },
+        { name: "file", label: tr("artifacts.file"), type: "file", required: true, accept: Object.keys(MIME_BY_EXTENSION).map((extension) => `.${extension}`).join(","), hint: tr("artifacts.fileHint", { limit: ctx.formatBytes(fileLimit({}, bodyLimit)) }) },
         { name: "title", label: tr("field.title"), hint: tr("artifacts.titleHint") },
         { name: "issueId", label: tr("field.issue"), type: "select", options: issueOptions, value: issueFilter.value, half: true },
         { name: "specId", label: tr("field.spec"), type: "select", options: specOptions, value: specFilter.value, half: true },
@@ -263,7 +266,7 @@ export function createArtifactsView(root, ctx) {
         const mimeType = mimeOf(file.name);
         if (!mimeType) throw ctx.problem(tr("artifacts.badType"));
         const fields = { ...owner, title, mimeType, createdBy: ctx.HUMAN };
-        const limit = fileLimit(fields);
+        const limit = fileLimit(fields, bodyLimit);
         if (file.size > limit) throw ctx.problem(tr("artifacts.tooLarge", { size: number(file.size), limit: number(limit) }));
         const contentBase64 = await readBase64(file).catch(() => { throw ctx.problem(tr("artifacts.unreadable")); });
         const artifact = pick(await api("POST", "/api/artifacts", { ...fields, contentBase64 }), "artifact");
