@@ -2,7 +2,7 @@
 // ds04 계약 시험(node): `journal checklist add` 는 kind 가 없으면 거절하고, 읽는 쪽은 kind 를 Rust(`engine/src/kind.rs`)와 똑같이 읽는다.
 // 공용 골든: engine/tests/golden/checklist_kind.md · checklist_kind.expected.json (Rust 시험 engine/tests/workflow/kind.rs 가 같은 파일을 쓴다).
 // 구현 과제는 이 파일을 고칠 수 없다.
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,8 +11,10 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseChecklist, KINDS, kindOf } from "../scripts/checklist.mjs";
 
-const base = process.env.CHECKLIST_TMP || process.env.ACCEPT_TMP || os.tmpdir();
-fs.mkdirSync(base, { recursive: true });
+const parent = process.env.CHECKLIST_TMP || process.env.ACCEPT_TMP || os.tmpdir();
+fs.mkdirSync(parent, { recursive: true });
+const base = fs.mkdtempSync(path.join(parent, "suite-"));
+after(() => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5 }));
 const here = path.dirname(fileURLToPath(import.meta.url));
 const journal = path.join(here, "..", "scripts", "journal.mjs");
 const golden = name => fs.readFileSync(path.join(here, "..", "..", "..", "engine", "tests", "golden", name), "utf8");
@@ -30,7 +32,7 @@ const FIXTURE = [
 
 function repo(text = FIXTURE) {
   const dir = fs.mkdtempSync(path.join(base, "pj-kind-"));
-  fs.mkdirSync(path.join(dir, ".git"));
+  fs.mkdirSync(path.join(dir, ".git")); fs.writeFileSync(path.join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
   fs.writeFileSync(path.join(dir, "CHECKLIST.md"), text);
   return dir;
 }

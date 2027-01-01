@@ -27,7 +27,7 @@ const run = (file, args, cwd, extra) => {
   const r = spawnSync(process.execPath, [file, ...args], { encoding: "utf8", cwd, env: env(extra) });
   return { code: r.status, out: r.stdout, err: r.stderr };
 };
-const repo = (parent, name) => { const d = path.join(parent, name); fs.mkdirSync(path.join(d, ".git"), { recursive: true }); return d; };
+const repo = (parent, name) => { const d = path.join(parent, name); fs.mkdirSync(path.join(d, ".git"), { recursive: true }); fs.writeFileSync(path.join(d, ".git", "HEAD"), "ref: refs/heads/main\n"); return d; };
 
 test("이름 정규화가 같아도(project a / project+a) 식별자가 다르다", async () => {
   const { projectId } = await load();

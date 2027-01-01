@@ -31,7 +31,7 @@ function run(args, { cwd = tmp, env }) {
 const CHECKLIST = "# 목록\n\n## 작업\n- [x] A01 준비\n- [ ] A02 문서 정리\n";
 function repo(text = CHECKLIST) {
   const dir = fs.mkdtempSync(path.join(tmp, "repo-"));
-  fs.mkdirSync(path.join(dir, ".git"));
+  fs.mkdirSync(path.join(dir, ".git")); fs.writeFileSync(path.join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
   fs.writeFileSync(path.join(dir, "CHECKLIST.md"), text);
   return dir;
 }

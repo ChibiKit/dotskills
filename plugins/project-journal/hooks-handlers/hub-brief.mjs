@@ -17,8 +17,9 @@ function budgetFlags(input, env) {
   const [, count, unit] = /\[(\d+)([km])\]$/i.exec(typeof model === "string" ? model : model?.id ?? "") ?? [];
   const named = count && count * (unit.toLowerCase() === "m" ? 1_000_000 : 1_000);
   const window = positive(env.DOTSKILLS_CONTEXT_WINDOW, size(input?.context_window), size(input?.contextWindow), size(model?.context_window), named);
-  const ratio = Number(env.DOTSKILLS_HUB_BRIEF_RATIO);
-  return [...(window ? ["--context-window", String(window)] : []), ...(ratio > 0 && ratio <= 1 ? ["--budget-ratio", String(ratio)] : [])];
+  // 정규 십진수만 그대로 넘긴다. 지수 표기와 범위 판정은 원문 환경 변수를 읽는 엔진에 맡긴다.
+  const ratio = env.DOTSKILLS_HUB_BRIEF_RATIO?.trim();
+  return [...(window ? ["--context-window", String(window)] : []), ...(/^(?:0\.0*[1-9]\d*|1(?:\.0+)?)$/.test(ratio) ? ["--budget-ratio", ratio] : [])];
 }
 
 /**
@@ -46,7 +47,7 @@ function callHub(root, input, env, run, command, flags, timeout) {
     const agent = env.DOTSKILLS_AGENT || input?.agent_name || input?.agent_id;
     const args = ["hub", command, "--db", db, ...flags];
     if (agent) args.push("--agent", agent);
-    const result = run(bin, args, { encoding: "utf8", windowsHide: true, timeout, maxBuffer: positive(env.DOTSKILLS_HUB_MAX_BUFFER) ?? MAX_BUFFER });
+    const result = run(bin, args, { env, encoding: "utf8", windowsHide: true, timeout, maxBuffer: positive(env.DOTSKILLS_HUB_MAX_BUFFER) ?? MAX_BUFFER });
     // 버퍼를 넘기면 자식이 먼저 끝났는지에 따라 status 가 0 이기도 하다. 오류가 있으면 언제나 실패로 본다.
     return !result.error && result.status === 0 ? result.stdout : null;
   } catch { return null; }

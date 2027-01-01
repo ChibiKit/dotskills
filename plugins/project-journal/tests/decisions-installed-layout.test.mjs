@@ -17,7 +17,7 @@ function installed({ dotHome } = {}) {
   fs.cpSync(path.join(PLUGINS, "project-journal"), journal, { recursive: true });
   fs.cpSync(path.join(PLUGINS, "decision-memory"), memory, { recursive: true });
   const cwd = path.join(home, "work");
-  fs.mkdirSync(path.join(cwd, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(cwd, ".git"), { recursive: true }); fs.writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n");
   const env = { ...process.env, HOME: home, USERPROFILE: home, ...(dotHome && { DOTSKILLS_HOME: data }) };
   for (const key of ["DM_CLI", "DM_DB", "DM_NAS_DIR", "DUALTRACK_CODEX", ...(dotHome ? [] : ["DOTSKILLS_HOME"])]) delete env[key];
   const run = (file, args = [], input) => spawnSync(process.execPath, [file, ...args], { cwd, env, input, encoding: "utf8", timeout: 20000 });

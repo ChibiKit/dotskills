@@ -147,7 +147,10 @@ export function findGitRoot(start) {
   if (typeof start !== "string" || !start) return null;
   let d = path.resolve(start);
   for (;;) {
-    try { if (fs.existsSync(path.join(d, ".git"))) return d; } catch { return null; }
+    const marker = path.join(d, ".git");
+    try {
+      if (fs.existsSync(path.join(marker, "HEAD")) || fs.statSync(marker, { throwIfNoEntry: false })?.isFile()) return d;
+    } catch { return null; }
     const up = path.dirname(d);
     if (up === d) return null;
     d = up;

@@ -233,7 +233,9 @@ const pick = (from, keys) => Object.fromEntries(keys.filter((key) => from?.[key]
 function clip(value, chars, items) {
   if (typeof value === "string" && value.length > chars) {
     const half = Math.floor(chars / 2);
-    return `${value.slice(0, half).toWellFormed()} …(${value.length - 2 * half} characters cut)… ${value.slice(-half).toWellFormed()}`;
+    const split = (i) => value.charCodeAt(i) >= 0xdc00 && value.charCodeAt(i) <= 0xdfff;
+    const left = half - Number(split(half)), right = value.length - half + Number(split(value.length - half));
+    return `${value.slice(0, left)} …(${right - left} characters cut)… ${value.slice(right)}`;
   }
   if (Array.isArray(value)) return [...value.slice(0, items).map((item) => clip(item, chars, items)), ...(value.length > items ? [`…(${value.length - items} more)`] : [])];
   return isObject(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clip(item, chars, items)])) : value;
@@ -253,6 +255,7 @@ function shrinkBrief([, head, checkpointLine, body], room) {
     const note = `Shortened to fit the host limit${missing ? `; ${missing} of ${rules.length} constraints are missing here` : ""}. Before acting, read the whole brief: \`dotskills hub brief${id}\`.`;
     return `${head}${note}\n${saved ? `Latest Checkpoint:\n${JSON.stringify(saved)}\n` : ""}${JSON.stringify(doc)}`;
   };
+  const active = doc.active_owns;
   let core, paths = null; // 줄이기 전의 issue 와, 글자 수만 맞춘 issue.owns
   const shortenIssue = (chars, items) => () => {
     core ??= doc.issue;
@@ -261,19 +264,22 @@ function shrinkBrief([, head, checkpointLine, body], room) {
     doc.issue = clip(core, chars, items);
   };
   /** 나머지를 정한 뒤 남은 자리에 들어가는 만큼 owns 를 되살린다. 다 들어가지 않을 때만 남은 수를 적는다. */
-  const fill = () => {
-    if (!paths) return render();
-    const fits = (count) => { doc.issue.owns = clip(paths, Infinity, count); return render().length <= room; };
-    let low = 0, high = paths.length;
-    if (fits(high)) return render();
+  const restore = (target, key, list) => {
+    const fits = (count) => { target[key] = clip(list, Infinity, count); return render().length <= room; };
+    let low = 0, high = list.length;
+    if (fits(high)) return;
     while (low + 1 < high) { const middle = (low + high) >> 1; if (fits(middle)) low = middle; else high = middle; }
     fits(low);
+  };
+  const fill = () => {
+    if (Array.isArray(active) && doc.active_owns !== active) restore(doc, "active_owns", active);
+    if (paths) restore(doc.issue, "owns", paths);
     return render();
   };
   const steps = [
     () => { for (const key of Object.keys(doc)) if (!["issue", "nodes", "spec", "active_owns"].includes(key)) delete doc[key]; },
     () => { saved = clip(checkpoint, 1000, 20); },
-    () => { delete doc.spec; delete doc.active_owns; doc.nodes = rules; },
+    () => { delete doc.spec; if (Array.isArray(active)) doc.active_owns = clip(active, Infinity, 0); doc.nodes = rules; },
     () => { doc.issue = pick(doc.issue, ISSUE_CORE); },
     ...[1200, 500, 200].map((chars) => () => { doc.nodes = clip(rules, chars, Infinity); saved = clip(checkpoint, chars, 10); }),
     // 목표를 더 줄여 경로가 모두 들어가면 그렇게 하고, 그래도 넘칠 때만 경로를 줄인다.

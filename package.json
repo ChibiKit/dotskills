@@ -5,7 +5,7 @@
   "description": "Portable skills, hooks and local memory for coding agents.",
   "license": "MIT",
   "engines": {
-    "node": ">=22.5"
+    "node": ">=22.16.0 <23 || >=24.0.0"
   },
   "bin": {
     "dotskills": "scripts/cli.mjs"

@@ -17,8 +17,8 @@ function isDir(p) {
   try { return fs.statSync(p).isDirectory(); } catch { return false; }
 }
 
-/** cwd 에서 위로 올라가며 .git 을 찾아 git 공통 디렉터리의 절대 경로를 돌려준다. 없으면 null. */
-export function gitCommonDir(cwd) {
+/** cwd 에서 위로 올라가며 .git 을 찾아 작업 트리 루트와 공통 디렉터리를 돌려준다. 없으면 null. */
+function repository(cwd) {
   if (typeof cwd !== 'string' || !cwd.trim()) return null;
   let dir = path.resolve(cwd);
   for (let i = 0; i < 64; i++) {
@@ -35,9 +35,8 @@ export function gitCommonDir(cwd) {
       if (gitDir && isDir(gitDir)) {
         const common = readText(path.join(gitDir, 'commondir'));
         const resolved = common ? path.resolve(gitDir, common) : gitDir;
-        return isDir(resolved) ? resolved : null;
+        if (fs.existsSync(path.join(gitDir, 'HEAD')) && isDir(resolved)) return { root: dir, common: resolved };
       }
-      return null;
     }
     const parent = path.dirname(dir);
     if (parent === dir) return null;
@@ -46,13 +45,13 @@ export function gitCommonDir(cwd) {
   return null;
 }
 
+export function gitCommonDir(cwd) {
+  return repository(cwd)?.common ?? null;
+}
+
 /** cwd 가 속한 저장소의 작업 폴더. 저장소 밖이면 cwd. */
 export function repoRoot(cwd) {
-  const start = path.resolve(cwd);
-  for (let dir = start; ; dir = path.dirname(dir)) {
-    if (fs.existsSync(path.join(dir, '.git'))) return dir;
-    if (path.dirname(dir) === dir) return start;
-  }
+  return repository(cwd)?.root ?? path.resolve(cwd);
 }
 
 /** 파일 시스템이 대소문자를 구분하지 않는 플랫폼인가(Windows·macOS 기본). 그 밖(Linux 등)은 구분한다. */

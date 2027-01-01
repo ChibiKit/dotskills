@@ -31,7 +31,7 @@ function write(root, rel, text = "x\n") {
 }
 function repo(tasks) {
   const root = mk();
-  fs.mkdirSync(path.join(root, ".git"));
+  fs.mkdirSync(path.join(root, ".git")); fs.writeFileSync(path.join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
   if (tasks) write(root, ".dualtrack/tasks.json", JSON.stringify({ tasks, rev: 1 }));
   return root;
 }

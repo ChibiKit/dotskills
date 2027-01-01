@@ -58,7 +58,7 @@ function hook(file, input, env) {
   const r = spawnSync(process.execPath, [file], { input: JSON.stringify(input), encoding: "utf8", env: envOf(env), timeout: 20000 });
   return { code: r.status, out: r.stdout, ms: Date.now() - t0 };
 }
-const proj = () => { const d = path.join(mk(), "acmeapp"); fs.mkdirSync(path.join(d, ".git"), { recursive: true }); return d; };
+const proj = () => { const d = path.join(mk(), "acmeapp"); fs.mkdirSync(path.join(d, ".git"), { recursive: true }); fs.writeFileSync(path.join(d, ".git", "HEAD"), "ref: refs/heads/main\n"); return d; };
 
 test("dm-maintain backup: 첫 실행은 NAS 폴더에 오늘 사본을 만들고 상태 파일에 {date, ok:true, file}", () => {
   const w = world();

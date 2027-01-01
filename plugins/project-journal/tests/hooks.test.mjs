@@ -12,7 +12,7 @@ const STOP = fileURLToPath(new URL("../hooks-handlers/on-stop.mjs", import.meta.
 test("Stop 훅은 끝난 항목을 옮기고, 기록이 뒤처지면 한 번 되돌린다", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "journal-stop-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  fs.mkdirSync(path.join(root, ".git"));
+  fs.mkdirSync(path.join(root, ".git")); fs.writeFileSync(path.join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
   const stop = (input) => {
     const { status, stdout, stderr } = spawnSync(process.execPath, [STOP], { input: JSON.stringify({ cwd: root, session_id: "s", ...input }), encoding: "utf8", windowsHide: true });
     assert.equal(status, 0, stderr);
@@ -39,7 +39,7 @@ test("Stop 훅은 끝난 항목을 옮기고, 기록이 뒤처지면 한 번 되
 test("PreCompact 는 pending.md 에 쓴 뒤에만 남겼다고 말한다 (B06)", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "journal-pending-")), arch = path.join(root, ".journal"), pending = path.join(arch, "pending.md");
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  fs.mkdirSync(path.join(root, ".git"));
+  fs.mkdirSync(path.join(root, ".git")); fs.writeFileSync(path.join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
   fs.mkdirSync(arch);
   fs.writeFileSync(path.join(arch, "trace.jsonl"), `${JSON.stringify({ t: Date.now(), f: "report.txt" })}\n`);
   const compact = () => {

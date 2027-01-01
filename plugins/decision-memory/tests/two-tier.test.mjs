@@ -21,7 +21,7 @@ let n = 0;
 /** 임시 저장소와 DB. records 는 [종류, 내용, 나머지]. */
 function box(records = []) {
   const base = path.join(BASE, String(++n)), cwd = path.join(base, "shop"), db = path.join(base, "m.db"), dot = path.join(base, "dot");
-  fs.mkdirSync(path.join(cwd, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(cwd, ".git"), { recursive: true }); fs.writeFileSync(path.join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n");
   Object.assign(process.env, { DOTSKILLS_HOME: dot, DM_DB: db });
   const change = (run) => { const store = openStore(db); try { return run(store); } finally { store.close(); } };
   const add = (kind, text, rest = {}) => change((store) => store.add(kind, { text, ...rest }).id);
