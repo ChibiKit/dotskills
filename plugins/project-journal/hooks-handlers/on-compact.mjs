@@ -8,6 +8,7 @@
  * PreCompact  아직 저널에 안 들어간 변경 목록을 .journal/pending.md 에 **기계적으로** 붙인다.
  *             모델이 협조하지 않아도 "무엇이 바뀌었는가"는 살아남는다.
  *             압축 직전에는 모델을 시킬 시간이 없다. 그래서 시키지 않고 직접 적는다.
+ *             허브를 쓰는 저장소면 HEAD 와 커밋하지 않은 파일도 체크포인트로 남긴다. PostCompact 의 브리프가 그것을 돌려준다.
  *
  * PostCompact 저널의 세 섹션을 그대로 다시 넣는다. 요약본이 잃은 근거를 되돌려준다.
  *
@@ -15,12 +16,14 @@
  */
 
 import fs from "node:fs";
+import { hubBrief, hubCheckpoint } from "./hub-brief.mjs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { decisionBrief } from "../lib/decision-cli.mjs";
 
 const quiet = () => { try { process.stdout.write(JSON.stringify({ suppressOutput: true })); } catch {} process.exit(0); };
 process.on("uncaughtException", quiet);
+if (process.env.DOTSKILLS_SKIP_HOOKS === "1") quiet();
 
 let raw = "";
 try { raw = await new Promise(r => { let s = ""; process.stdin.on("data", c => s += c); process.stdin.on("end", () => r(s)); process.stdin.on("error", () => r("")); }); } catch { quiet(); }
@@ -71,6 +74,7 @@ try {
 } catch { checklist = null; }
 
 if (event === "PreCompact") {
+  hubCheckpoint(root, inp);
   let u = { count: 0, files: [], rows: [] };
   try { u = mod.unrecorded(P); } catch { u = { count: 0, files: [], rows: [] }; }
   if (!u.count) {
@@ -102,7 +106,8 @@ if (event === "PreCompact") {
 let block = null;
 try { block = mod.contextBlock(P); } catch { block = null; }
 const decision = decisionBrief(typeof inp.cwd === "string" ? inp.cwd : process.cwd());
-if (!block && !checklist && !decision) quiet();
+const hub = event === "PostCompact" ? hubBrief(root, inp) : null;
+if (!hub && !block && !checklist && !decision) quiet();
 
 const pending = path.join(P.arch, "pending.md");
 const extra = block && fs.existsSync(pending)
@@ -110,6 +115,6 @@ const extra = block && fs.existsSync(pending)
   : "";
 
 process.stdout.write(JSON.stringify({
-  hookSpecificOutput: { hookEventName: "PostCompact", additionalContext: [block ? block + extra : null, checklist, decision].filter(Boolean).join("\n\n") },
+  hookSpecificOutput: { hookEventName: "PostCompact", additionalContext: [hub, block ? block + extra : null, checklist, decision].filter(Boolean).join("\n\n") },
   suppressOutput: true,
 }));

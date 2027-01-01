@@ -1,4 +1,5 @@
 /** decisions 시험들이 함께 쓰는 환경·가짜 서버·도우미. */
+import "./isolate.mjs";
 import test from "node:test";
 import http from "node:http";
 import fs from "node:fs";
@@ -21,6 +22,8 @@ for (const k of KEY_VARS) delete process.env[k];   // 이 프로세스에서 imp
 // 크레딧 상태 파일은 진짜 홈이 아니라 임시 DOTSKILLS_HOME 에 쓴다.
 const DS_HOME = path.join(tmp, "dotskills-home");
 process.env.DOTSKILLS_HOME = DS_HOME;
+// 아래 캐시는 날짜가 굳어 있어 며칠 뒤면 낡은 것이 된다. 그때 실제 공급자에게 모델 목록을 묻지 않게 한다.
+process.env.JEV_MODEL_AUTO_REFRESH = "0";
 fs.mkdirSync(DS_HOME, { recursive: true });
 fs.writeFileSync(path.join(DS_HOME, "jev-model-cache.json"), JSON.stringify({
   updatedAt: "2026-12-06",

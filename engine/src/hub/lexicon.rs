@@ -1,0 +1,227 @@
+//! 규칙 글의 방향(금지·허용)과 핵심어를 읽어 두 글이 어긋나는지 가린다. 모델을 부르지 않는다.
+//!
+//! README 와 같은 여덟 언어를 안다. 영어·스페인어·프랑스어·독일어는 낱말 경계로, 한국어·일본어·중국어는 글자 그대로 찾는다.
+//! 다른 언어나 팀의 말은 `Settings` 의 `forbidWords`·`allowWords` 로 더한다.
+//! shortcut: 낱말만 견주므로 모순을 놓치거나 지나치게 알릴 수 있다. 뜻까지 가려야 하면 모델 판정을 더한다.
+use super::settings::{Ratio, Settings};
+use super::types::{Node, NodeKind};
+use regex::Regex;
+use std::{collections::BTreeSet, sync::LazyLock};
+
+/// 금지나 허용으로 잘못 읽기 쉬운 말. 방향이 없다.
+const NEUTRAL: &str = r"불가피[가-힣]*|不可(?:避|欠|或缺|逆|变|變|见|見|靠|信|能|分割|思|知)|不可用(?:时|時|的|性|$)|不得[不已]|要不要|不必[须須]?";
+/// 금지를 부정하거나 꼭 하라는 말. 금지 낱말이 들어 있어도 허용이다.
+const DOUBLE_NEGATIVE: &str = r"\bnot\W+(?:forbidden|prohibited|banned|disallowed)\b|\bno\W+est[áa]n?\W+prohibid[oa]s?\b|\bpas\W+interdit(?:e|s|es)?\b|\bnicht\W+(?:verboten|untersagt)\b|(?:금지|제외)(?:하|되)지 ?(?:않|말)[가-힣]*|지 ?않으면 ?안 ?[된되돼됩][가-힣]*|な(?:く(?:て)?は|ければ)(?:なら|いけ)(?:ない|ません)|禁止(?:し|され)(?:ない|ません|ていない|ていません)|(?:不|未|没有|沒有)(?:被)?禁止";
+/// 그 자체로 금지인 말.
+const FORBID: &str = r"\b(?:never|forbids?|forbidden|ban(?:s|ned)?|prohibit(?:s|ed)?|disallow(?:s|ed)?)\b|\b(?:nunca|jamás|jamas|prohibid[oa]s?|prohibir|proh[íi]be[ns]?|vetad[oa]s?)\b|\b(?:jamais|interdi(?:t|te|ts|tes|re|sent|sons|sez)|prohib(?:é|ée|és|ées|er|ent))\b|\b(?:nie|niemals|verboten\w*|verbiet\w*|untersag\w*|unzulässig\w*)\b|(?:금지|불가|제외)[가-힣]*|厳禁|禁止|禁じ|決して|严禁|嚴禁|不得|不可以?|不准|不[许許]可?|不允[许許]|切勿|[请請]勿|[绝絕决決]不";
+/// 허용하거나 요구하는 말.
+const ALLOW: &str = r"\b(?:allow(?:s|ed)?|permit(?:s|ted)?|requires?|required|enable[sd]?)\b|\b(?:permit(?:e|en|ir|irá|irán|id[oa]s?)|autoriza(?:n|r|d[oa]s?)?|requiere[n]?|requerid[oa]s?|obligatori[oa]s?|habilita(?:n|r|d[oa]s?)?)\b|\b(?:permet(?:s|tent|tre|tra|tez|tons)?|permis(?:e|es)?|autoris(?:e|er|ent|ez|ons|é|ée|és|ées)|requis(?:e|es)?|requi(?:ert|èrent)|obligatoires?|activer)\b|\b(?:erlaub\w*|gestatte\w*|zulässig\w*|zugelassen\w*|zulassen|erforderlich\w*|aktivier\w*)\b|(?:허용|추가|필수)[가-힣]*|[许許]可|允[许許]|准[许許]|必[须須]|可以|[启啟]用|有効|認め|許す|ても?よい";
+/// 허용하는 말이나 동사를 뒤집는 구문. 사이에 대상이 끼므로 방향만 읽고 핵심어에서 지우지는 않는다.
+const NEGATED: &str = r"\b(?:must|do|shall|should|may)\W+not\b|\b(?:don|mustn)['’]t\b|\bnot\W+(?:allow|permit|enable)\w*|\bno\W+(?:se\W+)?(?:debe|deben|puede|pueden|permit\w*|autoriza\w*|habilita\w*)\b|\bne\W+(?:(?:doi|dev|peu|perm|autoris)\w*\W+)?pas\b|\bn['’]autoris\w*\W+pas\b|\bpas\W+(?:autoris|permis)\w*|\b(?:darf|dürfen|soll|sollen|sollte|sollten|erlaub\w*|gestatte\w*)(?: [\w-]+){0,8}? (?:nicht|kein\w*)\b|\bnicht\W+(?:erlaubt|gestattet|zulässig|zugelassen)\b|(?:허용|허가|승인)(?:하|되)지 ?(?:않|못|마|말)|(?:서는|하면|되면) ?안 ?[된되돼됩]|지 ?(?:마라|말라|말 ?것|말아|마세요|않아야)|[てで]は(?:なら|いけ)(?:ない|ません)|しないこと|(?:許可|有効に)(?:し|され)(?:ない|ません)|許可せず|認め(?:ない|ません|られない|られません)|許さ(?:ない|れない)|不[启啟]用|不要[\u{4e00}-\u{9fff}]";
+
+const STOP_WORDS: &[&str] = &[
+    "a", "an", "and", "any", "are", "as", "at", "be", "by", "do", "does", "for", "from", "in", "into", "is", "it", "its",
+    "may", "must", "no", "not", "of", "on", "only", "or", "should", "shall", "that", "the", "this", "to", "use", "used",
+    "uses", "using", "we", "when", "will", "with", "don", "mustn",
+    "el", "la", "los", "las", "un", "una", "del", "en", "que", "con", "por", "para", "se", "su", "sus", "al", "lo", "es",
+    "debe", "deben", "puede", "pueden", "está", "esta", "están",
+    "le", "les", "des", "du", "une", "et", "ou", "dans", "sur", "pour", "par", "avec", "ne", "pas", "ce", "ces", "au", "aux",
+    "est", "sont", "doit", "doivent", "peut", "peuvent",
+    "der", "die", "das", "den", "dem", "ein", "eine", "einen", "einem", "einer", "und", "oder", "im", "am", "auf", "für",
+    "mit", "von", "zu", "zum", "zur", "ist", "sind", "nicht", "kein", "keine", "keinen", "keiner", "keinem", "darf", "dürfen",
+    "soll", "sollen", "sollte", "sollten", "wird", "werden",
+    "및", "또는", "그리고", "한다", "있다", "없다", "사용", "사용을", "사용한다", "된다", "안된다", "해서는", "하면", "하지",
+    "않는다", "말라", "마라",
+];
+
+struct Patterns {
+    neutral: Regex,
+    double_negative: Regex,
+    forbid: Regex,
+    allow: Regex,
+    negated: Regex,
+}
+
+static BUILT_IN: LazyLock<Patterns> = LazyLock::new(|| {
+    let pattern = |source: &str| Regex::new(source).expect("tests compile every built-in pattern");
+    Patterns {
+        neutral: pattern(NEUTRAL),
+        double_negative: pattern(DOUBLE_NEGATIVE),
+        forbid: pattern(FORBID),
+        allow: pattern(ALLOW),
+        negated: pattern(NEGATED),
+    }
+});
+
+/// 한글·한자·가나. 조사나 다음 낱말이 붙어 쓰이므로 낱말 경계로 찾을 수 없다.
+fn is_cjk(c: char) -> bool {
+    is_ideograph(c) || is_kana(c) || matches!(c, '\u{ac00}'..='\u{d7a3}')
+}
+
+fn is_ideograph(c: char) -> bool {
+    matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}')
+}
+
+fn is_kana(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30ff}')
+}
+
+/// 사용자가 더한 말은 낱말이 통째로 맞을 때만 센다(`off` 는 `offline` 이 아니다).
+fn custom(words: &[String]) -> Option<Regex> {
+    let word = |w: &String| {
+        let edge = |c: Option<char>| if c.is_some_and(|c| c.is_alphanumeric() && !is_cjk(c)) { r"\b" } else { "" };
+        format!("{}{}{}", edge(w.chars().next()), regex::escape(w), edge(w.chars().last()))
+    };
+    // 너무 많이 적어 식이 커지면 더한 말 없이 판정한다.
+    (!words.is_empty()).then(|| Regex::new(&words.iter().map(word).collect::<Vec<_>>().join("|")).ok()).flatten()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Polarity {
+    Forbids,
+    Allows,
+}
+
+/// 기본 어휘에 사용자의 말을 더한 것.
+pub(super) struct Lexicon {
+    forbid: Option<Regex>,
+    allow: Option<Regex>,
+    least: Ratio,
+}
+
+impl Lexicon {
+    pub(super) fn new(settings: &Settings) -> Self {
+        let least = settings.min_overlap();
+        Self { forbid: custom(&settings.forbid_words()), allow: custom(&settings.allow_words()), least }
+    }
+
+    /// 금지 신호가 하나라도 있으면 금지다(`추가 금지`, `must not allow`).
+    fn polarity(&self, text: &str) -> Option<Polarity> {
+        let lower = text.to_lowercase();
+        let known = BUILT_IN.neutral.replace_all(&lower, " ");
+        let plain = BUILT_IN.double_negative.replace_all(&known, " ");
+        let has = |built_in: &Regex, custom: &Option<Regex>| {
+            built_in.is_match(&plain) || custom.as_ref().is_some_and(|words| words.is_match(&plain))
+        };
+        if BUILT_IN.negated.is_match(&plain) || has(&BUILT_IN.forbid, &self.forbid) {
+            Some(Polarity::Forbids)
+        } else if plain != known || has(&BUILT_IN.allow, &self.allow) {
+            Some(Polarity::Allows)
+        } else {
+            None
+        }
+    }
+
+    /// 방향을 나타내는 낱말과 흔한 낱말을 뺀 핵심어.
+    pub(super) fn keywords(&self, text: &str) -> BTreeSet<String> {
+        let mut plain = text.to_lowercase();
+        let built_in = [&BUILT_IN.neutral, &BUILT_IN.double_negative, &BUILT_IN.forbid, &BUILT_IN.allow];
+        for signal in built_in.into_iter().chain(&self.forbid).chain(&self.allow) {
+            plain = signal.replace_all(&plain, " ").into_owned();
+        }
+        let pieces = words(&plain).into_iter().flat_map(|w| segments(&w));
+        pieces.filter(|w| w.chars().count() > 1 && !STOP_WORDS.contains(&w.as_str())).collect()
+    }
+
+    /// 핵심어 둘 이상이 겹치고 짧은 쪽에서 겹친 몫이 `least` 이상이면 그 비율. 핵심어가 하나뿐인 글은 그 하나만 맞으면 된다.
+    pub(super) fn overlap(&self, a: &BTreeSet<String>, b: &BTreeSet<String>) -> Option<f64> {
+        let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+        let common = short.iter().filter(|word| contains(long, word)).count();
+        let score = common as f64 / short.len().max(1) as f64;
+        (common >= short.len().clamp(1, 2) && score >= self.least.get()).then_some(score)
+    }
+
+    pub(super) fn of_node(&self, node: &Node) -> Statement {
+        self.rule(node.kind, &node.title, &node.body)
+    }
+
+    pub(super) fn of_spec(&self, title: &str, north_star: &str) -> Statement {
+        self.statement(None, title, north_star)
+    }
+
+    /// 낱말로 방향을 알 수 없을 때, 하지 않기로 한 일은 금지이고 요구사항은 허용이다.
+    pub(super) fn rule(&self, kind: NodeKind, title: &str, body: &str) -> Statement {
+        let fallback = match kind {
+            NodeKind::NonGoal => Some(Polarity::Forbids),
+            NodeKind::Requirement => Some(Polarity::Allows),
+            NodeKind::Goal
+            | NodeKind::Invariant
+            | NodeKind::AcceptanceCheck
+            | NodeKind::Constraint
+            | NodeKind::Decision => None,
+        };
+        self.statement(fallback, title, body)
+    }
+
+    fn statement(&self, fallback: Option<Polarity>, title: &str, body: &str) -> Statement {
+        let text = if body.trim().is_empty() { title.to_owned() } else { format!("{title}: {body}") };
+        let title_words = self.keywords(title);
+        let ends = ['\n', ';', '!', '?', '。', '；', '！', '？'];
+        let mut sentences: Vec<&str> = body.split(ends).flat_map(|s| s.split(". ")).collect();
+        sentences.retain(|s| !s.trim().is_empty());
+        if sentences.is_empty() {
+            sentences.push(title);
+        }
+        let inherited = self.polarity(title).or(fallback);
+        let clauses = sentences
+            .into_iter()
+            .filter_map(|s| Some((self.polarity(s).or(inherited)?, &self.keywords(s) | &title_words)))
+            .collect();
+        Statement { text, clauses }
+    }
+
+    /// 같은 대상을 두고 한쪽은 금지하고 한쪽은 허용하면 겹친 정도를 돌려준다.
+    pub(super) fn contradiction(&self, one: &Statement, other: &Statement) -> Option<f64> {
+        let pairs = one.clauses.iter().flat_map(|a| other.clauses.iter().map(move |b| (a, b)));
+        pairs.filter(|(a, b)| a.0 != b.0).filter_map(|(a, b)| self.overlap(&a.1, &b.1)).max_by(f64::total_cmp)
+    }
+}
+
+/// 규칙 한 건을 문장별 방향과 핵심어로 나눈 것.
+pub(super) struct Statement {
+    pub(super) text: String,
+    clauses: Vec<(Polarity, BTreeSet<String>)>,
+}
+
+pub(super) fn words(text: &str) -> Vec<String> {
+    let lower = text.to_lowercase();
+    lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_owned).collect()
+}
+
+/// 띄어 쓰지 않는 중국어·일본어 글을 견줄 수 있게 나눈다. 한자는 두 글자씩, 가타카나는 이어진 만큼 묶고 히라가나는 버린다.
+fn segments(word: &str) -> Vec<String> {
+    if !word.chars().any(|c| is_ideograph(c) || is_kana(c)) {
+        return vec![word.to_owned()];
+    }
+    let class = |c: char| match c {
+        '的' | '了' | '在' | '和' | '与' | '與' | '及' | '或' | '将' | '將' | '被' | '把' | '不' | '要' => 0,
+        '\u{3040}'..='\u{309f}' => 0,
+        c if is_ideograph(c) => 1,
+        c if is_kana(c) => 2,
+        _ => 3,
+    };
+    let chars: Vec<char> = word.chars().collect();
+    let runs = chars.chunk_by(|a, b| class(*a) == class(*b));
+    runs.flat_map(|run| match class(run[0]) {
+        0 => Vec::new(),
+        1 => run.windows(2).map(String::from_iter).collect(),
+        _ => vec![String::from_iter(run)],
+    })
+    .collect()
+}
+
+pub(super) fn contains(words: &BTreeSet<String>, word: &str) -> bool {
+    words.iter().any(|other| same_word(word, other))
+}
+
+/// 조사(`네트워크를`)와 복수형(`tokens`)만큼의 차이는 같은 낱말로 본다.
+fn same_word(a: &str, b: &str) -> bool {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let least = if short.is_ascii() { 3 } else { 2 };
+    short == long
+        || (short.chars().count() >= least
+            && long.strip_prefix(short).is_some_and(|rest| match short.is_ascii() {
+                true => matches!(rest, "s" | "es"),
+                false => rest.chars().count() <= 2,
+            }))
+}

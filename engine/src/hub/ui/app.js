@@ -1,0 +1,430 @@
+// Hub shell: DOM helper, API client, router, SSE connection, dialogs and drawer.
+// Views never import this file. They receive everything through `ctx`, so there is no import cycle.
+import { createSpecsView } from "./specs.js";
+import { createBoardView } from "./board.js";
+import { createArtifactsView } from "./artifacts.js";
+
+const HUMAN = "human";
+const EVENT_PAGE = 100;
+const EVENT_KEEP = 200;
+const RETRY_MIN_MS = 500;
+const RETRY_MAX_MS = 10_000;
+// EventSource only delivers named events that have a listener. A kind missing here is still
+// picked up: the next known event exposes a gap in `seq`, and the gap is read from /api/events.
+const EVENT_KINDS = [
+  "claim.acquired", "claim.released", "claim.conflict", "stamp.recorded", "artifact.added", "artifact.deleted", "agent.log", "checkpoint", "constraint.added",
+  "spec.created", "spec.proposed", "spec.updated", "spec.approved", "spec.revised", "spec.deleted", "conflict.detected", "conflict.resolved",
+  "issue.created", "issue.updated", "issue.status", "issue.imported", "issue.deleted", "linear.project", "linear.issue", "linear.comment",
+];
+const PRIORITIES = ["p0", "p1", "p2", "p3"];
+
+const byId = (id) => document.getElementById(id);
+
+/* ---------- DOM: text always goes through text nodes, never through an HTML parser ---------- */
+
+const FORBIDDEN_PROPS = new Set(["innerHTML", "outerHTML", "srcdoc", "style"]);
+
+/** Optional children are written as `condition && node`, so the empty results are dropped here. */
+const present = (children) => children.flat(3).filter((child) => child !== undefined && child !== null && child !== false);
+const setChildren = (el, ...children) => el.replaceChildren(...present(children));
+
+/** h("div.card.is-open", { onclick, title }, "text", child, null) */
+function h(selector, props, ...children) {
+  const [tag, ...classes] = selector.split(".");
+  const el = document.createElement(tag);
+  if (classes.length) el.className = classes.join(" ");
+  for (const [key, value] of Object.entries(props ?? {})) {
+    if (FORBIDDEN_PROPS.has(key)) throw new Error(`h(): ${key} is not allowed`);
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith("on")) {
+      if (typeof value !== "function") throw new Error(`h(): ${key} must be a function`);
+      el.addEventListener(key.slice(2), value);
+    } else if (key === "value") el.value = value;
+    else el.setAttribute(key, value === true ? "" : String(value));
+  }
+  el.append(...present(children));
+  return el;
+}
+
+const empty = (title, hint, action) => h("div.empty", null, h("p.empty-title", null, title), hint && h("p", null, hint), action);
+
+/* ---------- API ---------- */
+
+class ApiError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const csrfToken = document.querySelector('meta[name="dotskills-token"]').content;
+
+async function api(method, url, body) {
+  const headers = { Accept: "application/json" };
+  if (method !== "GET") headers["X-Dotskills-Token"] = csrfToken;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  let response;
+  try {
+    response = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch {
+    throw new ApiError("network", "The hub server is not reachable. Check that it is still running.");
+  }
+  const reply = await response.json().catch(() => null);
+  if (typeof reply?.ok !== "boolean") throw new ApiError("bad_response", `The hub sent an unreadable reply (HTTP ${response.status}).`);
+  if (!reply.ok) throw new ApiError(reply.error?.code ?? "unknown", reply.error?.message ?? "The request failed.");
+  return reply.data;
+}
+
+/** Accepts both a bare value and one wrapped under its own name ({ spec: {...} }). */
+const pick = (data, key) => data?.[key] ?? data;
+const seg = encodeURIComponent;
+
+/* ---------- Formatting ---------- */
+
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "narrow" });
+
+function timeEl(value) {
+  const date = new Date(typeof value === "number" && value < 1e12 ? value * 1000 : value);
+  if (!value || Number.isNaN(date.getTime())) return h("span.time", null, value ? String(value) : "");
+  const seconds = (date.getTime() - Date.now()) / 1000;
+  const [unit, size] = [["day", 86400], ["hour", 3600], ["minute", 60]].find(([, n]) => Math.abs(seconds) >= n) ?? ["second", 1];
+  const text = unit === "second" ? "just now" : relative.format(Math.round(seconds / size), unit);
+  return h("time.time", { datetime: date.toISOString(), title: date.toLocaleString("en") }, text);
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  return bytes < 1024 ** 2 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+}
+
+const STATUS_LABEL = { InProgress: "In progress", R1Review: "R1 review", R1Fix: "R1 fix", R2Pass: "R2 pass" };
+const statusLabel = (status) => STATUS_LABEL[status] ?? status;
+const statusBadge = (status) => h("span.badge.status", { "data-status": status }, statusLabel(status));
+
+/* ---------- Toasts: one confirmation at a time, while errors stay until they expire ---------- */
+
+function toast(message, tone = "ok") {
+  const item = h("div.toast", { "data-tone": tone }, message);
+  byId("toasts").querySelector('[data-tone="ok"]')?.remove();
+  byId("toasts").append(item);
+  setTimeout(() => item.remove(), tone === "error" ? 8000 : 3500);
+}
+
+const errorText = (error) => (error instanceof ApiError ? `${error.message} (${error.code})` : error.message);
+
+/** Runs an action, reports its failure, and tells the caller whether it worked. */
+async function attempt(action) {
+  try {
+    await action();
+    return true;
+  } catch (error) {
+    toast(errorText(error), "error");
+    return false;
+  }
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copied");
+  } catch {
+    toast("The browser blocked clipboard access. Select the text and copy it manually.", "error");
+  }
+}
+
+/* ---------- Forms and dialogs ---------- */
+
+const toLines = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean);
+
+function control(field) {
+  const common = { name: field.name, required: field.required, placeholder: field.placeholder };
+  switch (field.type ?? "text") {
+    case "text": return h("input", { ...common, type: "text", value: field.value ?? "", autocomplete: "off" });
+    case "file": return h("input", { ...common, type: "file", accept: field.accept });
+    case "textarea": return h("textarea", { ...common, rows: field.rows ?? 3, value: field.value ?? "" });
+    case "lines": return h("textarea.mono", { ...common, rows: field.rows ?? 2, value: (field.value ?? []).join("\n") });
+    case "select": {
+      const options = field.options.map((option) => (typeof option === "string" ? { value: option, label: option } : option));
+      return h("select", { ...common, value: undefined }, options.map(({ value, label }) => h("option", { value, selected: value === (field.value ?? "") }, label)));
+    }
+    default: throw new Error(`Unknown field type: ${field.type}`);
+  }
+}
+
+/**
+ * Builds a form from a field list. `onSubmit` gets the values by name; optional fields left empty are omitted
+ * unless the field sets `keepEmpty` (used when editing, where clearing a field is a change).
+ */
+function buildForm({ fields, submitLabel, onSubmit }) {
+  const controls = new Map(fields.map((field) => [field, control(field)]));
+  const error = h("p.form-error", { role: "alert", hidden: true });
+  const submit = h("button.btn.btn-primary", { type: "submit" }, submitLabel);
+  const read = () => {
+    const values = {};
+    for (const [field, el] of controls) {
+      const value = field.type === "file" ? el.files[0] : field.type === "lines" ? toLines(el.value) : el.value.trim();
+      const isEmpty = !value || value.length === 0;
+      if (!isEmpty || field.keepEmpty) values[field.name] = value;
+    }
+    return values;
+  };
+  const form = h("form.form", {
+    onsubmit: async (event) => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      error.hidden = true;
+      submit.disabled = true;
+      try {
+        await onSubmit(read(), form);
+      } catch (failure) {
+        error.textContent = errorText(failure);
+        error.hidden = false;
+      } finally {
+        submit.disabled = false;
+      }
+    },
+  },
+  h("div.form-grid", null, fields.map((field) => h(field.half ? "label.field.half" : "label.field", null,
+    h("span.field-label", null, field.label, !field.required && h("span.optional", null, " optional")),
+    controls.get(field),
+    field.hint && h("span.hint", null, field.hint)))),
+  error,
+  h("div.form-actions", null, submit));
+  return form;
+}
+
+function openDialog({ title, content, wide = false }) {
+  const dialog = h(wide ? "dialog.dialog.wide" : "dialog.dialog", { "aria-label": title, onclose: () => dialog.remove() },
+    h("header.dialog-head", null, h("h2", null, title),
+      h("button.btn.btn-icon.btn-quiet", { type: "button", "aria-label": "Close", onclick: () => dialog.close() }, "✕")),
+    h("div.dialog-body", null, content));
+  document.body.append(dialog);
+  dialog.showModal();
+  return dialog;
+}
+
+function formDialog({ title, onSubmit, ...form }) {
+  const dialog = openDialog({
+    title,
+    content: buildForm({ ...form, onSubmit: async (values) => { await onSubmit(values); dialog.close(); } }),
+  });
+  dialog.querySelector("input, textarea, select")?.focus();
+}
+
+/* ---------- Drawer (one at a time) ---------- */
+
+let drawerState = null;
+
+function openDrawer({ title, content, onClose }) {
+  const returnTo = drawerState?.returnTo ?? document.activeElement;
+  const drawer = byId("drawer");
+  drawerState = { returnTo, onClose, hash: location.hash };
+  drawer.replaceChildren(
+    h("header.drawer-head", null, h("div.drawer-title", { id: "drawer-title" }, title),
+      h("button.btn.btn-icon.btn-quiet", { type: "button", "aria-label": "Close panel", onclick: () => closeDrawer() }, "✕")),
+    h("div.drawer-body", null, content));
+  drawer.hidden = false;
+  drawer.focus({ preventScroll: true });
+}
+
+/** `navigated` means the address already changed, so the owner must not change it again. */
+function closeDrawer({ navigated = false } = {}) {
+  if (!drawerState) return;
+  const { returnTo, onClose } = drawerState;
+  drawerState = null;
+  byId("drawer").hidden = true;
+  byId("drawer").replaceChildren();
+  if (returnTo?.isConnected) returnTo.focus({ preventScroll: true });
+  if (!navigated) onClose?.();
+}
+
+/* ---------- Shared create dialogs ---------- */
+
+async function specOptions(emptyLabel) {
+  const specs = pick(await api("GET", "/api/specs"), "specs");
+  return [{ value: "", label: emptyLabel }, ...specs.map((spec) => ({ value: spec.id, label: spec.title }))];
+}
+
+async function issueOptions(emptyLabel) {
+  const issues = pick(await api("GET", "/api/issues"), "issues");
+  return [{ value: "", label: emptyLabel }, ...issues.map((issue) => ({ value: issue.id, label: `${issue.id} ${issue.title}` }))];
+}
+
+/** Fields shared by "New issue" and "Edit boundaries". */
+const boundaryFields = (issue = {}, keepEmpty = false) => [
+  { name: "owns", label: "Owns", type: "lines", value: issue.owns, keepEmpty, half: true, hint: "Files this issue may change, one per line." },
+  { name: "reads", label: "Reads", type: "lines", value: issue.reads, keepEmpty, half: true, hint: "Files it may only read." },
+  { name: "needs", label: "Needs", type: "lines", value: issue.needs, keepEmpty, half: true, hint: "Issue IDs that must finish first." },
+  { name: "fails", label: "Fails", type: "lines", value: issue.fails, keepEmpty, half: true, hint: "Known ways this can go wrong." },
+  { name: "verifyCmd", label: "Verify command", value: issue.verifyCmd, keepEmpty },
+];
+
+const newIssue = () => attempt(async () => {
+  const [specs, parents] = await Promise.all([specOptions("No spec"), issueOptions("No parent")]);
+  formDialog({
+    title: "New issue",
+    submitLabel: "Create issue",
+    fields: [
+      { name: "title", label: "Title", required: true },
+      { name: "goal", label: "Goal", type: "textarea", rows: 2, required: true },
+      { name: "specId", label: "Spec", type: "select", options: specs, half: true },
+      { name: "parentId", label: "Parent", type: "select", options: parents, half: true },
+      { name: "priority", label: "Priority", type: "select", options: PRIORITIES, value: "p2", half: true },
+      { name: "assignee", label: "Assignee", half: true },
+      ...boundaryFields(),
+    ],
+    onSubmit: async (values) => {
+      const issue = pick(await api("POST", "/api/issues", values), "issue");
+      go("board", issue.id);
+      await views.board.refresh();
+    },
+  });
+});
+
+/* ---------- Router: #/<view>/<id> ---------- */
+
+const TABS = ["specs", "board", "artifacts"];
+const views = {};
+const go = (view, id) => { location.hash = id ? `#/${view}/${seg(id)}` : `#/${view}`; };
+
+function decode(part) {
+  try { return decodeURIComponent(part); } catch { return undefined; }
+}
+
+function route() {
+  const [, view, rawId] = location.hash.split("/");
+  const active = TABS.includes(view) ? view : "specs";
+  for (const name of TABS) {
+    byId(`view-${name}`).hidden = name !== active;
+    const tab = document.querySelector(`[data-tab="${name}"]`);
+    if (name === active) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  }
+  if (drawerState && drawerState.hash !== location.hash) closeDrawer({ navigated: true });
+  attempt(() => views[active].show(rawId ? decode(rawId) : undefined));
+}
+
+/* ---------- Live events ---------- */
+
+const live = { lastSeq: 0, source: null, retryMs: RETRY_MIN_MS, recent: [], catchingUp: null };
+
+function setLive(state) {
+  const badge = byId("live");
+  badge.dataset.state = state;
+  badge.textContent = state === "live" ? "Live" : "Reconnecting";
+}
+
+function accept(event) {
+  if (!(event?.seq > live.lastSeq)) return;
+  live.lastSeq = event.seq;
+  live.recent = [event, ...live.recent].slice(0, EVENT_KEEP);
+  for (const view of Object.values(views)) view.onEvent(event);
+}
+
+/** Reads every event after the last one seen, page by page. Concurrent callers share one run. */
+function catchUp() {
+  live.catchingUp ??= (async () => {
+    for (;;) {
+      const before = live.lastSeq;
+      const page = pick(await api("GET", `/api/events?sinceSeq=${before}&limit=${EVENT_PAGE}`), "events");
+      [...page].sort((a, b) => a.seq - b.seq).forEach(accept);
+      if (page.length < EVENT_PAGE || live.lastSeq === before) return;
+    }
+  })().finally(() => { live.catchingUp = null; });
+  return live.catchingUp;
+}
+
+async function onStreamMessage(message) {
+  let event;
+  try { event = JSON.parse(message.data); } catch { return; }
+  if (live.catchingUp || event.seq > live.lastSeq + 1) await catchUp().catch(() => {});
+  accept(event);
+}
+
+async function connect() {
+  try {
+    await catchUp();
+  } catch {
+    return retry();
+  }
+  const source = new EventSource(`/api/events/stream?sinceSeq=${live.lastSeq}`);
+  live.source = source;
+  source.onopen = () => { live.retryMs = RETRY_MIN_MS; setLive("live"); };
+  source.onmessage = onStreamMessage;
+  for (const kind of EVENT_KINDS) source.addEventListener(kind, onStreamMessage);
+  // The built-in retry would reuse the old sinceSeq, so reconnect from the last event seen instead.
+  source.onerror = () => { source.close(); retry(); };
+}
+
+function retry() {
+  setLive("reconnecting");
+  setTimeout(connect, live.retryMs);
+  live.retryMs = Math.min(live.retryMs * 2, RETRY_MAX_MS);
+}
+
+/* ---------- Theme and shortcuts ---------- */
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  byId("theme").setAttribute("aria-label", `Switch to ${theme === "dark" ? "light" : "dark"} theme`);
+  try { localStorage.setItem("hub-theme", theme); } catch { /* storage can be disabled; the toggle still works */ }
+}
+
+function savedTheme() {
+  try { return localStorage.getItem("hub-theme") === "dark" ? "dark" : "light"; } catch { return "light"; }
+}
+
+const toggleTheme = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+
+const SHORTCUTS = [
+  ["1", "Specs", () => go("specs")],
+  ["2", "Board & Live", () => go("board")],
+  ["3", "Artifacts", () => go("artifacts")],
+  ["s", "New spec", () => views.specs.newSpec()],
+  ["n", "New issue", newIssue],
+  ["/", "Search the current view", () => document.querySelector(".view:not([hidden]) input[type=search]")?.focus()],
+  ["t", "Toggle theme", toggleTheme],
+  ["?", "Show shortcuts", showHelp],
+];
+
+function showHelp() {
+  openDialog({
+    title: "Keyboard shortcuts",
+    content: h("dl.shortcuts", null, [...SHORTCUTS, ["Esc", "Close panel or dialog"]].map(([key, label]) =>
+      h("div", null, h("dt", null, h("kbd", null, key)), h("dd", null, label)))),
+  });
+}
+
+function onKeydown(event) {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]")) return;
+  if (event.key === "Escape") return closeDrawer();
+  if (event.target.closest("input, textarea, select, [contenteditable]")) return;
+  const action = SHORTCUTS.find(([key]) => key === event.key)?.[2];
+  if (action) {
+    event.preventDefault();
+    action();
+  }
+}
+
+/* ---------- Boot ---------- */
+
+const ctx = {
+  HUMAN, h, setChildren, empty, api, pick, seg, go, attempt, toast, errorText, copyText,
+  buildForm, formDialog, openDialog, openDrawer, closeDrawer, boundaryFields, specOptions, issueOptions, newIssue,
+  timeEl, formatBytes, statusLabel, statusBadge,
+  recentEvents: () => live.recent,
+};
+
+setTheme(savedTheme());
+views.specs = createSpecsView(byId("view-specs"), ctx);
+views.board = createBoardView(byId("view-board"), ctx);
+views.artifacts = createArtifactsView(byId("view-artifacts"), ctx);
+byId("new-spec").addEventListener("click", views.specs.newSpec);
+byId("new-issue").addEventListener("click", newIssue);
+byId("theme").addEventListener("click", toggleTheme);
+byId("help").addEventListener("click", showHelp);
+document.addEventListener("keydown", onKeydown);
+window.addEventListener("hashchange", route);
+route();
+connect();

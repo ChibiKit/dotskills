@@ -6,6 +6,8 @@
 
 프로젝트 설정 `<프로젝트>/.dotskills/review-tier.json`(선택): `{"safetyPaths": ["정규식"], "ignorePaths": ["정규식"], "safetyTasks": ["과제 id 정규식"], "repos": {"저장소 이름": "로컬 폴더"}, "ambiguous": "high"|"confirm"}` — 경로를 더하거나 빼고, "이 과제군은 늘 안전 경계"(예: 게임 폴더 쓰기 크레이트 과제 `^fsafe`)를 정한다(`--task` 로 덮어쓴 id 에도 적용). 최상위가 객체가 아니거나 항목이 비어 있지 않은 문자열이 아니거나(빈 문자열 정규식은 모든 경로에 맞아 기본 표를 무력화한다) 정규식 문법이 틀리면 기본 표만 쓰고 `note` 로 알린다.
 
+**백엔드별 차이.** 위의 0.7·0.3 은 보정된 확률(Jev·Decisions)의 기준이다. 3·4순위의 답(`confidence_source` 가 `llm-self`·`cli-self`)은 올리는 데만 쓴다: `noul` 이 0.3 을 넘거나 확신이 0.7 보다 낮으면 안전 경계이고, 낮은 답이어도 모호함을 지우지 않는다. 답할 백엔드가 없으면 규칙 표만 쓰고 `degraded: true` 와 `fallback_reason` 을 붙인다. `--strict` 나 `JEV_BACKEND` 로 강제했는데 물어야 할 때 답을 못 받으면 exit 1 이다.
+
 ## 사후 검수 보완(dsjev1h)
 
 dsjev1f·dsjev1g 사후 검수(HOLD)가 재현한 것을 같은 부류까지 닫았다. 판정 규칙이 아니라 "읽기·기록·재사용"의 빈틈이다.

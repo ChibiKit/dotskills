@@ -1,0 +1,53 @@
+//! `dotskills hub`: 명세·이슈·소유권·검수 증거를 SQLite 한 파일에 두는 작업 허브.
+//!
+//! `types` 는 값과 상태 전이 규칙, `schema` 는 표, `dag` 는 의존 그래프, `store` 는 읽고 쓰는 길(`sql` 은 그 부품),
+//! `intel` 은 비슷한 명세 찾기와 규칙 충돌 판정, `brief` 는 에이전트에게 줄 지시 요약, `budget` 은 그 크기, `settings` 는 바꿀 수 있는 기본값, `checkpoint` 는 압축 직전 상태, `import_linear` 는 옮겨 오기다.
+//! `cli` 는 인자를, `server`·`api`·`sse` 는 루프백 HTTP 요청을 읽어 저장소를 부르기만 한다. `artifacts` 는 첨부 파일, `ui` 는 내장 화면이다.
+pub mod api;
+pub mod artifacts;
+pub mod brief;
+pub mod budget;
+pub mod checkpoint;
+pub mod cli;
+pub mod dag;
+pub mod import_linear;
+pub mod intel;
+mod lexicon;
+pub mod schema;
+pub mod server;
+pub mod settings;
+mod sql;
+pub mod sse;
+pub mod store;
+pub mod types;
+
+const USAGE: &str = "usage: dotskills hub init|spec|issue|claim|event|stamp|artifact|brief|checkpoint|import-linear|serve ...";
+
+/// `hub` 뒤의 인자를 받아 종료 코드를 돌려준다.
+pub fn run(args: &[String]) -> i32 {
+    match args.first().map(String::as_str) {
+        Some("--help" | "-h" | "help") => {
+            println!("{USAGE}");
+            0
+        }
+        None => {
+            eprintln!("{USAGE}");
+            2
+        }
+        Some(_) => match cli::run_cli_with_serve(args, serve) {
+            Ok(text) => {
+                println!("{text}");
+                0
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                1
+            }
+        },
+    }
+}
+
+fn serve(options: cli::ServeOptions) -> cli::Output {
+    let config = server::ServerConfig { port: options.port, ..server::ServerConfig::new(options.db) };
+    server::serve(config, options.open).map(|()| String::new()).map_err(|e| e.message().to_owned())
+}

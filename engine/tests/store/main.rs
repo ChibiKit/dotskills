@@ -9,5 +9,7 @@ mod db_claim2;
 mod db_claim3;
 mod db_claim4;
 mod db_claim5;
+mod hub_core;
+mod hub_intel;
 mod map_query;
 mod runtime_db;

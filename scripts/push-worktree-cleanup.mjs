@@ -459,7 +459,7 @@ function main() {
     const host = process.argv[process.argv.indexOf("--host") + 1 || process.argv.length] || "claude";
     const payload = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
     // Grok 은 ~/.claude/settings.json 의 훅도 돌린다. grok 으로 등록한 쪽만 일하게 한다. 세션이 끝날 때 한 번 더 오는 Stop 은 이어서 시킬 수 없다.
-    const skip = process.env.GROK_HOOK_EVENT && (host !== "grok" || (event === "stop" && payload.reason && payload.reason !== "end_turn"));
+    const skip = process.env.DOTSKILLS_SKIP_HOOKS === "1" || process.env.GROK_HOOK_EVENT && (host !== "grok" || (event === "stop" && payload.reason && payload.reason !== "end_turn"));
     const cleaned = skip ? null : event === "post" ? handlePostToolUse(payload) : null;
     const message = skip ? "" : event === "stop" ? handleStop(payload) : cleaned?.message;
     if (message) process.stderr.write(`${message}\n`);

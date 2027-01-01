@@ -131,6 +131,11 @@ impl Env {
     }
 }
 
+/// 판단 도구(jev)가 띄운 CLI 안이라 어떤 훅도 일하지 말라는 표시. JS 훅도 같은 변수를 본다.
+pub fn skipped() -> bool {
+    std::env::var("DOTSKILLS_SKIP_HOOKS").is_ok_and(|v| v == "1")
+}
+
 /// 디스크를 봐야 하는 일.
 #[derive(Debug)]
 pub enum Work {
@@ -332,9 +337,9 @@ pub fn run(args: &[OsString]) -> i32 {
     let mut raw = Vec::new();
     let _ = std::io::stdin().lock().read_to_end(&mut raw);
     let (output, path) = match words.first().and_then(|name| Event::parse(name)) {
-        Some(event) => respond(host, event, value_of("--target").map(|t| t.to_string()), &raw),
-        // 맡지 않는 이벤트.
-        None => (render::nothing(host), "pass"),
+        Some(event) if !skipped() => respond(host, event, value_of("--target").map(|t| t.to_string()), &raw),
+        // 건너뛰라고 했거나 맡지 않는 이벤트.
+        _ => (render::nothing(host), "pass"),
     };
     let _ = std::io::stdout().lock().write_all(output.as_bytes());
     if std::env::var("DOTSKILLS_HOOK_TRACE").is_ok_and(|v| v == "1") {

@@ -70,7 +70,7 @@ export function handleSessionStart(inp, opts = {}) {
 /** hook-bridge 는 이 함수를 직접 부른다. */
 export const handle = (input) => JSON.parse(handleSessionStart(input));
 
-if (isMain) {
+if (isMain && process.env.DOTSKILLS_SKIP_HOOKS !== "1") {
   const quiet = () => { try { process.stdout.write("{}"); } catch {} process.exit(0); };
   process.on("uncaughtException", quiet);
   let raw = "";

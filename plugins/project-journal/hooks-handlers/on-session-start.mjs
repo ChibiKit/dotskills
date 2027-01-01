@@ -13,6 +13,7 @@
  */
 
 import fs from "node:fs";
+import { hubBrief } from "./hub-brief.mjs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { decisionBrief, startDecisionBackup } from "../lib/decision-cli.mjs";
@@ -43,14 +44,17 @@ const attempt = (run) => { try { return run(); } catch { return null; } };
 
 /** 넣을 글이 없으면 null. briefed 는 결정 요약을 같은 실행의 decision-memory 가 이미 낸다는 뜻이다. hook-bridge 는 이 함수를 직접 부른다. */
 export function handle(inp, { briefed = false } = {}) {
+  if (process.env.DOTSKILLS_SKIP_HOOKS === "1") return null;
   if (inp?.hook_event_name === "SessionStart" && process.env.DUALTRACK_CODEX !== "1") startDecisionBackup();
   // 각 에이전트(Claude·Codex·Agy·OpenCode)의 내장 메모리가 켜져 있으면 조용히 끈다.
   attempt(() => checkAgentMemory({ fix: true }));
 
   const cwd = typeof inp?.cwd === "string" ? inp.cwd : process.cwd();
   if (isBlindWorkerDir(cwd)) return null;
+  const root = attempt(() => journal.findRoot(cwd));
   const block = [
-    attempt(() => journal.contextBlock(journal.paths(journal.findRoot(cwd)))),
+    hubBrief(root, inp),
+    root && attempt(() => journal.contextBlock(journal.paths(root))),
     // 저장소 루트에 CHECKLIST.md 가 있으면 짧은 요약(진행 중·막힘·다음 실행 가능)을 덧붙인다.
     attempt(() => checklistBlock(cwd)),
     briefed ? null : decisionBrief(cwd),
@@ -59,7 +63,7 @@ export function handle(inp, { briefed = false } = {}) {
 }
 
 const isMain = () => { try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return false; } };
-if (isMain()) {
+if (isMain() && process.env.DOTSKILLS_SKIP_HOOKS !== "1") {
   let input = {}, output = null;
   try { input = JSON.parse(fs.readFileSync(0, "utf8")) || {}; } catch { /* 입력을 못 읽어도 지금 폴더의 기록은 싣는다. */ }
   try { output = await handle(input); } catch { /* 훅 오류로 세션 시작을 막지 않는다. */ }

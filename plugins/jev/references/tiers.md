@@ -53,8 +53,13 @@ Jev 가 고르는 첫 등급은 light·standard·heavy·critical 넷뿐이다. �
 
 기존 호출 방식에서는 `JEV_TIER_MIN_CONF`가 `lowConfidence` 표시와 `critical` 제한에 쓰인다. 옵션 모드에서는
 확신 표시에만 쓰인다. 값은 앞뒤 공백을 제외한 0~1의 십진 표기이며 기본값은 0.8이다. 모델 판단이 필요한 경우
-키가 없거나 첫 호출이 실패하거나 첫 등급 답의 형식이 틀리면 오류를 내고(CLI 는 exit 1) 등급을 지어내지 않는다.
+1·2순위의 첫 호출이 실패하거나 첫 등급 답의 형식이 틀리면 오류를 내고(CLI 는 exit 1) 등급을 지어내지 않는다.
 이때는 다시 실행하거나 명세에 `tier: <등급>` 을 선언한다.
+
+답할 백엔드가 없거나 3·4순위가 모두 실패하면 CLI 는 규칙만 쓴다. 경로나 낱말이 위험 작업을 가리키면 `critical`(`source: "deterministic"`)이고,
+아니면 `tier: null`, `suggested_tier: "standard"`, `host_judgment_required: true` 로 exit 0 이다. 이때는 등급을 기록하지 않으므로 난이도 가드가 그대로 막는다.
+직접 판단해 명세에 `tier: <등급>` 을 적고 다시 실행한다. `--strict` 는 전처럼 exit 1 이다. 라이브러리 `tier()` 는 `degrade: true` 를 줄 때만 이렇게 한다.
+보정되지 않은 답(3·4순위)을 읽는 규칙은 [backends.md](backends.md) 에 있다.
 `tierRecord(result, { inputChars })`는 첫 답과 되물은 답, 최종 등급, 확률 분포, 제한 사유 등을 로컬 시각과 함께
 객체로 반환한다. 호출자가 기록 파일에 쓸 때 이 객체를 사용할 수 있다.
 

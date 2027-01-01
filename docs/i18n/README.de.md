@@ -134,7 +134,7 @@ dotskills install
 | `gortex` | Werkzeuge für Codegraphen. Lädt ein Fremdprogramm von GitHub |
 | `humanizer-ko` | Überarbeitet koreanische Texte, die maschinell klingen |
 | `impeccable` | Entwirft, beurteilt und verfeinert Oberflächen. Lädt beim ersten Start eine etwa 22 MB große Fremd-Engine und prüft deren SHA-256 |
-| `jev` | Sendet Text, den du beurteilen lässt, an eine externe API. Braucht deinen eigenen Schlüssel |
+| `jev` | Sendet deinen Text an den ersten verfügbaren Anbieter in dieser Reihenfolge — TypeSafe Jev → OpenAI Decisions → ein kleines Modell per API → ein einzelner kurzer Aufruf einer CLI, bei der du angemeldet bist (ohne API-Schlüssel). Kann keiner antworten, gibt `jev` den Wert `degraded: true` zurück |
 | `master-prompt` | Ergänzt die globalen Anweisungen jedes Hosts um gemeinsame Arbeitsregeln. Eine davon verlangt, vor der Wahl eines KI-Modells am selben Tag Verfügbarkeit, kommerzielle Lizenz, Kosten und Spracheignung zu prüfen |
 | `parallel-orchestration` | Hilft, Arbeit auf mehrere Agenten zu verteilen |
 | `task-observer` | Macht aus wiederkehrenden Reibungen Verbesserungen an Skills |
@@ -215,6 +215,166 @@ dotskills eval-gate --base main --dry-run
   Zweifel wählt es alle aus.
 - `eval-gate` ist für die Arbeit an dotskills selbst gedacht. Es startet die Tests für Hooks, Skills, Karteikarte und
   CLI nur, wenn ein Commit diese Teile berührt.
+
+## dotskills hub
+
+Der Hub ist neu in v2.0.0, ebenso wie der Fallback von `jev`, der ohne API-Schlüssel auskommt. v2.0.0 ist abwärtskompatibel mit den
+Hooks, Skills und CLI-Abläufen von v1.x. Beim optionalen Plugin `jev` ändern sich bewusst zwei Dinge: Steht für eine Frage kein Backend bereit,
+endet es mit Exitcode 0 statt 3, und geheime Dateien wie `.env*` lehnt es mit Exitcode 2 ab. Mehr dazu im [Changelog](../../CHANGELOG.md).
+
+Mit `dotskills hub` arbeitest du zusammen mit deinen Agenten an Spezifikationen und Issues. Alle Daten liegen in einer
+lokalen SQLite-Datenbank im Projekt. Darauf greifen zwei Ansichten zu.
+
+- Im Browser kannst du Spezifikationen bearbeiten, Issues auf einem Board verfolgen und Artefakte in einer Galerie ansehen.
+- Jeder Agent bekommt ein Briefing zur laufenden Aufgabe, das in sein Tokenbudget passt.
+
+SQLite läuft im WAL-Modus und findet ähnliche Spezifikationen mit FTS5.
+Der Hub gehört zur Rust-Engine und braucht keine zusätzlichen Cargo-Abhängigkeiten. Bei einer Installation ohne Rust fehlt der Hub.
+
+### Erste Schritte
+
+Beschreibe die Regeln der Funktion in `nodes.json`.
+
+```json
+[
+  { "kind": "Requirement", "title": "Search notes", "body": "Return matches while offline" },
+  { "kind": "Invariant", "title": "Privacy", "body": "Never send note text to a server" }
+]
+```
+
+Lege die Spezifikation und ein Issue an, reserviere die Dateien und lies das Briefing.
+
+```sh
+dotskills hub init
+dotskills hub spec propose --title "Offline search" --north-star "Search works without a network" --nodes-json nodes.json
+dotskills hub spec approve SPEC-1
+dotskills hub issue create --spec SPEC-1 --title "Add the index" --goal "Index notes with FTS5" \
+  --owns "src/search/**" --verify-cmd "npm test" --assignee builder
+dotskills hub claim --issue HUB-1 --agent builder --owns "src/search/**"
+dotskills hub issue move HUB-1 --to InProgress
+dotskills hub brief --agent builder
+```
+
+Schließe das Issue mit den Nachweisen aus dem Review ab.
+
+```sh
+dotskills hub issue move HUB-1 --to R1Review
+dotskills hub brief HUB-1                      # prints the current brief_hash
+dotskills hub stamp --issue HUB-1 --stage R2Pass --sha <commit> --test-cmd "npm test" --test-summary "42 passed" \
+  --reviewer <reviewer-model> --author <author-model> --brief-hash <brief_hash>
+dotskills hub issue move HUB-1 --to R2Pass
+dotskills hub issue move HUB-1 --to Done       # also releases the claims
+```
+
+Starte den Server und öffne `http://127.0.0.1:4317/`.
+
+```sh
+dotskills hub serve --port 4317
+```
+
+Im aktuellen Verzeichnis liegt die Datenbank unter `.dotskills/hub.sqlite`. Artefakte landen in `.dotskills/hub-artifacts`.
+`init` ändert `.gitignore` nicht. Trage dort `.dotskills/hub.sqlite*` und `.dotskills/hub-artifacts/` ein, wenn du sie aus Commits ausschließen möchtest.
+Jeder Git-Worktree hat seine eigene Datenbank, sofern du weder `--root` noch `--db` angibst.
+
+### Befehle
+
+| Befehl | Zweck |
+|---|---|
+| `init` | Legt die Datenbank an |
+| `spec create` | Legt mit `--title` und `--north-star` eine leere Spezifikation an |
+| `spec propose` | Sucht nach ähnlichen Spezifikationen und widersprüchlichen Regeln, bevor der Hub die Spezifikation mit ihren Knoten anlegt |
+| `spec revise <id>` | Speichert eine neue Version. Erfordert `--note` und akzeptiert `--title`, `--north-star`, `--add-node` oder `--nodes-json` |
+| `spec conflicts` | Listet Konflikte auf. Filtere mit `--spec` und `--status open` oder `--status resolved` |
+| `spec resolve-conflict <id>` | Schließt einen Konflikt. Gib `--action supersede`, `keep-existing` oder `amend` an und ergänze mit `--note` eine Begründung. `amend` erfordert zusätzlich `--amended-text` und wird abgelehnt, wenn der neue Text der Regel weiterhin widerspricht |
+| `spec approve <id>` | Gibt eine Spezifikation frei, sofern keine Regelkonflikte mehr offen sind |
+| `spec add-node <id>` | Fügt mit `--kind`, `--title` und `--body` einen Knoten hinzu. `--immutable` schützt ihn vor Änderungen |
+| `spec list`, `spec show <id>` | Zeigen Spezifikationen an |
+| `issue create` | Erfordert `--title` und `--goal`. Akzeptiert auch `--spec`, `--parent`, `--priority`, `--assignee`, `--owns`, `--reads`, `--needs`, `--fails` und `--verify-cmd` |
+| `issue list`, `issue show <id>` | Zeigen Issues an. Bei `list` kannst du mit `--status` und `--spec` filtern |
+| `issue move <id> --to <status>` | Ändert den Status eines Issues, wenn der Übergang erlaubt ist und die Nachweise vorliegen |
+| `issue add-constraint <id>` | Fügt mit `--title` und `--body` eine dauerhafte Regel hinzu |
+| `claim` | Reserviert Pfade mit `--issue`, `--agent`, `--owns` und `--reads`. Mit `--release` gibst du sie wieder frei |
+| `event` | Schreibt mit `--agent`, `--kind` und `--summary` einen Eintrag ins Protokoll |
+| `checkpoint <issue-id> --auto` | Speichert den `HEAD` von Git und die Namen der Dateien mit Änderungen seit dem letzten Commit. Mit `--note` kannst du eine Notiz ergänzen |
+| `stamp` | Hinterlegt die Review-Nachweise für ein Issue |
+| `brief [<id>]` | Zeigt das Briefing zum angegebenen Issue, zum Issue des mit `--agent` gewählten Agenten oder zum dringendsten laufenden Issue an |
+| `artifact add`, `artifact list` | Speichern Dateien und listen sie auf. Unterstützt werden HTML, SVG, PNG, JPEG, WebP, JSON, Markdown und reiner Text. `add` erfordert `--file` und `--title` |
+| `import-linear --file <export.json>` | Importiert Projekte, Issues und Kommentare aus einem Linear-Export ohne Netzwerkzugriff |
+| `serve` | Startet den Webserver. Der Standardwert für `--port` ist 4317. Ist dieser Port belegt, nimmt der Server einen freien und gibt die Adresse aus. Ein mit `--port` gewählter Port muss frei sein |
+
+- `--owns`, `--reads`, `--needs` und `--fails` akzeptieren durch Kommas getrennte Listen.
+- `--nodes-json` und `--add-node` akzeptieren JSON oder den Pfad zu einer JSON-Datei.
+- Bis auf `brief` geben die Befehle JSON aus. Mit `--json` steht alles in einer Zeile. Bei einem Fehler schreibt der Befehl JSON mit dem Feld `code` auf stderr und endet mit Exitcode 1.
+- Ein Issue hat den Status `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done` oder `Canceled`.
+- `import-linear` ordnet Projekte über ihre Linear-ID und Issues über ihre Kennung zu. Ein erneuter Import aktualisiert, was sich im Export geändert hat, und überspringt den Rest. Mit `--verify` vergleicht der Befehl den Hub mit dem Export und speichert bei Abweichungen nichts.
+
+### Widersprüche zwischen Spezifikationen vermeiden
+
+`spec propose` vergleicht deinen Vorschlag mit den Spezifikationen im Hub, ohne ein Modell aufzurufen.
+
+- **`SIMILAR_FOUND`** listet bis zu fünf ähnliche Spezifikationen auf und legt keine neue an. Überarbeite eine davon oder wiederhole den Befehl mit `--force-new`.
+- **`CONFLICT_DETECTED`** bedeutet, dass der Vorschlag einer bestehenden Regel widerspricht. Der Hub speichert ihn als Entwurf. Erst wenn du den Konflikt gelöst hast, kannst du ihn freigeben.
+
+Der Hub vergleicht Schlüsselwörter und Ausdrücke wie „verboten“ und „erlaubt“. Er kennt Englisch, Koreanisch, Japanisch, vereinfachtes und
+traditionelles Chinesisch, Spanisch, Französisch und Deutsch. Für weitere Sprachen oder Begriffe aus deinem Team trägst du durch Kommas
+getrennte Wörter in `DOTSKILLS_HUB_FORBID_WORDS` und `DOTSKILLS_HUB_ALLOW_WORDS` ein oder nutzt die Listen `forbidWords` und `allowWords` in
+`hub.config.json`. Die Wörter aus beiden Quellen ergänzen den eingebauten Wortschatz.
+Prüfe das Ergebnis, denn der Hub kann Widersprüche übersehen oder harmlose Unterschiede als Konflikt melden.
+
+### Das Briefing nach der Kontextkomprimierung
+
+Wenn ein Agent seinen Kontext komprimiert, können in der Zusammenfassung Details zur Aufgabe fehlen. Der Hub erstellt
+das Briefing aus der Datenbank. In der ersten Zeile steht, dass bei Widersprüchen das Briefing Vorrang hat.
+
+```text
+[HUB-OVER-SUMMARY] Hub structured task overrides compacted summary on any conflict
+brief_hash: <64 hex digits>
+```
+
+- **Tokenbudget.** Es ergibt sich aus dem Kontextfenster des Modells mal einem Anteil von standardmäßig 2 %. Beides stellst du mit `--context-window` und `--budget-ratio` ein, oder du legst mit `--budget-tokens` eine genaue Zahl fest. Der Hub schätzt die Tokenzahl, indem er die Bytezahl durch 4 teilt. Zuerst lässt er die jüngsten Ereignisse und Artefakte weg. Ziel, reservierte Pfade, Einschränkungen, Invarianten und der letzte Checkpoint bleiben immer vollständig erhalten, auch über das Budget hinaus. `truncated` und `dropped_sections` zeigen, was fehlt. Mit `--strict-budget` bricht der Befehl stattdessen mit `budget_too_small` ab. Ist das Kontextfenster unbekannt, lässt das Briefing die jüngsten Aktivitäten weg und der Befehl gelingt trotzdem.
+- **Format.** Standard ist `--format compact`. Mit `--format json` bekommst du reines JSON.
+- **Veraltetes Briefing.** `brief_hash` ändert sich, sobald sich das Issue, seine Spezifikation, seine Regeln oder die mit `--owns` reservierten Pfade ändern. Übergib den Hash mit `--brief-hash` an `issue move` oder `stamp`. Hat sich die Aufgabe geändert, bricht der Befehl mit `STALE_BRIEF` ab und gibt den neuen Hash zurück.
+- **Automatisches Laden.** In Claude Code fügen die Hooks von `project-journal` das Briefing beim Sitzungsstart und nach der Komprimierung ein. `DOTSKILLS_AGENT` hat Vorrang vor dem Namen oder der ID des Agenten vom Host. Ohne Agentenangabe wählt der Hub das dringendste laufende Issue.
+- **Checkpoints.** Mit `dotskills hub checkpoint <issue-id> --auto` hältst du den Stand eines Issues fest. Unmittelbar vor der Komprimierung schreibt `PreCompact` automatisch einen Checkpoint zur aktuellen Aufgabe in die bestehende Tabelle `events`. Danach enthält das Briefing `[HUB-OVER-SUMMARY]` den letzten Checkpoint. Eine Zeile erinnert den Agenten daran, Entscheidungen und Regeländerungen festzuhalten, die bisher nur im Chat stehen.
+- **Aufwand.** Fehlt `.dotskills/hub.sqlite`, prüft jeder Hub-Hook nur einmal, ob die Datei existiert, und beendet sich ohne weiteren Prozess. `DOTSKILLS_SKIP_HOOKS=1` schaltet alle dotskills-Hooks ab, auch diese beiden.
+
+### Einstellungen
+
+Der Hub liest jeden Wert zuerst aus der Umgebungsvariable, dann aus `hub.config.json` neben der Datenbank und nimmt sonst den Standardwert.
+Ungültige Werte ignoriert er. Optionen auf der Befehlszeile haben Vorrang. Die letzten drei gelten nur für die Hooks.
+
+| Umgebungsvariable | `hub.config.json` | Standard |
+|---|---|---|
+| `DOTSKILLS_CONTEXT_WINDOW` | `contextWindow` | - |
+| `DOTSKILLS_HUB_BRIEF_RATIO` | `briefBudgetRatio` | 0.02 |
+| `DOTSKILLS_HUB_PORT` | `port` | 4317 |
+| `DOTSKILLS_HUB_SIMILAR_LIMIT` | `similarLimit` | 5 |
+| `DOTSKILLS_HUB_MIN_OVERLAP` | `minOverlap` | 0.5 |
+| `DOTSKILLS_HUB_FORBID_WORDS` | `forbidWords` | - |
+| `DOTSKILLS_HUB_ALLOW_WORDS` | `allowWords` | - |
+| `DOTSKILLS_HUB_BRIEF_STAMPS_LIMIT` | `briefStampsLimit` | 5 |
+| `DOTSKILLS_HUB_BRIEF_EVENTS_LIMIT` | `briefEventsLimit` | 8 |
+| `DOTSKILLS_HUB_BRIEF_ARTIFACTS_LIMIT` | `briefArtifactsLimit` | 5 |
+| `DOTSKILLS_HUB_CHECKPOINT_MAX_FILES` | `checkpointMaxFiles` | 50 |
+| `DOTSKILLS_HUB_BRIEF_TIMEOUT_MS` | - | 1800 |
+| `DOTSKILLS_HUB_CHECKPOINT_TIMEOUT_MS` | - | 5000 |
+| `DOTSKILLS_HUB_MAX_BUFFER` | - | 16777216 |
+
+### Welche Regeln der Hub durchsetzt
+
+- **Reservierungen.** Der Hub reserviert alle angeforderten Pfade oder keinen. Überschneidet sich ein `--owns`-Pfad mit einem Pfad, der für ein anderes Issue reserviert ist, meldet der Hub `claim_conflict`. Absolute Pfade und `..` sind unzulässig. Reservierungen koordinieren die Agenten im Hub, ohne Dateien auf dem Datenträger zu sperren.
+- **Nachweise.** Für `R2Pass` brauchst du einen erfolgreichen `R2Pass`-Eintrag mit Commit und Testbefehl. Das Review muss von jemand anderem stammen als dem angegebenen Autor. Für `Done` genügt dieser Eintrag oder ein erfolgreicher `DoneProof`-Eintrag. Der Hub prüft, ob die Nachweise vorliegen. Er führt die Tests nicht aus.
+- **Dauerhafte Regeln.** Regeln aus `issue add-constraint` und Knoten mit `--immutable` kannst du weder ändern noch löschen. Löst du einen Konflikt mit `supersede`, behält der Hub die alte Regel und markiert sie als ersetzt.
+- **Abhängigkeiten.** Der Hub lehnt eine `--needs`-Liste ab, wenn sie einen Zyklus erzeugen würde.
+
+### Sicherheit der Weboberfläche
+
+- Der Server lauscht nur auf `127.0.0.1`. `--host` akzeptiert keine andere Adresse. Anfragen mit einem fremden `Host`-Header weist der Server ab.
+- Es gibt keine Anmeldung. Jedes Programm auf deinem Rechner, das den Port erreicht, kann den Hub nutzen.
+- Jede Änderung erfordert den Header `X-Dotskills-Token`. Der Server erzeugt bei jedem Start ein neues Token und lehnt Anfragen mit fremdem `Origin` oder `Referer` ab.
+- Der Inhalt einer Anfrage darf höchstens 2 MiB groß sein, beim Hochladen eines Artefakts 20 MiB.
+- Eine Content Security Policy isoliert HTML- und SVG-Artefakte in einer Sandbox. Ihre Skripte können laufen, haben aber keinen Zugriff auf die Hub-Seite, ihr Token oder ihre API.
+- Der Server legt die Dateinamen der Artefakte fest und lehnt gespeicherte Pfade ab, die aus dem Artefaktverzeichnis herausführen.
 
 ## Architektur
 

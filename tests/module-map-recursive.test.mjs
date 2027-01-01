@@ -58,12 +58,12 @@ test("map links respect titles, references, code and ignored maps", t => {
   assert.doesNotMatch(result.stdout, /inline|fence|thirdparty/);
 });
 
-for (const status of [1, 2]) test("map engine guidance, exit " + status, t => {
+for (const command of ["map", "hub"]) for (const status of [1, 2]) test(command + " engine guidance, exit " + status, t => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "map-engine-"));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(cwd, "map"), "process.exit(2)");
+  fs.writeFileSync(path.join(cwd, command), "process.exit(2)");
   const env = { ...process.env, DOTSKILLS_ENGINE: status === 2 ? process.execPath : path.join(cwd, "missing") };
-  const result = spawnSync(process.execPath, [path.resolve("scripts/cli.mjs"), "map", "index"], { cwd, env, encoding: "utf8" });
+  const result = spawnSync(process.execPath, [path.resolve("scripts/cli.mjs"), command, "index"], { cwd, env, encoding: "utf8" });
   assert.equal(result.status, status);
   assert.match(result.stderr, /dotskills install/);
 });

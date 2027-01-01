@@ -238,14 +238,16 @@ test("backend matrix via check (no network)", async () => {
   for (const out of [r.stdout, r.stderr]) assert.ok(!out.includes(FAKE_OPENAI) && !out.includes(FAKE_TYPESAFE));
 });
 
-test("no key at all → exit 3 naming both keys, no request", async () => {
+test("no key at all → --strict 는 exit 3, 기본은 강등 응답(exit 0). 둘 다 두 키를 알려 주고 요청하지 않는다", async () => {
   const s = await fakeServer(() => decisionsOk([]));
   try {
-    const r = await runCli(["noul", "x", "--state", "s"], cleanEnv({ DECISIONS_BASE_URL: s.url, TYPESAFE_ENDPOINT: s.url }));
-    assert.equal(r.status, 3);
-    assert.equal(r.json.ok, false);
-    assert.match(r.json.error, /TYPESAFE_API_KEY/);
-    assert.match(r.json.error, /OPENAI_API_KEY/);
+    for (const [more, status] of [[["--strict"], 3], [[], 0]]) {
+      const r = await runCli(["noul", "x", "--state", "s", ...more], cleanEnv({ DECISIONS_BASE_URL: s.url, TYPESAFE_ENDPOINT: s.url }));
+      assert.equal(r.status, status);
+      assert.equal(r.json.ok, false);
+      assert.match(r.json.error, /TYPESAFE_API_KEY/);
+      assert.match(r.json.error, /OPENAI_API_KEY/);
+    }
     assert.equal(s.reqs.length, 0);
   } finally { await s.close(); }
 });
@@ -262,7 +264,7 @@ test("both keys → Jev path (unchanged request), Decisions server untouched; JE
     assert.deepEqual(jev.reqs[0].body, { state: "s", model: "jev-latest", questions: { q: { type: "noul", instructions: "x" } } });
     assert.equal(jev.reqs[0].headers.authorization, `Bearer ${FAKE_TYPESAFE}`);
     assert.deepEqual(r.json, { ok: true, answers: { q: { noul: 0.3, confidence: 0.9 } }, usage: { input_tokens: 5, output_tokens: 21 },
-      model: "jev-latest", ms: r.json.ms, backend: "jev" });
+      model: "jev-latest", ms: r.json.ms, backend: "jev", confidence_source: "calibrated" });
 
     const r2 = await runCli(["noul", "x", "--state", "s"], { ...both, JEV_BACKEND: "decisions" });
     assert.equal(r2.status, 0, r2.stdout);

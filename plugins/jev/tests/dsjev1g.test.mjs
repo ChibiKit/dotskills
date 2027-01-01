@@ -1,6 +1,7 @@
 // node --test plugins/jev/tests/dsjev1g.test.mjs
 // dsjev1g: 외부 검사자가 재현한 결함 다섯 중 jev 쪽 넷(판정 기록과 실제 동작의 일치, 판정 재사용 캐시, --retries 준수, Rust 작업 요약).
 // 네트워크를 쓰지 않는다. 127.0.0.1 가짜 서버(429·고정 noul)만 쓰고 자식 환경에서 진짜 키를 지운다.
+import "./support/isolate.mjs";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";

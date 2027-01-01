@@ -24,6 +24,7 @@ process.on("uncaughtException", () => {
 });
 
 const quiet = () => { process.stdout.write(JSON.stringify({ suppressOutput: true })); process.exit(0); };
+if (process.env.DOTSKILLS_SKIP_HOOKS === "1") quiet();
 
 // stdin 은 스트림으로 읽는다. `readFileSync(0)` 은 Claude Code 에서는 되지만 Codex 에서
 // 훅이 조용히 아무것도 안 하는 원인이었다 — 호스트마다 자식 프로세스에 stdin 을 물리는

@@ -44,8 +44,8 @@ const read = dir => fs.readFileSync(path.join(dir, "CHECKLIST.md"), "utf8");
 // 회사 PC 의 진짜 키가 시험에서 실제 호출을 일으키지 않게 두 백엔드의 키·주소를 모두 지운다.
 const noKeyEnv = () => {
   const env = { ...process.env };
-  for (const k of ["TYPESAFE_API_KEY", "TYPESAFE_ENDPOINT", "OPENAI_API_KEY", "DECISIONS_BASE_URL", "OPENAI_BASE_URL", "JEV_BACKEND"]) delete env[k];
-  return env;
+  for (const k of ["TYPESAFE_API_KEY", "TYPESAFE_ENDPOINT", "OPENAI_API_KEY", "DECISIONS_BASE_URL", "OPENAI_BASE_URL", "JEV_BACKEND", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY", "JEV_COMPAT_API_KEY"]) delete env[k];
+  return { ...env, JEV_NO_CLI_FALLBACK: "1" };
 };
 const run = (dir, args, env = {}) => spawnSync(process.execPath, [journal, "checklist", ...args],
   { cwd: dir, encoding: "utf8", env: { ...noKeyEnv(), ...env } });

@@ -1,24 +1,14 @@
 /** tier — 명세의 선언·변경 경로·모델 답 순서로 작업 등급을 정한다. */
-import { hasKey, redactKeys, validConfidence } from "./backend.mjs";
+import { confidenceSource, hasKey, noKeyMessage, redactKeys, validConfidence } from "./backend.mjs";
 import { askDecisions } from "./decisions.mjs";
 import { ask } from "./providers.mjs";
+import { conservativeTier, criticalByPath, criticalEvidence, declaredTier, deterministicTier } from "./tier-rules.mjs";
 import { TIER_DEFAULT, TIER_MIN_CONF, tierMinConfidence, TIERS } from "./tiers.mjs";
 
-export function declaredTier(spec) {
-  if (typeof spec !== "string") return null;
-  let fence = null;
-  for (const line of spec.replace(/^\uFEFF/, "").split(/\r?\n/)) {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/);
-    if (fence) {
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && /^\s*$/.test(line.slice(marker[0].length))) fence = null;
-      continue;
-    }
-    if (marker && (marker[1][0] !== "`" || !line.slice(marker[0].length).includes("`"))) { fence = marker[1]; continue; }
-    const match = line.match(/^tier:[ \t]*(light|standard|heavy|critical|security-audit)[ \t]*$/i);
-    if (match) return match[1].toLowerCase();
-  }
-  return null;
-}
+export { criticalByPath, declaredTier } from "./tier-rules.mjs";
+
+/** 두 등급 가운데 높은 쪽. */
+const maxTier = (a, b) => (TIERS.indexOf(a) >= TIERS.indexOf(b) ? a : b);
 
 // Jev 는 주로 영어로 학습했다. 명세가 한국어여도 질문과 선택지는 영어로 쓴다.
 export const TIER_CRITERIA = Object.freeze({
@@ -27,22 +17,6 @@ export const TIER_CRITERIA = Object.freeze({
   heavy: "Complex work involving multiple modules or concurrency.",
   critical: "High-risk work involving money, security, or data migration.",
 });
-
-const CRITICAL_PATH_WORDS = new Set([
-  "billing", "billings", "payment", "payments", "wallet", "wallets", "credit", "credits",
-  "auth", "oauth", "security", "secret", "secrets", "token", "tokens",
-  "migration", "migrations", "deploy", "deployment", "deployments",
-]);
-
-export function criticalByPath(files) {
-  return Array.isArray(files) && files.some(file => {
-    if (typeof file !== "string") return false;
-    const parts = file.toLowerCase().split(/[\\/]/);
-    const last = parts.length - 1;
-    parts[last] = parts[last].replace(/\.[^.]*$/, "");
-    return parts.some(part => part.split(/[_\.\d-]+/).some(word => CRITICAL_PATH_WORDS.has(word)));
-  });
-}
 
 function tierProbabilities(probabilities) {
   if (probabilities == null || typeof probabilities !== "object") return null;
@@ -89,9 +63,12 @@ function tierAnswer(response) {
   return { answer };
 }
 
-/** 명세의 선언과 변경 경로를 확인한 뒤 필요한 경우 모델에 등급을 묻는다. */
+/**
+ * 명세의 선언과 변경 경로를 확인한 뒤 필요한 경우 모델에 등급을 묻는다.
+ * degrade 면 답할 백엔드가 없을 때 던지지 않고 규칙만으로 정한 강등 결과를 준다. 기본은 전처럼 던진다.
+ */
 export async function tier(spec, callOpts = {}) {
-  const { files, extra, size, securityAudit, ...requestOpts } = callOpts;
+  const { files, extra, size, securityAudit, degrade = false, strict = false, ...requestOpts } = callOpts;
   const hasFiles = Array.isArray(files);
   const hasExtra = typeof extra === "string";
   const askSize = size === true;
@@ -102,7 +79,8 @@ export async function tier(spec, callOpts = {}) {
   if (declared) return { ...defaults, tier: declared, source: "declared" };
   if (optionMode && criticalByPath(files)) return { ...defaults, tier: "critical", source: "path-rule" };
   if (!hasKey()) {
-    throw new Error("난이도 판정 실패(API 키 없음): 난이도 조사 조건을 확인하거나 명세에 'tier: <light|standard|heavy|critical>' 를 직접 선언하십시오.");
+    if (degrade) return { ...defaults, ...deterministicTier(spec, { files, reason: "no-backend", error: noKeyMessage() }) };
+    throw new Error("난이도 판정 실패(쓸 백엔드 없음): 난이도 조사 조건을 확인하거나 명세에 'tier: <light|standard|heavy|critical>' 를 직접 선언하십시오.");
   }
 
   const questions = {
@@ -120,7 +98,10 @@ export async function tier(spec, callOpts = {}) {
     };
   }
 
-  const first = await ask({ ...requestOpts, state: spec, questions });
+  const first = await ask({ ...requestOpts, state: spec, questions }, { strict });
+  if (first.degraded && degrade) {
+    return { ...defaults, ...deterministicTier(spec, { files, reason: first.fallback_reason, error: first.error, attempts: first.attempts }) };
+  }
   const { answer: original, error, formatError } = tierAnswer(first);
   const fb = first.fallback ? { fallback: first.fallback, notice: first.notice } : {};
   if (error) {
@@ -134,7 +115,7 @@ export async function tier(spec, callOpts = {}) {
     const reAskOpts = { ...requestOpts, state: `${spec}\n\n${extra}`, questions, retries: 0 };
     const second = first.backend === "decisions"
       ? await askDecisions(reAskOpts)
-      : await ask(reAskOpts, { allowCreditFallback: false });
+      : await ask(reAskOpts, { allowCreditFallback: false, strict });
     const { answer: candidate, error: reAskError } = tierAnswer(second);
     reAsk = { reAsked: true, firstConfidence: original.confidence };
     if (reAskError) {
@@ -152,17 +133,29 @@ export async function tier(spec, callOpts = {}) {
   }
   const score = askSize ? selected.answers?.size?.score : null;
   const threshold = tierMinConfidence();
-  const limited = !useDefault && hasFiles && answer.choice === "critical";
+  // 보정되지 않은 답은 critical 을 낮추는 두 규칙(limited·capped)을 쓰지 않고 위로만 고친다.
+  const trust = confidenceSource(selected.backend), calibrated = trust === "calibrated";
+  // 재질문의 답도 스스로 적은 신뢰도라, 아무리 확신해도 첫 답의 등급 아래로 내리지 못한다.
+  const floor = calibrated ? answer.choice : maxTier(original.choice, answer.choice);
+  const safe = calibrated ? null : conservativeTier(floor, { confidence: answer.confidence, threshold, evidence: criticalEvidence(spec, files) });
+  const raised = safe?.raised ?? (floor !== answer.choice ? "first-answer" : null);
+  const cleanupWarning = first.cleanupWarning ?? selected.cleanupWarning;
+  const limited = calibrated && !useDefault && hasFiles && answer.choice === "critical";
   const criticalThreshold = optionMode ? TIER_MIN_CONF : threshold;
-  const capped = !useDefault && !hasFiles && answer.choice === "critical" && answer.confidence < criticalThreshold;
+  const capped = calibrated && !useDefault && !hasFiles && answer.choice === "critical" && answer.confidence < criticalThreshold;
   const lowConfidence = answer.confidence < threshold;
   return {
     ...defaults, ...reAsk, ...fb,
-    tier: useDefault ? TIER_DEFAULT : limited || capped ? "heavy" : answer.choice,
-    source: "jev",
+    tier: safe ? safe.tier : useDefault ? TIER_DEFAULT : limited || capped ? "heavy" : answer.choice,
+    source: calibrated ? "jev" : trust,
     backend: selected.backend,
     jevTier: original.choice,
     confidence: answer.confidence,
+    confidence_source: trust,
+    ...(raised ? { raised } : {}),
+    ...(selected.cli ? { cli: selected.cli } : {}),
+    ...(selected.cached ? { cached: true } : {}),
+    ...(cleanupWarning ? { cleanupWarning } : {}),
     probabilities: tierProbabilities(answer.probabilities),
     size: Number.isInteger(score) && score >= 0 && score <= 3 ? score : null,
     usage: selected.usage,

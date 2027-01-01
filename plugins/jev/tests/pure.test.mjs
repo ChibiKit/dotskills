@@ -1,5 +1,6 @@
 // node --test plugins/jev/tests/pure.test.mjs
 // 분리한 모듈의 순수 함수를 프로세스를 띄우지 않고 바로 본다. 모듈 크기 상한과 공개 이름도 여기서 지킨다.
+import "./support/isolate.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

@@ -57,7 +57,7 @@ test("tier on the Decisions backend keeps TIER_MAP semantics", async () => {
     assert.equal(verylow.json.source, "jev");
 
     // 키가 없으면 무음 폴백 대신 오류 중단
-    const none = await runCli(["tier", "--state", "x"], cleanEnv());
+    const none = await runCli(["tier", "--state", "x", "--strict"], cleanEnv());
     assert.equal(none.status, 1);
     assert.match(none.stderr, /난이도 판정 실패/);
   } finally { await s.close(); }

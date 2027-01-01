@@ -1,6 +1,7 @@
 // node --test plugins/jev/tests/reorg_jevfix_a.test.mjs
 // reorg-jevfix-a: 등급 판정(tier)의 되묻기·경로 규칙·크기 질문·기록 필드·SKILL.md 일치. 규칙은 spec.md 지킬 약속 표 한 곳에만 있다.
 // 네트워크를 쓰지 않는다. 127.0.0.1 가짜 Decisions 서버만 쓰고 진짜 키는 지운다.
+import "./support/isolate.mjs";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";

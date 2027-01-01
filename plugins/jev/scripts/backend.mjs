@@ -1,9 +1,20 @@
-/** backend — 어느 판단 백엔드(Jev·OpenAI Decisions)를 쓸지 환경변수로 정하고, 밖으로 나가는 글에서 비밀을 가린다. */
+/** backend — 다섯 단계 가운데 어느 판단 백엔드를 쓸지 환경변수와 설치된 CLI 로 정한다. */
+import { availableClis, cliDisabled, pinnedCli } from "./cli-adapters.mjs";
+import { llmKeyName, llmReady, llmTarget } from "./llm-api.mjs";
 import { resolveCachedModel } from "./model-resolver.mjs";
+
+export { mask, redactKeys, validConfidence } from "./llm-text.mjs";
 
 // ---- 백엔드 선택 -------------------------------------------------------------
 // 환경변수는 부를 때마다 읽는다. 같은 프로세스에서 시험이 환경을 바꿔도 따라간다.
-export const BACKENDS = ["jev", "decisions"];
+/** 보정된 신뢰도를 주는 1·2순위. */
+export const CALIBRATED_BACKENDS = ["jev", "decisions"];
+/** 그 백엔드의 신뢰도가 어디서 왔는지. "calibrated" 가 아니면 모델이 스스로 적은 값이라 안전 판정을 낮추는 근거로 쓰지 않는다. */
+export const confidenceSource = b => (CALIBRATED_BACKENDS.includes(b) ? "calibrated" : LLM_BACKENDS.includes(b) ? "llm-self" : b === "cli" ? "cli-self" : "degraded");
+/** 3순위. 앞의 것부터 쓴다. */
+export const LLM_BACKENDS = ["anthropic", "gemini", "xai", "openai-compatible"];
+/** JEV_BACKEND 로 강제할 수 있는 이름. cli 안에서 하나만 쓰려면 JEV_CLI 로 정한다. */
+export const BACKENDS = [...CALIBRATED_BACKENDS, ...LLM_BACKENDS, "cli"];
 export const DECISIONS_MODEL_FAMILY = "luna";
 export const DECISIONS_MAX_QUESTIONS = 400;
 
@@ -12,15 +23,18 @@ export function forcedBackend() {
   return v || null;
 }
 
-/** 쓸 백엔드. "jev" | "decisions" | null(쓸 수 있는 키가 없거나 JEV_BACKEND 값이 틀림). */
+const READY = {
+  jev: () => Boolean(process.env.TYPESAFE_API_KEY),
+  decisions: () => Boolean(process.env.OPENAI_API_KEY),
+  ...Object.fromEntries(LLM_BACKENDS.map(id => [id, () => llmReady(id)])),
+  cli: () => availableClis().length > 0,
+};
+
+/** 쓸 백엔드. BACKENDS 의 하나이거나 null(쓸 수 있는 키도 CLI 도 없거나, 강제한 것이 없거나, JEV_BACKEND 값이 틀림). */
 export function backend() {
   const f = forcedBackend();
-  if (f === "jev") return process.env.TYPESAFE_API_KEY ? "jev" : null;
-  if (f === "decisions") return process.env.OPENAI_API_KEY ? "decisions" : null;
-  if (f) return null;
-  if (process.env.TYPESAFE_API_KEY) return "jev";
-  if (process.env.OPENAI_API_KEY) return "decisions";
-  return null;
+  if (f) return BACKENDS.includes(f) && READY[f]() ? f : null;
+  return BACKENDS.find(id => READY[id]()) ?? null;
 }
 
 export function hasKey() {
@@ -30,10 +44,13 @@ export function hasKey() {
 /** backend() 가 null 일 때의 이유. 키 값은 넣지 않는다. */
 export function noKeyMessage() {
   const f = forcedBackend();
-  if (f && !BACKENDS.includes(f)) return `JEV_BACKEND 값이 틀렸다: '${f}' (jev | decisions)`;
+  if (f && !BACKENDS.includes(f)) return `JEV_BACKEND 값이 틀렸다: '${f}' (${BACKENDS.join(" | ")})`;
   if (f === "jev") return "JEV_BACKEND=jev 인데 TYPESAFE_API_KEY 가 없다";
   if (f === "decisions") return "JEV_BACKEND=decisions 인데 OPENAI_API_KEY 가 없다";
-  return "키가 없다: TYPESAFE_API_KEY(Jev) 와 OPENAI_API_KEY(OpenAI Decisions) 둘 다 없다";
+  const cli = cliDisabled() ? "JEV_NO_CLI_FALLBACK=1 이라 CLI 를 쓰지 않는다" : `쓸 수 있는 CLI(${pinnedCli() || "claude·codex·gemini·opencode·grok"})가 없다`;
+  if (f === "cli") return `JEV_BACKEND=cli 인데 ${cli}`;
+  if (f) return `JEV_BACKEND=${f} 인데 ${llmKeyName(f)} 등 필요한 환경변수가 없다`;
+  return `키가 없다: TYPESAFE_API_KEY(Jev)·OPENAI_API_KEY(OpenAI Decisions)·${LLM_BACKENDS.map(llmKeyName).join("·")} 가 모두 없고, ${cli}`;
 }
 
 export const jevEndpoint = () => process.env.TYPESAFE_ENDPOINT || "https://api.typesafe.ai/v1/systemone";
@@ -52,24 +69,7 @@ export function decisionsModel() {
 export function describe() {
   const b = backend();
   if (b === "decisions") return { backend: b, model: decisionsModel(), endpoint: decisionsEndpoint() };
+  if (LLM_BACKENDS.includes(b)) return llmTarget(b);
+  if (b === "cli") { const [{ name, model }] = availableClis(); return { backend: b, cli: name, model, endpoint: `cli:${name}` }; }
   return { backend: b, model: jevModel(), endpoint: jevEndpoint() };
-}
-
-/** 흔한 비밀 형식을 가린다. 키=값 대입, 알려진 토큰 접두사, PEM 블록. */
-export function mask(text) {
-  return String(text)
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[가림:PRIVATE KEY]")
-    .replace(/\b(sk|pk|rk|ghp|gho|ghs|xox[abps]|AKIA)[-_A-Za-z0-9]{12,}/g, "[가림:토큰]")
-    .replace(/((?:api[_-]?key|secret|token|passw(?:or)?d|private[_-]?key|access[_-]?key)["']?\s*[:=]\s*)(["']?)[^\s"',;]{6,}\2/gi,
-      "$1$2[가림]$2");
-}
-
-export function redactKeys(s) {
-  let out = String(s);
-  for (const k of [process.env.TYPESAFE_API_KEY, process.env.OPENAI_API_KEY]) if (k) out = out.split(k).join("[가림:키]");
-  return mask(out);
-}
-
-export function validConfidence(c) {
-  return typeof c === "number" && Number.isFinite(c) && c >= 0 && c <= 1;
 }

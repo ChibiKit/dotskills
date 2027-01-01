@@ -159,7 +159,7 @@ export function evaluatePreTool(inp, opts = {}) {
   return formatDecision(call.host, "allow", "");
 }
 
-if (isMain) {
+if (isMain && process.env.DOTSKILLS_SKIP_HOOKS !== "1") {
   const exitQuiet = () => process.exit(0);
   process.on("uncaughtException", exitQuiet);
   let raw = "";

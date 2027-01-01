@@ -52,6 +52,7 @@ export function runTests(plan, { quiet = false } = {}) {
   try {
     const env = hostlessEnv();
     delete env.NODE_TEST_CONTEXT;
+    env.JEV_NO_CLI_FALLBACK = "1"; // 시험이 이 PC 에 로그인된 CLI 로 실제 모델을 부르지 않게 한다
     if (process.platform === "win32") {
       // 일반 객체에는 Temp와 TEMP가 공존하지만 윈도우 자식은 하나만 받는다.
       for (const key of Object.keys(env)) {

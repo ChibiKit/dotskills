@@ -1,4 +1,5 @@
 /** tier-guard 시험들이 함께 쓰는 환경·가짜 서버·도우미. */
+import "./isolate.mjs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";

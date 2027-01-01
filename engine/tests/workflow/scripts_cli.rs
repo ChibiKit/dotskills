@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 /// 엔진이 스스로 처리해 넘기지 않는 스크립트 명령.
-const NATIVE: [&str; 1] = ["map"];
+const NATIVE: [&str; 2] = ["map", "hub"];
 
 struct Home(tempfile::TempDir);
 

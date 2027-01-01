@@ -1,6 +1,7 @@
 /** review-tier — 검수 요청 하나에 쓸 검수 모델과 승인 뒤 확인 판정을 정한다. 규칙·요청 읽기·상태 저장은 옆 파일에 있다. */
 import path from "node:path";
-import { ask, describe, hasKey } from "./providers.mjs";
+import { confidenceSource } from "./backend.mjs";
+import { ask, describe, forcedBackend, hasKey, noKeyMessage } from "./providers.mjs";
 import { reviewerCommand, resolveReviewModel } from "./review-models.mjs";
 import { extractCommitRange, extractReviewSignals, gitChangedFiles, parseReviewRequest } from "./review-request.mjs";
 import { loadReviewConfig, rulesOn, safetyByPaths, STRONG_BODY_RULES } from "./review-safety.mjs";
@@ -17,11 +18,14 @@ export { validNoulAnswer } from "./review-store.mjs";
  * 검수 모델을 정한다. 규칙 표와 경로 표가 먼저이고(기계로 가릴 수 있는 것은 모델에 묻지 않는다), 안 걸린 요청만 Jev 에게
  * noul(안전 경계인가) 로 한 번 묻는다. 모델 답은 믿지 않는 입력이라 0~1 유한수가 아니면 답 형식 오류(source fallback)다.
  * 키가 없거나 호출이 실패하거나 확신이 낮으면(0.7 미만) 안전 경계가 아닌 것으로 두고 source·note 에 그렇게 적는다.
+ * 보정되지 않은 답(llm-self·cli-self)은 올리는 데만 쓴다: 0.3 을 넘거나 스스로 적은 확신이 0.7 미만이면 안전 경계로 올리고, 낮은 값이어도
+ * 일반 낱말에 걸린 애매함을 지우지 않는다. 답할 백엔드가 없으면 규칙 표만 쓰고 degraded 로 알린다.
+ * strict 이거나 JEV_BACKEND 로 강제했는데 물어야 할 때 답을 못 받으면 던진다.
  * 첫 검수는 항상 high 이고, 안전 경계 과제는 승인 뒤 xhigh 확인 판정이 필요하다.
  * afterApprove 가 true 면 "high 가 APPROVE 했다" 뒤의 단계를 답한다: 안전 경계면 xhigh, 아니면 확인 불필요(model null).
  * @returns {Promise<object>}
  */
-export async function reviewTier(requestText, { taskId, afterApprove = false, securityAudit = false, useJev = true, useCache = true, usePlan = true, callOpts = {}, root } = {}) {
+export async function reviewTier(requestText, { taskId, afterApprove = false, securityAudit = false, useJev = true, useCache = true, usePlan = true, strict = false, callOpts = {}, root } = {}) {
   const req = parseReviewRequest(requestText);
   const id = taskId || req.taskId;
   if (securityAudit) {
@@ -77,24 +81,39 @@ export async function reviewTier(requestText, { taskId, afterApprove = false, se
   const notes = [];
   if (config.error) notes.push(`프로젝트 설정을 못 읽어 어긋난 칸·항목은 기본으로 쓰고 나머지는 지킴(${config.error})`);
   if (gitInfo && !gitInfo.ok) notes.push(`커밋 범위를 git 으로 확인하지 못해 요청서 글의 경로만 씀(${gitInfo.reason})`);
-  let notice, jevBand = false, jevCached = false;
+  let notice, jevBand = false, jevCached = false, trust = null;
+  const failClosed = strict || Boolean(forcedBackend());
+  if (!safety && useJev && !hasKey()) {
+    if (failClosed) throw new Error(`검수 등급 판정 실패: ${noKeyMessage()}`);
+    trust = { degraded: true, confidence_source: "degraded", fallback_reason: "no-backend" };
+  }
   if (!safety && useJev && hasKey()) {
     const brief = structured
       ? `task: ${req.title.slice(0, 200)}\nchecks requested ([A] lines):\n${aLines.join("\n").slice(0, 1500)}\nchanged paths: ${paths.slice(0, 40).join(", ")}`
       : `task: ${req.title.slice(0, 200)}\n${req.body.slice(0, 4000)}`;
-    const cacheOn = useCache && String(process.env.JEV_CACHE ?? "").trim() !== "0";
+    // 보정되지 않은 답은 ask() 의 캐시가 출처와 함께 맡는다. 여기 캐시에는 확률만 남아 출처를 잃는다.
+    const cacheOn = useCache && confidenceSource(describe().backend) === "calibrated" && String(process.env.JEV_CACHE ?? "").trim() !== "0";
     const reqKey = sha([normRequest(requestText)]);
     const cached = cacheOn ? readReviewCache(brief, reqKey) : null;
     let r, a;
-    if (cached !== null) { r = { ok: true }; a = { noul: cached }; jevCached = true; }
+    if (cached !== null) { r = { ok: true, backend: describe().backend }; trust = { confidence_source: "calibrated" }; a = { noul: cached }; jevCached = true; }
     else {
-      r = await ask({ ...callOpts, state: brief, questions: { safety: { type: "noul", instructions: SAFETY_QUESTION } } });
+      r = await ask({ ...callOpts, useCache, state: brief, questions: { safety: { type: "noul", instructions: SAFETY_QUESTION } } }, { strict });
+      if (!r.ok && failClosed) throw new Error(`검수 등급 판정 실패: ${r.error}`);
+      if (r.degraded) trust = { degraded: true, confidence_source: "degraded", fallback_reason: r.fallback_reason };
+      else if (r.ok) trust = { confidence_source: r.confidence_source, ...(r.cleanupWarning ? { cleanupWarning: r.cleanupWarning } : {}) };
       if (r.notice) notice = r.notice;
       a = r.ok ? r.answers?.safety : null;
       // 저장은 설정한 백엔드가 직접 답한 유효한 답만: 크레딧 부족으로 Decisions 가 대신한 답·형식 오류 답은 저장하지 않는다.
       if (cacheOn && r.ok && !r.fallback && r.backend === describe().backend && validNoulAnswer(a)) writeReviewCache(brief, reqKey, a);
     }
-    if (validNoulAnswer(a)) {
+    if (validNoulAnswer(a) && confidenceSource(r.backend) !== "calibrated") {
+      source = trust.confidence_source;
+      if (a.noul > 0.3 || a.confidence < 0.7) {
+        safety = true; matched = ["jev-noul"]; basis = "jev";
+        notes.push(`보정되지 않은 판단(${source}, noul=${a.noul}, confidence=${a.confidence})이 명확히 낮지 않아 안전 경계로 올림`);
+      }
+    } else if (validNoulAnswer(a)) {
       // 참일 확률 0.7 이상만 안전 경계로 올린다. 0.3~0.7 은 애매해 올리지 않고 사실을 적는다.
       if (a.noul >= 0.7) { safety = true; source = "jev"; matched = ["jev-noul"]; basis = "jev"; }
       else { source = "jev"; if (a.noul > 0.3) jevBand = true; }   // 0.3~0.7 애매 구간(아래에서 ambiguous 정책으로 처리)
@@ -125,7 +144,7 @@ export async function reviewTier(requestText, { taskId, afterApprove = false, se
     }
   }
   const high = resolveReviewModel("high"), xhigh = resolveReviewModel("xhigh");
-  const base = { taskId: id, safety, source, basis, matched, pathsSource: gitInfo && gitInfo.ok ? "git" : "text", ...(gitInfo && gitInfo.ok ? { changedFiles: gitInfo.files.length } : {}), ...(isAmbiguous ? { ambiguous: true } : {}), ...(jevCached ? { jevCached: true } : {}), ...(weak.length ? { weak } : {}), ...(notes.length ? { note: notes.join("; ") } : {}), ...(notice ? { notice } : {}) };
+  const base = { taskId: id, safety, source, basis, matched, pathsSource: gitInfo && gitInfo.ok ? "git" : "text", ...(gitInfo && gitInfo.ok ? { changedFiles: gitInfo.files.length } : {}), ...(isAmbiguous ? { ambiguous: true } : {}), ...(jevCached ? { jevCached: true } : {}), ...trust, ...(weak.length ? { weak } : {}), ...(notes.length ? { note: notes.join("; ") } : {}), ...(notice ? { notice } : {}) };
   // 판정 이유(reason)·확인 계획(confirmOnApprove·confirmModel)·실행 계획(plan)은 이 한 곳에서 같은 safety 로 만든다 — 서로 어긋날 수 없다.
   if (usePlan && safety && !afterApprove && !inherited) writeReviewPlan(planKey, { safety: true, matched, source, basis });
   const why = isAmbiguous ? "애매(일반 낱말만 걸렸고 Jev 판단이 명확하지 않음) — 기본 " + high + " 로만 검수" : `안전 경계 아님 — 기본 ${high} 로 검수`;

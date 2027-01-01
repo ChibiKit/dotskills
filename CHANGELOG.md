@@ -3,6 +3,54 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## [2.0.0] - 2027-01-01
+
+**v2.0.0 is backward-compatible with v1.x hooks, skills, and CLI workflows.** Two behaviors of the optional `jev` plugin change on
+purpose: a question with no backend available exits with code 0 instead of 3, and secret files such as `.env*` are refused with exit
+code 2. See Changed for details.
+
+### Added
+
+**dotskills hub**
+- Keep specs, issues, file claims, review evidence and artifacts in one local SQLite database with `dotskills hub`. It uses WAL mode and FTS5, is part of the Rust engine and adds no Cargo dependency. `dotskills hub init` creates `.dotskills/hub.sqlite` in the project.
+- Write specs as typed nodes: `Goal`, `Requirement`, `Invariant`, `AcceptanceCheck`, `NonGoal`, `Constraint` and `Decision`. Each revision needs a note and stores a full snapshot.
+- Find similar specs and contradicting rules offline with `hub spec propose`. A similar spec returns `SIMILAR_FOUND` and creates nothing unless you pass `--force-new`. A contradiction returns `CONFLICT_DETECTED` and keeps the proposal as a draft. Rules can be written in English, Korean, Japanese, Simplified or Traditional Chinese, Spanish, French or German. Add words for other languages or your own terms with `DOTSKILLS_HUB_FORBID_WORDS` and `DOTSKILLS_HUB_ALLOW_WORDS`, or in `hub.config.json`.
+- Refuse to approve a spec while it has an open rule conflict. `hub spec resolve-conflict` closes one with `supersede`, `keep-existing` or `amend`, and needs a note. `amend` rewrites the proposal with `--amended-text` and is refused if the new text still contradicts the rule. A replaced rule names what replaced it in `supersededBy`.
+- Claim files for an issue with `hub claim`. A request gets all of its paths or none. An `--owns` path that overlaps one owned for another issue is refused with `claim_conflict`.
+- Require evidence to finish an issue. `R2Pass` needs a passing `R2Pass` stamp with a commit, a test command and a reviewer that is not the named author. `Done` needs that stamp or a passing `DoneProof` stamp.
+- Record a failure as a permanent rule with `hub issue add-constraint`. Immutable nodes cannot be edited or deleted.
+- Reject dependency cycles between issues.
+- Give an agent its current task with `hub brief`. The token budget is the context window multiplied by a ratio, 2% by default, or the number in `--budget-tokens`. The goal, owned paths, constraints, invariants and latest checkpoint are never dropped. If they exceed the budget, the brief says `truncated: true`. With `--strict-budget`, the command fails instead.
+- Detect outdated instructions. Pass the `brief_hash` of a brief to `hub issue move` or `hub stamp` with `--brief-hash`, and the command fails with `STALE_BRIEF` if the task has changed since.
+- Restore the brief in Claude Code at session start and after context compaction, ahead of the journal. Projects without a hub database start no extra process for it.
+- Save a checkpoint in `events` with `dotskills hub checkpoint <issue-id> --auto` or automatically at `PreCompact`. After compaction, the brief restores the latest checkpoint and reminds the agent to record decisions made in chat.
+- Import a Linear export file with `hub import-linear`. Projects are matched by Linear ID, so two projects with the same name stay separate. Repeated imports update what changed in the export and skip the rest. With `--verify`, any difference from the export cancels the whole import.
+- Open the hub in a browser with `hub serve`. It has a spec editor, a board with live activity and an artifact gallery, and the page loads nothing from outside your machine. If the default port is in use, it opens a free one and prints the address.
+- Change the default port, limits, thresholds and hook timeouts with environment variables. `hub.config.json` next to the database also works for all but the hook limits.
+- Protect the local server. It listens on `127.0.0.1` only and checks the `Host` header of every request. Each change needs a token that is new on every start, and a foreign `Origin` or `Referer` is refused. Request bodies are limited to 2 MiB, or 20 MiB for an artifact upload.
+- Serve HTML and SVG artifacts with a sandboxing Content Security Policy, so their scripts cannot reach the hub.
+
+**jev**
+- Use the optional `jev` plugin without a TypeSafe or OpenAI key. It picks the first backend available: TypeSafe Jev, OpenAI Decisions, a small model from Anthropic, Gemini, xAI or an OpenAI-compatible server, then an installed Claude, Codex, Gemini, OpenCode or Grok CLI that you are logged in to.
+- Return a degraded result when no backend can answer, instead of inventing one. `tier` still marks work as `critical` when its paths or keywords match the built-in rules.
+- Report where each confidence value comes from in `confidence_source`. A model's own estimate can raise a tier or a safety decision but never lower one.
+- Run a judging CLI once, in an empty temporary folder, without your API keys and with its tools and MCP servers restricted. The Gemini and OpenCode adapters were checked against the source of those CLIs, not with real calls.
+- Turn off every dotskills hook, in both JavaScript and Rust, with `DOTSKILLS_SKIP_HOOKS=1`. `jev` sets it for the CLIs it starts, so a judgment cannot trigger another one.
+- Use only the selected backend, with no fallback, with `--strict`. Set `JEV_NO_CLI_FALLBACK=1` to keep `jev` from starting a CLI.
+- Cache answers from the other API providers and the CLIs for one day, up to 200 entries. Only the answer fields are stored, not the text you submitted. `--no-cache` turns this off.
+
+### Changed
+- Refuse to send secret files. `jev` exits with code 2 for names such as `.env*`, `*.pem`, `*.key` and `credentials*`, also when a link points to one. Values that look like keys or tokens in other files are masked, with a warning.
+- Exit with code 0, `"ok": false` and `"degraded": true` when `jev` has no backend for a question. This was exit code 3, which questions now return only with `--strict` or `JEV_BACKEND`. Scripts should check `ok`, not only the exit code.
+- Limit each call to the other API providers to 30 seconds and all CLI attempts together to 60 seconds by default. On a timeout, the CLI and its child processes are stopped. A failed session cleanup is reported as `cleanupWarning`.
+
+### Fixed
+- `gortex-env.mjs` now recognizes a linked Git worktree as tracked when Gortex tracks its main repository.
+
+Without an API key, `jev` can now send the text you submit to the provider of a CLI you are logged in to. An error from TypeSafe or OpenAI Decisions is still reported as an error. The one exception is unchanged: when TypeSafe credits run out, OpenAI Decisions answers if its key is set.
+
+Run `dotskills install` after updating. The hub needs the Rust engine.
+
 ## [1.46.1] - 2027-01-01
 
 ### Fixed

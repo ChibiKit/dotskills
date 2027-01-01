@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const allow = () => { process.exit(0); };
 process.on("uncaughtException", allow);
+if (process.env.DOTSKILLS_SKIP_HOOKS === "1") allow();
 
 let raw = "";
 try {

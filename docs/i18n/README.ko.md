@@ -132,7 +132,7 @@ dotskills install
 | `gortex` | 코드 그래프 도구. GitHub에서 제3자 바이너리를 내려받습니다 |
 | `humanizer-ko` | 기계가 쓴 듯한 한국어 글을 다듬습니다 |
 | `impeccable` | 화면을 설계하고 평가하고 다듬습니다. 처음 실행할 때 약 22MB인 제3자 엔진을 내려받아 SHA-256을 확인합니다 |
-| `jev` | 판단을 맡긴 글을 외부 API로 보냅니다. 본인 키가 필요합니다 |
+| `jev` | 판단을 맡긴 글을 외부 모델로 보냅니다. API 키가 없어도 됩니다. Jev, OpenAI Decisions, 소형 API 모델, 로그인한 구독형 CLI 순으로 자동 폴백하며, CLI는 소형 모델을 훅 없이 한 번만 실행합니다. 모두 쓸 수 없으면 `degraded` 결과를 돌려줍니다 |
 | `master-prompt` | 호스트마다 전역 지시 파일에 공통 작업 원칙을 넣습니다. AI 모델을 고르기 전에 실제 제공 여부, 상업 라이선스, 비용, 언어 적합성을 그날 확인하라는 원칙도 들어 있습니다 |
 | `parallel-orchestration` | 여러 에이전트에 일을 나누는 방법을 안내합니다 |
 | `task-observer` | 되풀이되는 불편을 스킬 개선으로 연결합니다 |
@@ -205,6 +205,178 @@ dotskills eval-gate --base main --dry-run
 - `guide`는 프로젝트를 설명하는 3KB 이하의 카드 한 장, `GUIDE.md`를 점검합니다.
 - `test-affected`는 변경이 닿을 수 있는 Rust, JavaScript, TypeScript, Python 시험을 보여 줍니다. 확신할 수 없으면 전체를 고릅니다.
 - `eval-gate`는 dotskills 자체를 고칠 때 씁니다. 커밋이 훅, 스킬, 카드, CLI를 건드렸을 때만 해당 시험을 돌립니다.
+
+## dotskills hub
+
+API 키 없이도 동작하는 `jev` 폴백과 함께 v2.0.0에 추가됐습니다. v2.0.0은 v1.x의 훅, 스킬, CLI 작업 흐름과 호환됩니다.
+다만 선택 플러그인 `jev`의 동작 두 가지를 의도적으로 바꿨습니다. 질문에 답할 백엔드가 없으면 종료 코드 3 대신 0으로 끝나고, `.env*` 같은
+비밀 파일은 보내지 않고 종료 코드 2로 거부합니다. 자세한 내용은 [변경 기록](../../CHANGELOG.md)에 있습니다.
+
+`dotskills hub`는 사람과 에이전트가 함께 쓰는 로컬 작업 공간으로, 명세와 이슈를 관리합니다. 모든 내용은 프로젝트 안의 SQLite
+데이터베이스 하나에 저장되고, 보는 화면은 두 가지입니다.
+
+- **사람용:** 명세 편집기, 보드, 산출물 갤러리가 있는 웹 페이지입니다.
+- **에이전트용:** 지금 맡은 일을 토큰 예산에 맞춰 줄인 짧은 브리프입니다.
+
+기준 데이터는 SQLite 하나뿐입니다. WAL 모드로 동작하며, 비슷한 명세를 찾을 때는 FTS5를 씁니다. hub는 Rust 엔진의 일부이고
+Cargo 의존성을 추가하지 않습니다. Rust 없이 설치하면 hub는 들어가지 않습니다.
+
+### hub 시작하기
+
+기능이 지켜야 할 규칙을 `nodes.json`에 적습니다.
+
+```json
+[
+  { "kind": "Requirement", "title": "Search notes", "body": "Return matches while offline" },
+  { "kind": "Invariant", "title": "Privacy", "body": "Never send note text to a server" }
+]
+```
+
+명세와 이슈를 만들고, 파일을 점유한 다음 브리프를 읽습니다.
+
+```sh
+dotskills hub init
+dotskills hub spec propose --title "Offline search" --north-star "Search works without a network" --nodes-json nodes.json
+dotskills hub spec approve SPEC-1
+dotskills hub issue create --spec SPEC-1 --title "Add the index" --goal "Index notes with FTS5" \
+  --owns "src/search/**" --verify-cmd "npm test" --assignee builder
+dotskills hub claim --issue HUB-1 --agent builder --owns "src/search/**"
+dotskills hub issue move HUB-1 --to InProgress
+dotskills hub brief --agent builder
+```
+
+검수자가 확인한 근거를 남기고 마무리합니다.
+
+```sh
+dotskills hub issue move HUB-1 --to R1Review
+dotskills hub brief HUB-1                      # prints the current brief_hash
+dotskills hub stamp --issue HUB-1 --stage R2Pass --sha <commit> --test-cmd "npm test" --test-summary "42 passed" \
+  --reviewer <reviewer-model> --author <author-model> --brief-hash <brief_hash>
+dotskills hub issue move HUB-1 --to R2Pass
+dotskills hub issue move HUB-1 --to Done       # also releases the claims
+```
+
+웹 페이지는 `http://127.0.0.1:4317/`에서 엽니다.
+
+```sh
+dotskills hub serve --port 4317
+```
+
+데이터베이스는 현재 폴더의 `.dotskills/hub.sqlite`이고, 산출물은 `.dotskills/hub-artifacts`에 저장됩니다. `init`은 `.gitignore`를
+고치지 않습니다. 커밋하고 싶지 않다면 `.dotskills/hub.sqlite*`와 `.dotskills/hub-artifacts/`를 직접 추가하세요.
+`--root`나 `--db`를 지정하지 않으면 Git 워크트리마다 데이터베이스가 따로 생깁니다.
+
+### 명령
+
+| 명령 | 하는 일 |
+|---|---|
+| `init` | 데이터베이스를 만듭니다 |
+| `spec create` | `--title`과 `--north-star`로 빈 명세를 만듭니다 |
+| `spec propose` | 비슷한 명세와 충돌하는 규칙을 먼저 확인한 뒤, 노드를 포함한 명세를 만듭니다 |
+| `spec revise <id>` | 새 버전을 저장합니다. `--note`가 필요합니다. `--title`, `--north-star`, `--add-node`, `--nodes-json`을 받습니다 |
+| `spec conflicts` | 충돌 목록을 보여 줍니다. `--spec`, `--status open`, `--status resolved`로 거릅니다 |
+| `spec resolve-conflict <id>` | 충돌을 닫습니다. `--action supersede`, `keep-existing`, `amend` 중 하나와 `--note`가 필요합니다. `amend`에는 `--amended-text`도 필요하며, 새 문구가 여전히 규칙과 어긋나면 거부합니다 |
+| `spec approve <id>` | 명세를 승인합니다. 풀리지 않은 규칙 충돌이 있으면 거부합니다 |
+| `spec add-node <id>` | `--kind`, `--title`, `--body`로 노드 하나를 더합니다. `--immutable`을 주면 잠깁니다 |
+| `spec list`, `spec show <id>` | 명세를 보여 줍니다 |
+| `issue create` | `--title`과 `--goal`이 필요합니다. `--spec`, `--parent`, `--priority`, `--assignee`, `--owns`, `--reads`, `--needs`, `--fails`, `--verify-cmd`도 받습니다 |
+| `issue list`, `issue show <id>` | 이슈를 보여 줍니다. `list`는 `--status`와 `--spec`으로 거릅니다 |
+| `issue move <id> --to <status>` | 허용된 단계이고 근거가 있을 때 이슈를 옮깁니다 |
+| `issue add-constraint <id>` | `--title`과 `--body`로 영구 규칙을 더합니다 |
+| `claim` | `--issue`, `--agent`, `--owns`, `--reads`로 경로를 점유합니다. `--release`로 돌려줍니다 |
+| `event` | `--agent`, `--kind`, `--summary`로 기록 한 건을 남깁니다 |
+| `checkpoint [<id>]` | 체크포인트를 남깁니다. `--auto`(HEAD와 커밋하지 않은 파일) 또는 `--note`가 필요합니다 |
+| `stamp` | 이슈의 검수 근거를 기록합니다 |
+| `brief [<id>]` | 지정한 이슈, `--agent`로 지정한 에이전트의 이슈, 또는 진행 중인 가장 급한 이슈의 브리프를 출력합니다 |
+| `artifact add`, `artifact list` | HTML, SVG, PNG, JPEG, WebP, JSON, Markdown, 일반 텍스트 파일을 저장하고 나열합니다. `add`에는 `--file`과 `--title`이 필요합니다 |
+| `import-linear --file <export.json>` | Linear 내보내기 파일에서 프로젝트, 이슈, 댓글을 가져옵니다. 네트워크 요청은 하지 않습니다 |
+| `serve` | 웹 페이지를 띄웁니다. `--port` 기본값은 4317입니다. 기본 포트를 이미 쓰고 있으면 빈 포트로 열고 주소를 출력합니다. `--port`로 직접 고른 포트는 비어 있어야 합니다 |
+
+- `--owns`, `--reads`, `--needs`, `--fails`는 쉼표로 구분한 목록을 받습니다.
+- `--nodes-json`과 `--add-node`는 JSON이나 JSON 파일 경로를 받습니다.
+- `brief`를 뺀 결과는 JSON입니다. `--json`을 주면 한 줄로 출력합니다. 오류는 `code`가 담긴 JSON으로 stderr에 나가고, 종료 코드는 1입니다.
+- 이슈 상태는 `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done`, `Canceled` 중 하나입니다.
+- `import-linear`는 프로젝트를 Linear ID로, 이슈를 식별자로 찾습니다. 다시 가져오면 내보내기 파일에서 바뀐 항목만 갱신하고 나머지는 건너뜁니다. `--verify`를 주면 hub를 내보내기 파일과 비교하고, 다르면 아무것도 저장하지 않습니다.
+
+### 서로 모순되지 않는 명세
+
+`spec propose`는 모델을 부르지 않고 제안을 hub에 있는 내용과 비교합니다.
+
+- **`SIMILAR_FOUND`:** 비슷한 명세를 다섯 개까지 보여 주고 아무것도 만들지 않습니다. 그중 하나를 고치거나, `--force-new`를 붙여 다시 실행하세요.
+- **`CONFLICT_DETECTED`:** 제안이 기존 규칙과 어긋납니다. 초안으로 저장되지만 충돌을 풀기 전에는 승인할 수 없습니다.
+
+이 검사는 핵심어와 "금지", "허용" 같은 단어를 비교합니다. 영어, 한국어, 일본어, 중국어 간체와 번체, 스페인어, 프랑스어, 독일어를
+지원합니다. 다른 언어나 팀에서 쓰는 말은 `DOTSKILLS_HUB_FORBID_WORDS`와 `DOTSKILLS_HUB_ALLOW_WORDS`에 쉼표로 구분해 적거나
+`hub.config.json`의 `forbidWords`와 `allowWords` 목록에 넣으세요. 두 곳의 단어는 모두 기본 어휘에 더해집니다. 모순을 놓치거나
+문제없는 것을 알릴 수 있으니 결과를 직접 읽어 보세요.
+
+### 압축 후에도 남는 브리프
+
+에이전트가 컨텍스트를 압축하면 작업의 세부 내용이 요약에서 빠질 수 있습니다. 브리프는 요약이 아니라 데이터베이스에서 만들고,
+첫 줄에 요약보다 우선한다고 적습니다.
+
+```text
+[HUB-OVER-SUMMARY] Hub structured task overrides compacted summary on any conflict
+brief_hash: <64 hex digits>
+```
+
+- **예산.** 모델의 컨텍스트 크기에 비율을 곱해 정하며, 비율의 기본값은 2%입니다. `--context-window`와 `--budget-ratio`로 바꾸거나
+  `--budget-tokens`로 토큰 수를 직접 정합니다. 토큰 수는 바이트 수를 4로 나눠 어림합니다. 최근 기록과 산출물부터 뺍니다.
+  목표, 소유 경로, 제약, 불변 조건, 최근 체크포인트는 예산을 넘어도 빼거나 줄이지 않습니다. 빠진 내용은 `truncated`와
+  `dropped_sections`에 나옵니다. `--strict-budget`을 주면 예산을 넘을 때 `budget_too_small`로 실패합니다. 컨텍스트 크기를 모르면
+  최근 활동만 빼고 정상적으로 출력합니다.
+- **형식.** 기본값은 `--format compact`입니다. `--format json`은 JSON을 그대로 출력합니다.
+- **낡은 작업.** 이슈, 명세, 규칙, 점유 경로가 바뀌면 `brief_hash`도 바뀝니다. `issue move`나 `stamp`에 `--brief-hash`로 넘기면,
+  그사이 작업이 바뀐 경우 `STALE_BRIEF`로 실패하고 새 해시를 돌려줍니다.
+- **자동 주입.** Claude Code에서는 `project-journal` 훅이 세션 시작과 압축 직후에 브리프를 넣습니다. 누구의 작업을 쓸지는
+  `DOTSKILLS_AGENT`로 정합니다. 에이전트 이름이 없으면 진행 중인 가장 급한 이슈를 고릅니다.
+- **체크포인트.** 같은 훅이 압축 직전에 `dotskills hub checkpoint <issue-id> --auto`에 해당하는 스냅샷(HEAD, 커밋하지 않은 파일)을
+  자동으로 남기고, 압축 직후 `[HUB-OVER-SUMMARY]` 브리프가 가장 최근 체크포인트를 되살립니다.
+- **말로 정한 것.** hub를 쓰는 프로젝트의 브리프에는 대화에서 결정이나 규칙이 바뀌었으면 바로 기록하라는 한 줄이 붙습니다.
+- **비용.** `.dotskills/hub.sqlite`가 없으면 훅은 그 파일 하나만 확인하고 브리프나 체크포인트용 프로세스를 띄우지 않습니다.
+  `DOTSKILLS_SKIP_HOOKS=1`을 설정하면 이 훅을 포함한 모든 dotskills 훅이 꺼집니다.
+
+### 설정
+
+설정은 환경변수, 데이터베이스 옆의 `hub.config.json`, 기본값 순으로 찾습니다. 잘못된 값은 무시합니다. 명령줄 옵션이 있으면 그 값이
+가장 먼저입니다. 마지막 세 개는 훅에만 적용됩니다.
+
+| 환경변수 | `hub.config.json` | 기본값 |
+|---|---|---|
+| `DOTSKILLS_CONTEXT_WINDOW` | `contextWindow` | - |
+| `DOTSKILLS_HUB_BRIEF_RATIO` | `briefBudgetRatio` | 0.02 |
+| `DOTSKILLS_HUB_PORT` | `port` | 4317 |
+| `DOTSKILLS_HUB_SIMILAR_LIMIT` | `similarLimit` | 5 |
+| `DOTSKILLS_HUB_MIN_OVERLAP` | `minOverlap` | 0.5 |
+| `DOTSKILLS_HUB_FORBID_WORDS` | `forbidWords` | - |
+| `DOTSKILLS_HUB_ALLOW_WORDS` | `allowWords` | - |
+| `DOTSKILLS_HUB_BRIEF_STAMPS_LIMIT` | `briefStampsLimit` | 5 |
+| `DOTSKILLS_HUB_BRIEF_EVENTS_LIMIT` | `briefEventsLimit` | 8 |
+| `DOTSKILLS_HUB_BRIEF_ARTIFACTS_LIMIT` | `briefArtifactsLimit` | 5 |
+| `DOTSKILLS_HUB_CHECKPOINT_MAX_FILES` | `checkpointMaxFiles` | 50 |
+| `DOTSKILLS_HUB_BRIEF_TIMEOUT_MS` | - | 1800 |
+| `DOTSKILLS_HUB_CHECKPOINT_TIMEOUT_MS` | - | 5000 |
+| `DOTSKILLS_HUB_MAX_BUFFER` | - | 16777216 |
+
+### hub가 강제하는 규칙
+
+- **점유.** 요청한 경로를 전부 얻거나 하나도 얻지 못합니다. 다른 이슈가 가진 경로와 겹치는 소유 경로는 `claim_conflict`로 거부합니다.
+  절대 경로와 `..`도 거부합니다. 점유는 hub를 쓰는 에이전트끼리 조율하는 장치이며, 디스크의 파일을 잠그지는 않습니다.
+- **근거.** `R2Pass`에는 커밋, 테스트 명령, 작성자로 적힌 이가 아닌 검수자가 담긴 통과 `R2Pass` 스탬프가 필요합니다. `Done`에는 이
+  스탬프나 통과한 `DoneProof` 스탬프가 필요합니다. hub는 근거가 기록됐는지만 확인하고 테스트를 실행하지는 않습니다.
+- **영구 규칙.** `issue add-constraint`로 더한 규칙과 `--immutable`로 더한 노드는 고치거나 지울 수 없습니다. 충돌을 `supersede`로
+  풀면 이전 규칙은 남고 대체됐다고 표시됩니다.
+- **의존 관계.** 순환이 생기는 `--needs` 목록은 거부합니다.
+
+### 웹 페이지 보안
+
+- 서버는 `127.0.0.1`에서만 받습니다. `--host`는 다른 주소를 받지 않고, 다른 `Host` 헤더가 붙은 요청은 거부합니다.
+- 로그인은 없습니다. 이 컴퓨터에서 해당 포트에 접속할 수 있는 프로그램은 모두 hub를 쓸 수 있습니다.
+- 모든 변경에는 `X-Dotskills-Token` 헤더가 필요합니다. 토큰은 실행할 때마다 새로 만듭니다. 다른 `Origin`이나 `Referer`도 거부합니다.
+- 요청 본문은 2 MiB까지, 산출물 업로드는 20 MiB까지입니다.
+- HTML과 SVG 산출물은 샌드박스를 적용하는 Content Security Policy와 함께 제공합니다. 스크립트는 실행되지만 hub 페이지, 토큰,
+  API에는 접근하지 못합니다.
+- 산출물 파일 이름은 서버가 정하며, 저장 경로가 산출물 폴더 밖이면 거부합니다.
 
 ## 아키텍처
 

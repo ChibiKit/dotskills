@@ -38,6 +38,9 @@ fn run() -> i32 {
     if argv.first().map(String::as_str) == Some("map") {
         return dotskills::map::run(&argv[1..]);
     }
+    if argv.first().map(String::as_str) == Some("hub") {
+        return dotskills::hub::run(&argv[1..]);
+    }
     if argv.first().map(String::as_str) == Some("context") {
         return dotskills::context::run(&argv[1..]);
     }

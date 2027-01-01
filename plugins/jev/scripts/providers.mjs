@@ -1,7 +1,8 @@
 /** providers — 판단 질문의 입구 ask(). 백엔드 선택·크레딧·Decisions 는 옆 파일에 있고, 여기서 다시 내보낸다. */
-import { backend, jevEndpoint, jevModel, mask, noKeyMessage, redactKeys } from "./backend.mjs";
+import { backend, CALIBRATED_BACKENDS, confidenceSource, forcedBackend, jevEndpoint, jevModel, mask, noKeyMessage, redactKeys } from "./backend.mjs";
 import { clearCreditState, CREDIT_NOTICE, creditFallbackEnabled, isCreditFailure, recordCreditState } from "./credit.mjs";
 import { askDecisions } from "./decisions.mjs";
+import { askLadder, degradedAnswer } from "./fallback.mjs";
 
 export {
   backend, BACKENDS, DECISIONS_MAX_QUESTIONS, DECISIONS_MODEL_FAMILY, decisionsEndpoint, decisionsModel,
@@ -15,12 +16,23 @@ const RETRY_STATUS = new Set([429, 529]);
 
 /**
  * 한 번 묻는다. 백엔드는 backend() 가 고른다. 던지지 않는다 — 호출하는 쪽이 판단 흐름을 끊지 않게
- * 결과 객체로 돌려준다. 결과 모양은 두 백엔드가 같다.
+ * 결과 객체로 돌려준다. 결과 모양은 모든 백엔드가 같고, confidence_source 가 신뢰도의 출처를 알린다.
+ * 1·2순위가 있으면 그 결과를 그대로 준다(실패도 가리지 않는다). 없을 때만 3 → 4 → 5순위로 내려간다.
+ * strict 면 고른 백엔드 하나만 쓰고, 크레딧 대체도 강등 응답도 하지 않는다.
  * @returns {Promise<{ok:boolean, backend?:string, answers?:object, usage?:object, model?:string, ms:number, error?:string, status?:number}>}
  */
-export async function ask(opts, { allowCreditFallback = true } = {}) {
+export async function ask(opts, { allowCreditFallback = true, strict = false } = {}) {
   const b = backend();
-  if (!b) return { ok: false, backend: null, ms: 0, error: noKeyMessage() };
+  if (!b) return strict || forcedBackend() ? { ok: false, backend: null, ms: 0, error: noKeyMessage() } : degradedAnswer(opts);
+  if (!CALIBRATED_BACKENDS.includes(b)) {
+    try { return await askLadder(opts, { strict }); }
+    catch (e) { return { ok: false, backend: b, error: redactKeys(e?.message || e), ms: 0 }; }   // 질문 형식 오류
+  }
+  const r = await askCalibrated(b, opts, allowCreditFallback && !strict);
+  return r.ok ? { ...r, confidence_source: confidenceSource(r.backend) } : r;
+}
+
+async function askCalibrated(b, opts, allowCreditFallback) {
   if (b === "decisions") return askDecisions(opts);
 
   // Jev 크레딧이 떨어졌고 OpenAI 키가 있으면 같은 요청을 Decisions 에 한 번만 다시 보낸다.

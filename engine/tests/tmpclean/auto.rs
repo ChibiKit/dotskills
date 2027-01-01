@@ -115,10 +115,13 @@ fn a08_auto_with_env_off_switch_does_nothing() {
     let old = mk_tree(&b.root, "ds03-old", OLD);
     let (_, envs) = auto_env(&b);
     let mut e: Vec<(&str, &str)> = envs.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    e.push(("DOTSKILLS_TMP_CLEAN", "0"));
-    let o = b.run_env(&["--auto", "--now", NOW], &e);
-    assert_eq!(code(&o), 0, "{}", err(&o));
-    assert!(old.exists() && !b.state_file().exists(), "DOTSKILLS_TMP_CLEAN=0 이면 자동 실행은 아무것도 하지 않는다");
+    for off in [("DOTSKILLS_TMP_CLEAN", "0"), ("DOTSKILLS_SKIP_HOOKS", "1")] {
+        e.push(off);
+        let o = b.run_env(&["--auto", "--now", NOW], &e);
+        e.pop();
+        assert_eq!(code(&o), 0, "{}", err(&o));
+        assert!(old.exists() && !b.state_file().exists(), "{off:?} 이면 자동 실행은 아무것도 하지 않는다");
+    }
 }
 
 #[test]

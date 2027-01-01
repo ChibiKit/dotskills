@@ -319,6 +319,34 @@ fn a_result_larger_than_the_cap_is_left_alone() {
     assert!(size() <= MB);
 }
 
+/// 판단 도구가 띄운 CLI 안에서는 요약하지도, 담아 두지도 않는다.
+#[test]
+fn skip_hooks_leaves_the_result_and_the_store_alone() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("context.db");
+    let run = |skip: &str| {
+        let payload = serde_json::json!({
+            "session_id": "s", "tool_name": "Bash", "tool_input": { "command": "npm test" },
+            "tool_response": { "stdout": text("big", 200 * 1024), "stderr": "", "interrupted": false, "isImage": false },
+        });
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_dotskills"))
+            .args(["context", "hook", "--host", "claude"])
+            .env("DOTSKILLS_CONTEXT_DB", &db)
+            .env("DOTSKILLS_SKIP_HOOKS", skip)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), payload.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(run("1"), serde_json::json!({}));
+    assert!(!db.exists(), "건너뛴 훅은 저장소를 만들지 않는다");
+    assert_ne!(run("0"), serde_json::json!({}), "1 이 아니면 평소대로 요약한다");
+}
+
 /// 옛 판 Codex 플러그인의 훅과 설치기가 적은 훅이 함께 돌아도 요약은 한 번만 붙는다.
 #[test]
 fn codex_summarizes_one_tool_call_once() {

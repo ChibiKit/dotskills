@@ -6,6 +6,7 @@ pub mod db;
 pub mod guard;
 pub mod hook;
 pub mod host;
+pub mod hub;
 pub mod inject;
 pub mod kind;
 pub mod map;

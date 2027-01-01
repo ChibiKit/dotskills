@@ -87,7 +87,7 @@ fn has_flag(args: &[String], name: &str) -> bool {
 fn run_hook(args: &[String]) -> i32 {
     let host_override = flag_value(args, "--host");
     let mut raw = String::new();
-    if std::io::stdin().read_to_string(&mut raw).is_err() {
+    if std::io::stdin().read_to_string(&mut raw).is_err() || crate::hook::skipped() {
         println!("{{}}");
         return 0;
     }

@@ -1,0 +1,247 @@
+//! 허브 데이터베이스의 표 정의와 연결 설정.
+use super::types::{HubError, HubResult};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior};
+use std::time::{Duration, Instant};
+
+pub const SCHEMA_VERSION: &str = "1";
+const BUSY: Duration = Duration::from_millis(15_000);
+
+pub const DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS hub_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+); -- schema_version = '1'
+
+-- Structured Spec containers (Human Notion-like page, backed by typed nodes — NO markdown sprawl!)
+CREATE TABLE IF NOT EXISTS specs (
+  id TEXT PRIMARY KEY,              -- e.g. 'SPEC-1'
+  title TEXT NOT NULL,
+  north_star TEXT NOT NULL,         -- 10% core intent
+  status TEXT NOT NULL CHECK(status IN ('draft','review','approved','archived')),
+  version INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,         -- RFC3339 UTC
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS spec_revisions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  spec_id TEXT NOT NULL REFERENCES specs(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  snapshot_json TEXT NOT NULL,      -- full typed spec+nodes JSON snapshot
+  author TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+-- Blood-style Typed Nodes (Goal, Requirement, Invariant, AcceptanceCheck, NonGoal, Constraint, Decision)
+CREATE TABLE IF NOT EXISTS nodes (
+  id TEXT PRIMARY KEY,              -- e.g. 'NODE-1'
+  spec_id TEXT REFERENCES specs(id) ON DELETE CASCADE,
+  issue_id TEXT REFERENCES issues(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('Goal','Requirement','Invariant','AcceptanceCheck','NonGoal','Constraint','Decision')),
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,               -- concise structured statement (not prose essay)
+  priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('p0','p1','normal','low')),
+  checked INTEGER NOT NULL DEFAULT 0, -- 0/1 for AcceptanceCheck
+  immutable INTEGER NOT NULL DEFAULT 0, -- 1 for accumulated failure Constraint / locked Decision
+  superseded INTEGER NOT NULL DEFAULT 0, -- 1 once a later decision replaced this rule
+  superseded_by TEXT,               -- the spec or node that replaced it, e.g. 'SPEC-2' or 'NODE-9'
+  position INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Issues with Blood-style Explicit Effects & Proof-Carrying State Machine
+CREATE TABLE IF NOT EXISTS issues (
+  id TEXT PRIMARY KEY,              -- e.g. 'HUB-1'
+  spec_id TEXT REFERENCES specs(id) ON DELETE SET NULL,
+  parent_id TEXT REFERENCES issues(id) ON DELETE SET NULL,
+  external_ref TEXT UNIQUE,         -- e.g. 'linear:EXT-123' for idempotent import-linear
+  title TEXT NOT NULL,
+  goal TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('Todo','InProgress','R1Review','R1Fix','R2Pass','Done','Canceled')),
+  priority TEXT NOT NULL DEFAULT 'p1' CHECK(priority IN ('p0','p1','p2','p3')),
+  assignee TEXT NOT NULL DEFAULT '',
+  owns_json TEXT NOT NULL DEFAULT '[]',   -- JSON array of file/glob/symbol ownership patterns
+  reads_json TEXT NOT NULL DEFAULT '[]',  -- JSON array of read-only boundary paths
+  needs_json TEXT NOT NULL DEFAULT '[]',  -- JSON array of prerequisite issue IDs (DAG edges)
+  fails_json TEXT NOT NULL DEFAULT '[]',  -- JSON array of explicit abort/stop conditions
+  verify_cmd TEXT NOT NULL DEFAULT '',    -- concrete verification command
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Active File/Symbol Ownership Claims (Atomic conflict rejection at Rust/SQLite level)
+CREATE TABLE IF NOT EXISTS claims (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  issue_id TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+  agent TEXT NOT NULL,
+  pattern TEXT NOT NULL,            -- normalized slash path or glob e.g. 'engine/src/hub/store.rs' or 'engine/src/hub/*'
+  mode TEXT NOT NULL DEFAULT 'own' CHECK(mode IN ('own','read')),
+  active INTEGER NOT NULL DEFAULT 1,
+  claimed_at TEXT NOT NULL,
+  released_at TEXT
+);
+
+-- Proof-Carrying Verification Stamps (Required for R1Review->R2Pass / Done transitions)
+CREATE TABLE IF NOT EXISTS stamps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  issue_id TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+  stage TEXT NOT NULL CHECK(stage IN ('R1Pass','R1Fail','R2Pass','R2Fail','DoneProof')),
+  commit_sha TEXT NOT NULL,
+  test_cmd TEXT NOT NULL,
+  test_summary TEXT NOT NULL,
+  reviewer_model TEXT NOT NULL,
+  author_model TEXT NOT NULL DEFAULT '',
+  artifact_sha256 TEXT NOT NULL DEFAULT '',
+  verdict TEXT NOT NULL CHECK(verdict IN ('pass','fail')),
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+-- Live Agent Event Stream (Drives SSE feed + audit trail)
+CREATE TABLE IF NOT EXISTS events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  issue_id TEXT REFERENCES issues(id) ON DELETE SET NULL,
+  spec_id TEXT REFERENCES specs(id) ON DELETE SET NULL,
+  agent TEXT NOT NULL,
+  kind TEXT NOT NULL,               -- e.g. 'issue.created','issue.status','claim.acquired','claim.conflict','stamp.recorded','artifact.added','spec.updated','spec.approved','agent.log','constraint.added'
+  summary TEXT NOT NULL,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+
+-- Attached UI/HTML/Image/Report Artifacts (Served via sandboxed iframe)
+CREATE TABLE IF NOT EXISTS artifacts (
+  id TEXT PRIMARY KEY,              -- e.g. 'ART-1'
+  issue_id TEXT REFERENCES issues(id) ON DELETE CASCADE,
+  spec_id TEXT REFERENCES specs(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  mime_type TEXT NOT NULL,          -- allowlist: text/html, image/png, image/jpeg, image/webp, image/svg+xml, application/json, text/plain, text/markdown
+  rel_path TEXT NOT NULL,           -- stored safely under .dotskills/hub-artifacts/<id>.<ext> (NO path traversal!)
+  sha256 TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+-- Offline similarity index over specs and active nodes, kept in step by the triggers below
+CREATE VIRTUAL TABLE IF NOT EXISTS hub_fts USING fts5(
+  entity_type UNINDEXED,
+  entity_id UNINDEXED,
+  spec_id UNINDEXED,
+  kind UNINDEXED,
+  title,
+  body,
+  tokenize='unicode61'
+);
+CREATE TABLE IF NOT EXISTS spec_conflicts (
+  id TEXT PRIMARY KEY,              -- e.g. 'CONF-1'
+  source_spec_id TEXT NOT NULL REFERENCES specs(id) ON DELETE CASCADE,
+  source_node_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
+  target_spec_id TEXT REFERENCES specs(id) ON DELETE SET NULL,
+  target_node_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('similar','rule_conflict','supersede_needed')),
+  summary TEXT NOT NULL,
+  score REAL NOT NULL DEFAULT 0.0,
+  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','resolved')),
+  resolution_action TEXT NOT NULL DEFAULT '' CHECK(resolution_action IN ('','supersede','keep-existing','amend')),
+  resolution_note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+
+CREATE TRIGGER IF NOT EXISTS specs_fts_insert AFTER INSERT ON specs BEGIN
+  INSERT INTO hub_fts VALUES('spec',new.id,new.id,'',new.title,new.north_star);
+END;
+CREATE TRIGGER IF NOT EXISTS specs_fts_update AFTER UPDATE OF title,north_star ON specs BEGIN
+  DELETE FROM hub_fts WHERE entity_type='spec' AND entity_id=old.id;
+  INSERT INTO hub_fts VALUES('spec',new.id,new.id,'',new.title,new.north_star);
+END;
+CREATE TRIGGER IF NOT EXISTS specs_fts_delete AFTER DELETE ON specs BEGIN
+  DELETE FROM hub_fts WHERE entity_type='spec' AND entity_id=old.id;
+END;
+CREATE TRIGGER IF NOT EXISTS nodes_fts_insert AFTER INSERT ON nodes BEGIN
+  INSERT INTO hub_fts SELECT 'node',new.id,new.spec_id,new.kind,new.title,new.body WHERE new.superseded=0;
+END;
+CREATE TRIGGER IF NOT EXISTS nodes_fts_update AFTER UPDATE OF title,body,superseded ON nodes BEGIN
+  DELETE FROM hub_fts WHERE entity_type='node' AND entity_id=old.id;
+  INSERT INTO hub_fts SELECT 'node',new.id,new.spec_id,new.kind,new.title,new.body WHERE new.superseded=0;
+END;
+CREATE TRIGGER IF NOT EXISTS nodes_fts_delete AFTER DELETE ON nodes BEGIN
+  DELETE FROM hub_fts WHERE entity_type='node' AND entity_id=old.id;
+END;
+"#;
+
+/// 연결마다 필요한 설정을 켜고, 처음 여는 파일이면 표를 만든다.
+pub fn initialize(conn: &mut Connection) -> HubResult<()> {
+    conn.busy_timeout(BUSY)?;
+    conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+    enable_wal(conn)?;
+    if version(conn)?.is_none() {
+        // 표와 버전을 한 트랜잭션에 넣어, 버전이 보이면 표도 모두 있다.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(DDL)?;
+        tx.execute("INSERT OR IGNORE INTO hub_meta(key,value) VALUES('schema_version',?1)", [SCHEMA_VERSION])?;
+        tx.commit()?;
+    }
+    match version(conn)? {
+        Some(found) if found == SCHEMA_VERSION => add_superseded_by(conn),
+        found => Err(HubError::Db {
+            message: format!("unsupported hub schema_version {found:?}, expected {SCHEMA_VERSION}"),
+        }),
+    }
+}
+
+/// 이 열이 없던 파일에 열을 더하고, 이미 대체된 규칙은 충돌 기록에서 값을 채운다.
+fn add_superseded_by(conn: &mut Connection) -> HubResult<()> {
+    let missing = |conn: &Connection| -> HubResult<bool> {
+        let sql = "SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('nodes') WHERE name='superseded_by')";
+        Ok(conn.query_row(sql, [], |r| r.get(0))?)
+    };
+    if !missing(conn)? {
+        return Ok(());
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // 잠금을 기다리는 사이 다른 프로세스가 먼저 더했을 수 있다.
+    if missing(&tx)? {
+        tx.execute_batch(
+            "ALTER TABLE nodes ADD COLUMN superseded_by TEXT;
+             UPDATE nodes SET superseded_by=(SELECT coalesce(source_node_id,source_spec_id) FROM spec_conflicts
+             WHERE target_node_id=nodes.id AND resolution_action='supersede' ORDER BY resolved_at DESC LIMIT 1)
+             WHERE superseded=1;",
+        )?;
+    }
+    Ok(tx.commit()?)
+}
+
+fn version(conn: &Connection) -> HubResult<Option<String>> {
+    let known: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='hub_meta')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !known {
+        return Ok(None);
+    }
+    Ok(conn.query_row("SELECT value FROM hub_meta WHERE key='schema_version'", [], |r| r.get(0)).optional()?)
+}
+
+/// 새 파일을 여럿이 동시에 WAL 로 바꾸면 busy_timeout 을 거치지 않고 BUSY 가 날 수 있어 직접 다시 시도한다.
+fn enable_wal(conn: &Connection) -> HubResult<()> {
+    let start = Instant::now();
+    loop {
+        match conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0)) {
+            Ok(mode) if mode.eq_ignore_ascii_case("wal") => return Ok(()),
+            Ok(mode) => return Err(HubError::Db { message: format!("WAL mode unavailable (journal_mode={mode})") }),
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if matches!(e.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) && start.elapsed() < BUSY =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}

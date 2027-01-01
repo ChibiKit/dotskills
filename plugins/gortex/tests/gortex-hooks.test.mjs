@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { evaluatePreTool } from "../hooks-handlers/on-pretool.mjs";
 import { handleSessionStart } from "../hooks-handlers/on-session-start.mjs";
+import { isRepoTracked } from "../hooks-handlers/gortex-env.mjs";
 
 function makeTempRepo() {
   const root = fs.mkdtempSync(path.join(process.env.DOTSKILLS_TEST_TMP || os.tmpdir(), "gortex-hook-"));
@@ -128,6 +129,31 @@ test("SessionStart: Antigravity 와 Claude 포맷을 구분해 반환한다", ()
     }, { home: ctx.home, gortexBin: ctx.fakeBin, env }));
     assert.equal(claude.hookSpecificOutput.hookEventName, "SessionStart");
     assert.match(claude.hookSpecificOutput.additionalContext, /Gortex/);
+  } finally {
+    fs.rmSync(ctx.root, { recursive: true, force: true });
+  }
+});
+
+test("옆 폴더에 만든 연결된 작업 트리는 본 저장소의 추적 여부를 따른다", () => {
+  const ctx = makeTempRepo();
+  try {
+    const linked = (parent, name) => {
+      const tree = path.join(ctx.root, name), gitDir = path.join(parent, ".git", "worktrees", name);
+      fs.mkdirSync(tree);
+      fs.mkdirSync(gitDir, { recursive: true });
+      fs.writeFileSync(path.join(gitDir, "commondir"), "../..\n");
+      fs.writeFileSync(path.join(tree, ".git"), `gitdir: ${gitDir.split(path.sep).join("/")}\n`);
+      return tree;
+    };
+    const opts = { home: ctx.home, env: {} };
+    assert.equal(isRepoTracked(linked(ctx.repo, "tree-of-tracked"), opts), true);
+    assert.equal(isRepoTracked(linked(path.join(ctx.root, "other"), "tree-of-other"), opts), false);
+    // 서브모듈의 .git 도 파일이지만 작업 트리가 아니다.
+    const submodule = path.join(ctx.root, "submodule");
+    fs.mkdirSync(submodule);
+    fs.mkdirSync(path.join(ctx.repo, ".git", "modules", "sub"), { recursive: true });
+    fs.writeFileSync(path.join(submodule, ".git"), "gitdir: ../repo/.git/modules/sub\n");
+    assert.equal(isRepoTracked(submodule, opts), false);
   } finally {
     fs.rmSync(ctx.root, { recursive: true, force: true });
   }

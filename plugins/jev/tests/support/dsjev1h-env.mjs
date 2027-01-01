@@ -1,4 +1,5 @@
 /** dsjev1h 시험들이 함께 쓰는 환경·가짜 서버·도우미. */
+import "./isolate.mjs";
 import test, { after } from "node:test";
 import http from "node:http";
 import fs from "node:fs";

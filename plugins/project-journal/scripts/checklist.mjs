@@ -10,7 +10,7 @@
  *
  * triage 는 Jev(plugins/jev/scripts/jev.mjs)에 묻는다. 이름 끝이 Async 인 함수는 이 프로세스 안에서 ask 를 부르고,
  * jevChoice·triage·runChecklist 는 jev.mjs choice 를 띄워 기다린 뒤 값을 바로 돌려준다(동기). 확신 0.5 미만이면 아무것도 쓰지 않는다.
- * Jev 를 못 쓰면(키 없음·exit 3·스크립트 없음) 알리고 아무것도 바꾸지 않는다. 추측하지 않는다.
+ * Jev 를 못 쓰면(답할 백엔드 없음·강등 응답·스크립트 없음) 알리고 아무것도 바꾸지 않는다. 추측하지 않는다.
  */
 
 import fs from "node:fs";
@@ -349,7 +349,7 @@ function jevScript() {
   return cands.find(f => fs.existsSync(f)) || null;
 }
 
-const NO_KEY = "키가 없다: TYPESAFE_API_KEY(Jev)·OPENAI_API_KEY(OpenAI Decisions) 둘 다 없다 (jev exit 3)";
+const NO_KEY = "키가 없다: TYPESAFE_API_KEY(Jev)·OPENAI_API_KEY(OpenAI Decisions) 둘 다 없다. 다른 키나 로그인된 CLI 로도 답을 받지 못했다";
 
 /** jev.mjs choice 를 따로 띄운다. 결과는 { status, json, text }. */
 function runJevCommand(script, instructions, options, state) {
@@ -401,7 +401,7 @@ export async function jevChoiceAsync(instructions, options, state) {
 
 function readChoice({ failed, status, json: j, text }, options) {
   if (failed) return { error: failed };
-  if (status === 3) return { unavailable: true, error: NO_KEY };
+  if (status === 3 || j?.degraded) return { unavailable: true, error: NO_KEY };
   if (status !== 0 || !j || !j.ok) return { error: `jev exit ${status}: ${(j && j.error) || text.trim().slice(0, 300)}` };
   const a = j.answers && j.answers.q;
   if (!a || typeof a.choice !== "string" || typeof a.confidence !== "number" || !(a.choice in options)) {

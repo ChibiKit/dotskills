@@ -46,6 +46,24 @@ fn irrelevant_calls_leave_no_trace() {
     assert!(!home.state().exists(), "거른 호출은 상태 폴더를 만들지 않는다");
 }
 
+/// 4순위 판단이 띄운 CLI 안에서는 어떤 훅도 일하지 않는다: 막지 않고, 글도 상태도 남기지 않는다.
+#[test]
+fn skip_hooks_passes_every_call_without_a_trace() {
+    let home = home();
+    let skip = [("DOTSKILLS_SKIP_HOOKS", "1")];
+    for host in HOSTS {
+        let nothing = if host == "opencode" { json!({"context": "", "block": ""}) } else { json!({}) };
+        let call = edit(host, host, &home.work, "pay/a.ts");
+        for event in ["SessionStart", "PreToolUse", "PostToolUse", "Stop"] {
+            assert_eq!(home.run_with(host, event, &call, &skip), (nothing.clone(), "pass".into()), "{host} {event}");
+        }
+    }
+    assert!(!home.state().exists(), "건너뛴 훅은 상태 폴더를 만들지 않는다");
+    // 값이 1 이 아니면 그대로 막는다.
+    let (out, _) = home.run_with("claude", "PreToolUse", &edit("claude", "s", &home.work, "pay/a.ts"), &[("DOTSKILLS_SKIP_HOOKS", "0")]);
+    assert!(denial(&out).is_some(), "{out}");
+}
+
 #[test]
 fn critical_records_deny_once_and_the_rest_only_inform() {
     let home = home();

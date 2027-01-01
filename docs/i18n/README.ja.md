@@ -132,7 +132,7 @@ dotskills install
 | `gortex` | コードグラフのツール。サードパーティのバイナリを GitHub からダウンロードします |
 | `humanizer-ko` | 機械が書いたような韓国語の文章を直します |
 | `impeccable` | UI の設計、批評、仕上げを行います。初回に約 22 MB のサードパーティ製エンジンをダウンロードし、SHA-256 を確認します |
-| `jev` | 判定を頼んだ文章を外部 API に送ります。自分のキーが必要です |
+| `jev` | 判定を頼んだ文章を外部のモデルに送ります。API キーがなくても使えます。Jev、OpenAI Decisions、小型の API モデル、ログイン済みのサブスクリプション型 CLI の順に自動で切り替え、CLI では小型モデルをフックなしで 1 回だけ実行します。どれも使えない場合は `degraded` の結果を返します |
 | `master-prompt` | 各ホストのグローバル指示ファイルに共通の作業原則を追加します。AI モデルを選ぶ前に、提供の有無、商用ライセンス、費用、言語への適合をその日に確認するという原則も含みます |
 | `parallel-orchestration` | 複数のエージェントに作業を分ける方法を案内します |
 | `task-observer` | 繰り返し起きる不便をスキルの改善につなげます |
@@ -206,6 +206,180 @@ dotskills eval-gate --base main --dry-run
 - `guide` は、プロジェクトを説明する 3 KB 以内のカード `GUIDE.md` を検査します。
 - `test-affected` は、変更が影響しうる Rust、JavaScript、TypeScript、Python のテストを表示します。確信が持てないときは全テストを選びます。
 - `eval-gate` は dotskills 自体を変更するときに使います。コミットがフック、スキル、カード、CLI に触れた場合だけ、そのテストを実行します。
+
+## dotskills hub
+
+API キーなしで使える `jev` のフォールバックとともに v2.0.0 で追加されました。v2.0.0 は v1.x のフック、スキル、CLI のワークフローと
+互換性があります。ただし、任意プラグイン `jev` の動作を意図的に二つ変えました。質問に答えるバックエンドがない場合は終了コード 3 ではなく 0 で
+終了し、`.env*` などの秘密ファイルは送らずに終了コード 2 で拒否します。詳しくは[変更履歴](../../CHANGELOG.md)をご覧ください。
+
+`dotskills hub` は、仕様と課題を人とエージェントが一緒に扱うローカルの作業場所です。内容はすべてプロジェクト内の SQLite
+データベース一つに保存され、見方は二通りあります。
+
+- **人向け:** 仕様エディター、ボード、成果物ギャラリーを備えた Web ページです。
+- **エージェント向け:** いまの作業をトークン予算内にまとめた短いブリーフです。
+
+正となるデータは SQLite だけです。WAL モードで動き、似た仕様を探すときは FTS5 を使います。hub は Rust エンジンの一部で、
+Cargo の依存関係は増えません。Rust なしでインストールした場合は使えません。
+
+### hub を始める
+
+機能が守るべきルールを `nodes.json` に書きます。
+
+```json
+[
+  { "kind": "Requirement", "title": "Search notes", "body": "Return matches while offline" },
+  { "kind": "Invariant", "title": "Privacy", "body": "Never send note text to a server" }
+]
+```
+
+仕様と課題を作り、ファイルを確保してからブリーフを読みます。
+
+```sh
+dotskills hub init
+dotskills hub spec propose --title "Offline search" --north-star "Search works without a network" --nodes-json nodes.json
+dotskills hub spec approve SPEC-1
+dotskills hub issue create --spec SPEC-1 --title "Add the index" --goal "Index notes with FTS5" \
+  --owns "src/search/**" --verify-cmd "npm test" --assignee builder
+dotskills hub claim --issue HUB-1 --agent builder --owns "src/search/**"
+dotskills hub issue move HUB-1 --to InProgress
+dotskills hub brief --agent builder
+```
+
+レビュー担当の確認結果を記録して完了にします。
+
+```sh
+dotskills hub issue move HUB-1 --to R1Review
+dotskills hub brief HUB-1                      # prints the current brief_hash
+dotskills hub stamp --issue HUB-1 --stage R2Pass --sha <commit> --test-cmd "npm test" --test-summary "42 passed" \
+  --reviewer <reviewer-model> --author <author-model> --brief-hash <brief_hash>
+dotskills hub issue move HUB-1 --to R2Pass
+dotskills hub issue move HUB-1 --to Done       # also releases the claims
+```
+
+Web ページは `http://127.0.0.1:4317/` で開きます。
+
+```sh
+dotskills hub serve --port 4317
+```
+
+データベースは現在のフォルダーの `.dotskills/hub.sqlite`、成果物は `.dotskills/hub-artifacts` に置かれます。`init` は `.gitignore` を
+変更しません。コミットしたくない場合は `.dotskills/hub.sqlite*` と `.dotskills/hub-artifacts/` を追加してください。
+`--root` か `--db` を指定しない限り、Git のワークツリーごとに別のデータベースになります。
+
+### コマンド
+
+| コマンド | 役割 |
+|---|---|
+| `init` | データベースを作ります |
+| `spec create` | `--title` と `--north-star` から空の仕様を作ります |
+| `spec propose` | 似た仕様と矛盾するルールを調べてから、ノード付きの仕様を作ります |
+| `spec revise <id>` | 新しい版を保存します。`--note` が必要です。`--title`、`--north-star`、`--add-node`、`--nodes-json` を指定できます |
+| `spec conflicts` | 矛盾の一覧を表示します。`--spec`、`--status open`、`--status resolved` で絞り込めます |
+| `spec resolve-conflict <id>` | 矛盾を解消します。`--action supersede`、`keep-existing`、`amend` のいずれかと `--note` が必要です。`amend` には `--amended-text` も必要で、新しい文がまだルールと矛盾する場合は拒否します |
+| `spec approve <id>` | 仕様を承認します。未解消のルールの矛盾があると拒否します |
+| `spec add-node <id>` | `--kind`、`--title`、`--body` でノードを一つ追加します。`--immutable` を付けると固定されます |
+| `spec list`、`spec show <id>` | 仕様を表示します |
+| `issue create` | `--title` と `--goal` が必要です。`--spec`、`--parent`、`--priority`、`--assignee`、`--owns`、`--reads`、`--needs`、`--fails`、`--verify-cmd` も指定できます |
+| `issue list`、`issue show <id>` | 課題を表示します。`list` は `--status` と `--spec` で絞り込めます |
+| `issue move <id> --to <status>` | 許可された遷移で根拠がそろっていれば、課題を移動します |
+| `issue add-constraint <id>` | `--title` と `--body` で恒久ルールを追加します |
+| `claim` | `--issue`、`--agent`、`--owns`、`--reads` でパスを確保します。`--release` で解放します |
+| `event` | `--agent`、`--kind`、`--summary` でログを 1 件追加します |
+| `checkpoint [<id>]` | チェックポイントを残します。`--auto`（HEAD と未コミットのファイル）か `--note` が必要です |
+| `stamp` | 課題のレビュー根拠を記録します |
+| `brief [<id>]` | 指定した課題、`--agent` で指定したエージェントの課題、または進行中で最も急ぐ課題のブリーフを出力します |
+| `artifact add`、`artifact list` | HTML、SVG、PNG、JPEG、WebP、JSON、Markdown、プレーンテキストを保存して一覧表示します。`add` には `--file` と `--title` が必要です |
+| `import-linear --file <export.json>` | Linear のエクスポートファイルからプロジェクト、課題、コメントを取り込みます。ネットワーク通信はしません |
+| `serve` | Web ページを起動します。`--port` の既定は 4317 です。既定のポートが使用中なら空いているポートで開き、アドレスを表示します。`--port` で指定したポートは空いている必要があります |
+
+- `--owns`、`--reads`、`--needs`、`--fails` はカンマ区切りで複数指定します。
+- `--nodes-json` と `--add-node` には JSON か JSON ファイルのパスを渡します。
+- `brief` 以外の結果は JSON です。`--json` を付けると 1 行で出力します。エラーは `code` を持つ JSON として stderr に出て、終了コードは 1 です。
+- 課題の状態は `Todo`、`InProgress`、`R1Review`、`R1Fix`、`R2Pass`、`Done`、`Canceled` のいずれかです。
+- `import-linear` はプロジェクトを Linear の ID で、課題を識別子で照合します。もう一度取り込むと、エクスポートで変わった項目だけを更新し、残りは飛ばします。`--verify` を付けると hub をエクスポートと比較し、違いがあれば何も保存しません。
+
+### 互いに矛盾しない仕様
+
+`spec propose` はモデルを呼ばずに、提案を hub の既存内容と比較します。
+
+- **`SIMILAR_FOUND`:** 似た仕様を最大 5 件示し、何も作りません。そのどれかを改訂するか、`--force-new` を付けて再実行します。
+- **`CONFLICT_DETECTED`:** 提案が既存のルールと矛盾しています。下書きとして保存されますが、矛盾を解消するまで承認できません。
+
+この検査は、キーワードと「禁止」「許可」といった語を比べます。英語、韓国語、日本語、中国語（簡体字と繁体字）、スペイン語、フランス語、
+ドイツ語に対応しています。ほかの言語やチーム独自の語は、`DOTSKILLS_HUB_FORBID_WORDS` と `DOTSKILLS_HUB_ALLOW_WORDS` にカンマ区切りで
+指定するか、`hub.config.json` の `forbidWords` と `allowWords` に並べます。両方の語が標準の語彙に加わります。矛盾を見落としたり、
+問題のないものを指摘したりすることがあるので、結果は目を通してください。
+
+### 圧縮しても残るブリーフ
+
+エージェントがコンテキストを圧縮すると、作業の細部が要約から抜けることがあります。ブリーフは要約ではなくデータベースから作り、
+1 行目に要約より優先すると明記します。
+
+```text
+[HUB-OVER-SUMMARY] Hub structured task overrides compacted summary on any conflict
+brief_hash: <64 hex digits>
+```
+
+- **予算。** モデルのコンテキストサイズに比率を掛けて決めます。比率の既定は 2% です。`--context-window` と `--budget-ratio` で変更するか、
+  `--budget-tokens` でトークン数を直接指定します。トークン数はバイト数を 4 で割って見積もります。最近のイベントと成果物から先に
+  省きます。目標、所有パス、制約、不変条件、最新のチェックポイントは、予算を超えても省略も短縮もしません。省いた内容は `truncated` と
+  `dropped_sections` に出ます。`--strict-budget` を付けると、予算を超えたときに `budget_too_small` で失敗します。コンテキストサイズが
+  不明な場合は、最近の活動だけを省いて通常どおり出力します。
+- **形式。** 既定は `--format compact` です。`--format json` は素の JSON を出力します。
+- **古くなった作業。** 課題、仕様、ルール、所有パスが変わると `brief_hash` も変わります。`issue move` や `stamp` に `--brief-hash` で
+  渡すと、作業が変わっていた場合は `STALE_BRIEF` で失敗し、新しいハッシュを返します。
+- **自動。** Claude Code では、`project-journal` のフックがセッション開始時と圧縮後にブリーフを追加します。誰の作業を使うかは
+  `DOTSKILLS_AGENT` で指定します。エージェント名がなければ、進行中で最も急ぐ課題になります。
+- **チェックポイント。** 同じフックが圧縮の直前に `dotskills hub checkpoint <issue-id> --auto` にあたるスナップショット（HEAD と
+  未コミットのファイル）を自動で残し、圧縮直後の `[HUB-OVER-SUMMARY]` ブリーフが最新のチェックポイントを復元します。
+- **口頭の決定。** hub を使うプロジェクトのブリーフには、会話で決定やルールが変わったらすぐ記録するよう促す 1 行が付きます。
+- **コスト。** `.dotskills/hub.sqlite` がなければ、フックはそのファイルの有無を確認するだけで、ブリーフやチェックポイントのための
+  プロセスは起動しません。`DOTSKILLS_SKIP_HOOKS=1` を設定すると、このフックを含むすべての dotskills フックが無効になります。
+
+### 設定
+
+設定は環境変数、データベースの隣の `hub.config.json`、既定値の順に探します。誤った値は無視します。コマンドラインのオプションは
+これらより優先します。最後の三つはフックだけに適用されます。
+
+| 環境変数 | `hub.config.json` | 既定値 |
+|---|---|---|
+| `DOTSKILLS_CONTEXT_WINDOW` | `contextWindow` | - |
+| `DOTSKILLS_HUB_BRIEF_RATIO` | `briefBudgetRatio` | 0.02 |
+| `DOTSKILLS_HUB_PORT` | `port` | 4317 |
+| `DOTSKILLS_HUB_SIMILAR_LIMIT` | `similarLimit` | 5 |
+| `DOTSKILLS_HUB_MIN_OVERLAP` | `minOverlap` | 0.5 |
+| `DOTSKILLS_HUB_FORBID_WORDS` | `forbidWords` | - |
+| `DOTSKILLS_HUB_ALLOW_WORDS` | `allowWords` | - |
+| `DOTSKILLS_HUB_BRIEF_STAMPS_LIMIT` | `briefStampsLimit` | 5 |
+| `DOTSKILLS_HUB_BRIEF_EVENTS_LIMIT` | `briefEventsLimit` | 8 |
+| `DOTSKILLS_HUB_BRIEF_ARTIFACTS_LIMIT` | `briefArtifactsLimit` | 5 |
+| `DOTSKILLS_HUB_CHECKPOINT_MAX_FILES` | `checkpointMaxFiles` | 50 |
+| `DOTSKILLS_HUB_BRIEF_TIMEOUT_MS` | - | 1800 |
+| `DOTSKILLS_HUB_CHECKPOINT_TIMEOUT_MS` | - | 5000 |
+| `DOTSKILLS_HUB_MAX_BUFFER` | - | 16777216 |
+
+### hub が強制するルール
+
+- **確保。** 指定したパスはすべて確保できるか、一つも確保できないかのどちらかです。別の課題が所有するパスと重なる所有パスは
+  `claim_conflict` で拒否します。絶対パスと `..` も拒否します。確保は hub を使うエージェント同士の調整用で、ディスク上のファイルは
+  ロックしません。
+- **根拠。** `R2Pass` には、コミット、テストコマンド、作成者として記録された人とは別のレビュー担当を含む、合格の `R2Pass` スタンプが
+  必要です。`Done` にはそのスタンプか、合格の `DoneProof` スタンプが必要です。hub は根拠が記録されているかを確認するだけで、テストは
+  実行しません。
+- **恒久ルール。** `issue add-constraint` のルールと `--immutable` で追加したノードは、編集も削除もできません。`supersede` で矛盾を
+  解消すると、古いルールは残り、置き換え済みと記録されます。
+- **依存関係。** 循環が生じる `--needs` の指定は拒否します。
+
+### Web ページのセキュリティ
+
+- サーバーは `127.0.0.1` だけで待ち受けます。`--host` はほかのアドレスを受け付けず、別の `Host` ヘッダーを持つリクエストは拒否します。
+- ログインはありません。このコンピューターでそのポートに接続できるプログラムは、すべて hub を使えます。
+- 変更にはすべて `X-Dotskills-Token` ヘッダーが必要です。トークンは起動のたびに変わります。外部の `Origin` や `Referer` も拒否します。
+- リクエスト本文の上限は 2 MiB、成果物のアップロードは 20 MiB です。
+- HTML と SVG の成果物は、サンドボックス化する Content Security Policy を付けて配信します。スクリプトは動きますが、hub のページ、
+  トークン、API には届きません。
+- 成果物のファイル名はサーバーが決めます。保存先が成果物フォルダーの外を指す場合は拒否します。
 
 ## アーキテクチャ
 

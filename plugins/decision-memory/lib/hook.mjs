@@ -72,6 +72,7 @@ const isMain = url => { try { return url === pathToFileURL(fs.realpathSync(proce
  */
 export function defineHook(url, run) {
   const handle = async (input, { args = [] } = {}) => {
+    if (process.env.DOTSKILLS_SKIP_HOOKS === '1') return null;
     // Grok 은 ~/.claude/settings.json 의 훅도 돌리는데, 거기서 낸 글은 버려진다. 다리를 거친 쪽만 일하게 한다.
     if (process.env.GROK_HOOK_EVENT && !process.env.DOTSKILLS_HOOK_BRIDGE) return null;
     try {

@@ -128,7 +128,7 @@ dotskills install
 | `gortex` | 代码图工具。会从 GitHub 下载第三方二进制文件 |
 | `humanizer-ko` | 修改读起来像机器写的韩文 |
 | `impeccable` | 设计、点评和打磨用户界面。首次运行会下载约 22 MB 的第三方引擎，并核对 SHA-256 |
-| `jev` | 把你提交判断的文本发送到外部 API。需要你自己的密钥 |
+| `jev` | 把你提交判断的文本发送给外部模型。没有 API 密钥也能用：按 Jev、OpenAI Decisions、小型 API 模型、已登录的订阅制 CLI 的顺序自动回退，CLI 只用小型模型、不带钩子地运行一次。全都不可用时返回 `degraded` 结果 |
 | `master-prompt` | 在每个宿主的全局指令中加入一组通用工作规则。其中一条要求在选择 AI 模型之前，当天核实是否可用、商用许可、成本和语言适配 |
 | `parallel-orchestration` | 指导如何把工作分给多个智能体 |
 | `task-observer` | 把反复出现的麻烦变成技能改进 |
@@ -196,6 +196,169 @@ dotskills eval-gate --base main --dry-run
 - `guide` 检查 `GUIDE.md`，也就是一张不超过 3 KB 的项目说明卡。
 - `test-affected` 列出一次改动可能影响的 Rust、JavaScript、TypeScript 和 Python 测试。无法确定时会选中全部测试。
 - `eval-gate` 用于修改 dotskills 本身。只有提交涉及钩子、技能、说明卡或 CLI 时，才会运行相应的测试。
+
+## dotskills hub
+
+hub 与无需 API 密钥的 `jev` 回退一同在 v2.0.0 中加入。v2.0.0 与 v1.x 的钩子、技能和 CLI 工作流兼容。
+可选插件 `jev` 有两处有意的行为变更：提问时没有可用后端，退出码为 0 而不是 3；遇到 `.env*` 等机密文件时拒绝发送，退出码为 2。详见[更新日志](../../CHANGELOG.md)。
+
+`dotskills hub` 是你和智能体共用的本地工作区，用来管理规格和议题。所有内容都保存在项目里的一个 SQLite 数据库中，有两种查看方式：
+
+- **给人看：** 一个网页，包含规格编辑器、看板和产物画廊。
+- **给智能体看：** 当前任务的简短简报，按 token 预算裁剪。
+
+SQLite 是唯一的数据源，使用 WAL 模式，并用 FTS5 查找相似的规格。hub 是 Rust 引擎的一部分，不增加任何 Cargo 依赖。不带 Rust 的安装没有它。
+
+### 开始使用 hub
+
+在 `nodes.json` 中写下功能要遵守的规则：
+
+```json
+[
+  { "kind": "Requirement", "title": "Search notes", "body": "Return matches while offline" },
+  { "kind": "Invariant", "title": "Privacy", "body": "Never send note text to a server" }
+]
+```
+
+创建规格和议题，认领文件，然后读取简报：
+
+```sh
+dotskills hub init
+dotskills hub spec propose --title "Offline search" --north-star "Search works without a network" --nodes-json nodes.json
+dotskills hub spec approve SPEC-1
+dotskills hub issue create --spec SPEC-1 --title "Add the index" --goal "Index notes with FTS5" \
+  --owns "src/search/**" --verify-cmd "npm test" --assignee builder
+dotskills hub claim --issue HUB-1 --agent builder --owns "src/search/**"
+dotskills hub issue move HUB-1 --to InProgress
+dotskills hub brief --agent builder
+```
+
+附上评审者给出的证据，完成议题：
+
+```sh
+dotskills hub issue move HUB-1 --to R1Review
+dotskills hub brief HUB-1                      # prints the current brief_hash
+dotskills hub stamp --issue HUB-1 --stage R2Pass --sha <commit> --test-cmd "npm test" --test-summary "42 passed" \
+  --reviewer <reviewer-model> --author <author-model> --brief-hash <brief_hash>
+dotskills hub issue move HUB-1 --to R2Pass
+dotskills hub issue move HUB-1 --to Done       # also releases the claims
+```
+
+在 `http://127.0.0.1:4317/` 打开网页：
+
+```sh
+dotskills hub serve --port 4317
+```
+
+数据库位于当前文件夹的 `.dotskills/hub.sqlite`，产物放在 `.dotskills/hub-artifacts`。`init` 不会修改 `.gitignore`。如果不想提交它们，
+请自行添加 `.dotskills/hub.sqlite*` 和 `.dotskills/hub-artifacts/`。除非传入 `--root` 或 `--db`，每个 Git 工作树都有自己的数据库。
+
+### 命令
+
+| 命令 | 用途 |
+|---|---|
+| `init` | 创建数据库 |
+| `spec create` | 用 `--title` 和 `--north-star` 创建空规格 |
+| `spec propose` | 先查找相似规格和相互矛盾的规则，再创建带节点的规格 |
+| `spec revise <id>` | 保存新版本。需要 `--note`。可带 `--title`、`--north-star`、`--add-node` 或 `--nodes-json` |
+| `spec conflicts` | 列出冲突。用 `--spec`、`--status open` 或 `--status resolved` 筛选 |
+| `spec resolve-conflict <id>` | 关闭冲突。需要 `--action supersede`、`keep-existing` 或 `amend`，以及 `--note`。`amend` 还需要 `--amended-text`，如果新文本仍与规则矛盾则会拒绝 |
+| `spec approve <id>` | 批准规格。存在未解决的规则冲突时会拒绝 |
+| `spec add-node <id>` | 用 `--kind`、`--title` 和 `--body` 添加一个节点。`--immutable` 会将其锁定 |
+| `spec list`、`spec show <id>` | 查看规格 |
+| `issue create` | 需要 `--title` 和 `--goal`。还可带 `--spec`、`--parent`、`--priority`、`--assignee`、`--owns`、`--reads`、`--needs`、`--fails` 和 `--verify-cmd` |
+| `issue list`、`issue show <id>` | 查看议题。`list` 可用 `--status` 和 `--spec` 筛选 |
+| `issue move <id> --to <status>` | 在状态流转允许且证据齐全时移动议题 |
+| `issue add-constraint <id>` | 用 `--title` 和 `--body` 添加永久规则 |
+| `claim` | 用 `--issue`、`--agent`、`--owns` 和 `--reads` 认领路径。`--release` 归还 |
+| `event` | 用 `--agent`、`--kind` 和 `--summary` 添加一条日志 |
+| `checkpoint [<id>]` | 记录检查点。需要 `--auto`（HEAD 和未提交的文件）或 `--note` |
+| `stamp` | 记录议题的评审证据 |
+| `brief [<id>]` | 输出指定议题、`--agent` 指定智能体的议题，或进行中最紧急议题的简报 |
+| `artifact add`、`artifact list` | 保存和列出 HTML、SVG、PNG、JPEG、WebP、JSON、Markdown 和纯文本文件。`add` 需要 `--file` 和 `--title` |
+| `import-linear --file <export.json>` | 从 Linear 导出文件导入项目、议题和评论。不发起网络请求 |
+| `serve` | 启动网页。`--port` 默认是 4317。默认端口被占用时，会改用空闲端口并输出地址。用 `--port` 指定的端口必须空闲 |
+
+- `--owns`、`--reads`、`--needs` 和 `--fails` 接受逗号分隔的列表。
+- `--nodes-json` 和 `--add-node` 接受 JSON 或 JSON 文件路径。
+- 除 `brief` 外，结果都是 JSON。`--json` 将其输出在一行。错误以带 `code` 的 JSON 写到 stderr，退出码为 1。
+- 议题状态为 `Todo`、`InProgress`、`R1Review`、`R1Fix`、`R2Pass`、`Done` 或 `Canceled`。
+- `import-linear` 按 Linear ID 匹配项目，按标识符匹配议题。再次导入时，只更新导出文件中有变化的内容，其余跳过。带 `--verify` 时会将 hub 与导出文件比对，若有差异则什么都不保存。
+
+### 互不矛盾的规格
+
+`spec propose` 不调用模型，直接把提案与 hub 中的现有内容比较：
+
+- **`SIMILAR_FOUND`：** 最多列出五个相似规格，且不创建任何内容。修订其中一个，或加上 `--force-new` 重新执行。
+- **`CONFLICT_DETECTED`：** 提案与现有规则矛盾。它会保存为草稿，冲突解决前无法批准。
+
+这项检查比较关键词以及“禁止”“允许”之类的词，支持英语、韩语、日语、简体中文、繁体中文、西班牙语、法语和德语。其他语言或团队用语
+可以写在 `DOTSKILLS_HUB_FORBID_WORDS` 和 `DOTSKILLS_HUB_ALLOW_WORDS` 中，用逗号分隔，也可以写进 `hub.config.json` 的 `forbidWords` 和
+`allowWords` 列表。两处的词都会加入内置词汇。检查可能漏掉矛盾，也可能误报无害的内容，请查看结果。
+
+### 压缩后仍然保留的简报
+
+智能体压缩上下文时，任务细节可能在摘要中丢失。简报不取自摘要，而是从数据库生成，并在第一行声明它优先于摘要：
+
+```text
+[HUB-OVER-SUMMARY] Hub structured task overrides compacted summary on any conflict
+brief_hash: <64 hex digits>
+```
+
+- **预算。** 预算等于模型的上下文窗口乘以比例，比例默认是 2%。可用 `--context-window` 和 `--budget-ratio` 修改，或用 `--budget-tokens`
+  直接指定 token 数。token 数按字节数除以 4 估算。最先丢弃近期事件和产物。目标、所有权路径、约束、不变量和最新检查点即使超出预算
+  也绝不丢弃或缩短。`truncated` 和 `dropped_sections` 会列出省略的内容。加上 `--strict-budget` 后，超出预算时命令会以
+  `budget_too_small` 失败。不知道上下文窗口大小时，只省略近期活动，命令照常成功。
+- **格式。** 默认是 `--format compact`。`--format json` 输出纯 JSON。
+- **过期的任务。** 议题、规格、规则或所有权路径发生变化时，`brief_hash` 也会变化。用 `--brief-hash` 把它传给 `issue move` 或 `stamp`，
+  若任务已经改变，命令会以 `STALE_BRIEF` 失败并返回新的哈希。
+- **自动注入。** 在 Claude Code 中，`project-journal` 钩子会在会话开始时和压缩后加入简报。用 `DOTSKILLS_AGENT` 指定使用谁的任务。
+  没有智能体名称时，取进行中最紧急的议题。
+- **检查点。** 同一组钩子会在压缩前自动记录相当于 `dotskills hub checkpoint <issue-id> --auto` 的快照（HEAD 和未提交的文件），
+  压缩后的 `[HUB-OVER-SUMMARY]` 简报会恢复最新的检查点。
+- **口头决定。** 使用 hub 的项目，简报里会带一行提醒：对话中的决定或规则有变化时，要立即记录下来。
+- **开销。** 没有 `.dotskills/hub.sqlite` 时，钩子只检查这一个文件，不为简报或检查点启动任何进程。
+  设置 `DOTSKILLS_SKIP_HOOKS=1` 会关闭包括它在内的所有 dotskills 钩子。
+
+### 设置
+
+每项设置依次从环境变量、数据库旁的 `hub.config.json` 和默认值中读取。错误的值会被忽略。命令行选项优先于以上各项。最后三项只用于钩子。
+
+| 环境变量 | `hub.config.json` | 默认值 |
+|---|---|---|
+| `DOTSKILLS_CONTEXT_WINDOW` | `contextWindow` | - |
+| `DOTSKILLS_HUB_BRIEF_RATIO` | `briefBudgetRatio` | 0.02 |
+| `DOTSKILLS_HUB_PORT` | `port` | 4317 |
+| `DOTSKILLS_HUB_SIMILAR_LIMIT` | `similarLimit` | 5 |
+| `DOTSKILLS_HUB_MIN_OVERLAP` | `minOverlap` | 0.5 |
+| `DOTSKILLS_HUB_FORBID_WORDS` | `forbidWords` | - |
+| `DOTSKILLS_HUB_ALLOW_WORDS` | `allowWords` | - |
+| `DOTSKILLS_HUB_BRIEF_STAMPS_LIMIT` | `briefStampsLimit` | 5 |
+| `DOTSKILLS_HUB_BRIEF_EVENTS_LIMIT` | `briefEventsLimit` | 8 |
+| `DOTSKILLS_HUB_BRIEF_ARTIFACTS_LIMIT` | `briefArtifactsLimit` | 5 |
+| `DOTSKILLS_HUB_CHECKPOINT_MAX_FILES` | `checkpointMaxFiles` | 50 |
+| `DOTSKILLS_HUB_BRIEF_TIMEOUT_MS` | - | 1800 |
+| `DOTSKILLS_HUB_CHECKPOINT_TIMEOUT_MS` | - | 5000 |
+| `DOTSKILLS_HUB_MAX_BUFFER` | - | 16777216 |
+
+### hub 强制执行的规则
+
+- **认领。** 一次认领要么拿到全部路径，要么一个也拿不到。与其他议题所有的路径重叠时，会以 `claim_conflict` 拒绝。绝对路径和 `..`
+  也会被拒绝。认领只用于协调使用 hub 的智能体，不会锁定磁盘上的文件。
+- **证据。** `R2Pass` 需要一个通过的 `R2Pass` 戳记，其中包含提交、测试命令，以及一位不是所记作者的评审者。`Done` 需要该戳记或
+  一个通过的 `DoneProof` 戳记。hub 只检查证据是否已记录，不运行测试。
+- **永久规则。** `issue add-constraint` 添加的规则和用 `--immutable` 添加的节点不能编辑或删除。用 `supersede` 解决冲突时，旧规则
+  会保留，但标记为已被替换。
+- **依赖。** 会形成环的 `--needs` 列表会被拒绝。
+
+### 网页的安全性
+
+- 服务器只监听 `127.0.0.1`。`--host` 不接受其他地址，带有外部 `Host` 请求头的请求会被拒绝。
+- 没有登录。本机上任何能访问该端口的程序都可以使用 hub。
+- 每次更改都需要 `X-Dotskills-Token` 请求头。令牌在每次启动时重新生成。外部的 `Origin` 或 `Referer` 同样会被拒绝。
+- 请求体上限为 2 MiB，上传产物时为 20 MiB。
+- HTML 和 SVG 产物通过带沙箱限制的 Content Security Policy 提供。其中的脚本可以运行，但访问不到 hub 页面、令牌和 API。
+- 产物文件名由服务器决定，存储路径指向产物文件夹之外时会被拒绝。
 
 ## 架构
 

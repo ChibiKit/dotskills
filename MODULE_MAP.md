@@ -38,6 +38,22 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 켜기: `dotskills hook-mode rust`. 되돌리기: `dotskills hook-mode js` 한 줄이면 등록과 이미 열린 세션이 함께 JS 로 돌아간다. 한 세션만 바꾸려면 환경변수 `DOTSKILLS_HOOK_ENGINE=js|rust` 를 쓴다. 정하지 않으면 js 다.
 - 규칙: 결정 기억의 규칙은 `plugins/decision-memory/lib` 와 두 벌이다. 한쪽을 고치면 `engine/tests/workflow/hook_differential.rs` 가 다른 쪽도 고치라고 알린다. 다섯 호스트의 입출력은 `tests/hook-golden-contract.json` 하나로 맞춘다.
 
+### `engine/src/hub`
+- 파일: `api.rs`, `artifacts.rs`, `brief.rs`, `budget.rs`, `checkpoint.rs`, `cli.rs`, `dag.rs`, `import_linear.rs`, `intel.rs`, `lexicon.rs`, `mod.rs`, `schema.rs`, `server.rs`, `settings.rs`, `sql.rs`, `sse.rs`, `store.rs`, `types.rs`
+- 역할: `dotskills hub`. 명세·이슈·소유권·검수 증거를 `.dotskills/hub.sqlite` 한 파일에 둔다.
+- 공개: `HubStore`(`store.rs`, 명세 판정은 `intel.rs`, 여덟 언어의 금지·허용 어휘는 `lexicon.rs`, 지시 요약은 `brief.rs`, 압축 직전 상태는 `checkpoint.rs`, 첨부 파일은 `artifacts.rs`, 옮겨 오기는 `import_linear.rs`), `cli::run_cli_with_serve`(서버는 콜백으로 받는다), `server::start`·`serve`(127.0.0.1 에서만 연다).
+- 의존: `cli` 와 `server` → `api`·`sse` 가 같은 `store`·`intel`·`brief`·`checkpoint`·`artifacts` 를 부른다 → `sql` → `dag`·`types`. 표는 `schema.rs` 에만 있다.
+- 설정: 한도·비율·기본 포트는 `settings.rs` 에만 적는다(환경변수 → `hub.config.json` → 기본값). 브리프 예산은 `budget.rs` 가 정한다. 주소·CSP·요청 크기는 보안 값이라 설정으로 열지 않는다.
+- 요청 검사: Host·토큰·Origin·크기는 `server.rs` 가 본문을 읽기 전에 본다. `api.rs` 는 길 안내만 한다.
+- 금지: `cli.rs` 나 서버에 SQL·상태 규칙을 두지 않는다. 규칙은 `HubStore` 에 넣어 명령줄과 API 가 함께 쓴다.
+- 분할 계획: `store.rs` 가 800줄에 닿으면 산출물과 이벤트를, `types.rs` 는 소유권 경로를, `cli.rs` 는 인자 읽기를, `server.rs` 는 요청 머리 읽기를 떼어 낸다.
+
+### `engine/src/hub/ui`
+- 파일: `app.js`, `artifacts.js`, `board.js`, `specs.js`
+- 역할: 엔진에 `include_str!` 로 들어가는 웹 화면. `index.html`·`styles.css` 와 함께 `server.rs` 가 내준다. 빌드 도구와 외부 자원을 쓰지 않는다.
+- 금지: HTML 문자열을 만들지 않는다. 사용자 글은 언제나 텍스트 노드로 넣는다. 새 이벤트 종류는 `app.js` 의 `EVENT_KINDS` 에도 적는다(`tests/hub-ui.test.mjs` 가 확인한다).
+- 분할 계획: `specs.js` 는 충돌 카드와 개정 이력을, `board.js` 는 이슈 서랍을, `app.js` 는 폼과 대화상자를 떼어 낸다.
+
 ### `engine/src/guard`
 - 파일: `json.rs`, `ledger.rs`, `tests.rs`
 - `json.rs`는 값과 중복 키를 한 번에 읽고, `ledger.rs`는 과제 장부를 명령마다 한 번만 읽는다.
@@ -105,7 +121,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `mod.rs`
 
 ### `engine/tests/store`
-- 파일: `context_store_size.rs`, `db_claim.rs`, `db_claim2.rs`, `db_claim3.rs`, `db_claim4.rs`, `db_claim5.rs`, `main.rs`, `map_query.rs`, `runtime_db.rs`
+- 파일: `context_store_size.rs`, `db_claim.rs`, `db_claim2.rs`, `db_claim3.rs`, `db_claim4.rs`, `db_claim5.rs`, `hub_core.rs`, `hub_intel.rs`, `main.rs`, `map_query.rs`, `runtime_db.rs`
 - 크레이트 하나. 문맥·지도·실행 상태·스킬 DB.
 
 ### `engine/tests/store/context_mode`
@@ -122,7 +138,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `mod.rs`
 
 ### `engine/tests/workflow`
-- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
+- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `hub_cli.rs`, `hub_server.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
 - 크레이트 하나. 훅·점검표·프로젝트 시작.
 
 ### `engine/tests/workflow/gitrepo`
@@ -178,20 +194,21 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `on-pre-dispatch.mjs`
 
 ### `plugins/jev/scripts`
-- 파일: `backend.mjs`, `cli.mjs`, `credit.mjs`, `decisions.mjs`, `dispatch-args.mjs`, `hook-host.mjs`, `jev.mjs`, `model-resolver.mjs`, `providers.mjs`, `retry-prompt.mjs`, `review-models.mjs`, `review-request.mjs`, `review-safety.mjs`, `review-store.mjs`, `review-tier.mjs`, `tier-brief.mjs`, `tier-guard.mjs`, `tier-records.mjs`, `tier-targets.mjs`, `tier.mjs`, `tiers.mjs`
+- 파일: `ask-cache.mjs`, `backend.mjs`, `cli-adapters.mjs`, `cli-run.mjs`, `cli.mjs`, `credit.mjs`, `decisions.mjs`, `dispatch-args.mjs`, `fallback.mjs`, `hook-host.mjs`, `jev.mjs`, `lite-models.mjs`, `llm-api.mjs`, `llm-schema.mjs`, `llm-text.mjs`, `model-resolver.mjs`, `providers.mjs`, `retry-prompt.mjs`, `review-models.mjs`, `review-request.mjs`, `review-safety.mjs`, `review-store.mjs`, `review-tier.mjs`, `state-file.mjs`, `tier-brief.mjs`, `tier-guard.mjs`, `tier-records.mjs`, `tier-rules.mjs`, `tier-targets.mjs`, `tier.mjs`, `tiers.mjs`
 - 진입점: `jev.mjs`(CLI 와 공개 이름), `providers.mjs`(`ask`), `review-tier.mjs`, `tier-guard.mjs`. 나머지는 이 넷이 부르는 부품이고, 모든 파일은 400줄 이하로 둔다.
-- 질문: `backend.mjs`(백엔드 선택·비밀 가림) → `credit.mjs`(크레딧 부족 판정·알림), `decisions.mjs`(Decisions API 변환·호출) → `providers.mjs`
-- 작업 등급: `tiers.mjs`(등급표·사용자 설정) → `tier.mjs`(판정), `tier-targets.mjs`(호스트별 모델 배정), `tier-brief.mjs`(판정용 요약), `retry-prompt.mjs`
+- 질문: `backend.mjs`(백엔드 선택·신뢰도 출처), `llm-text.mjs`(비밀 가림·지시문) → `credit.mjs`(크레딧 부족 판정·알림), `decisions.mjs`(Decisions API 변환·호출) → `providers.mjs`
+- 3~5순위: `lite-models.mjs`(최경량 모델), `llm-schema.mjs`(JSON 스키마·답 정규화) → `llm-api.mjs`(3순위), `cli-adapters.mjs`(CLI 별 인자)·`cli-run.mjs`(격리 실행·시간 초과, 4순위), `ask-cache.mjs` → `fallback.mjs`(사다리·강등 응답)
+- 작업 등급: `tiers.mjs`(등급표·사용자 설정) → `tier-rules.mjs`(모델 없이 정하는 규칙) → `tier.mjs`(판정), `tier-targets.mjs`(호스트별 모델 배정), `tier-brief.mjs`(판정용 요약), `retry-prompt.mjs`
 - 검수 등급: `review-models.mjs`, `review-request.mjs`(요청서·커밋 범위), `review-safety.mjs`(안전 규칙·프로젝트 설정), `review-store.mjs`(캐시·계획) → `review-tier.mjs`
 - 난이도 가드: `tier-records.mjs`(설정·기록), `dispatch-args.mjs`(명령줄 읽기·비교), `hook-host.mjs`(호스트 판정) → `tier-guard.mjs`
-- 명령줄: `cli.mjs`. 새 명령은 여기에 함수 하나로 더한다.
+- 명령줄: `cli.mjs`, `state-file.mjs`(밖으로 나갈 파일 읽기·비밀 파일 차단). 새 명령은 여기에 함수 하나로 더한다.
 
 ### `plugins/jev/tests`
-- 파일: `decisions-credit.test.mjs`, `decisions.test.mjs`, `dsjev1g.test.mjs`, `dsjev1h-state.test.mjs`, `dsjev1h.test.mjs`, `model-override.test.mjs`, `model-refresh.test.mjs`, `pure.test.mjs`, `reorg_jevfix_a.test.mjs`, `review-tier-policy.test.mjs`, `review-tier.test.mjs`, `tier-brief.test.mjs`, `tier-guard-worker.test.mjs`, `tier-guard.test.mjs`
+- 파일: `decisions-credit.test.mjs`, `decisions.test.mjs`, `dsjev1g.test.mjs`, `dsjev1h-state.test.mjs`, `dsjev1h.test.mjs`, `ladder-api.test.mjs`, `ladder-cli.test.mjs`, `ladder-safety.test.mjs`, `model-override.test.mjs`, `model-refresh.test.mjs`, `pure.test.mjs`, `reorg_jevfix_a.test.mjs`, `review-tier-policy.test.mjs`, `review-tier.test.mjs`, `tier-brief.test.mjs`, `tier-guard-worker.test.mjs`, `tier-guard.test.mjs`
 - `pure.test.mjs`는 프로세스를 띄우지 않고 순수 함수·공개 이름·줄 수 상한을 본다.
 
 ### `plugins/jev/tests/support`
-- 파일: `decisions-env.mjs`, `dsjev1h-env.mjs`, `fake-keys.mjs`, `listen.mjs`, `review-tier-env.mjs`, `tier-guard-env.mjs`
+- 파일: `decisions-env.mjs`, `dsjev1h-env.mjs`, `fake-cli.mjs`, `fake-keys.mjs`, `isolate.mjs`, `ladder-env.mjs`, `listen.mjs`, `review-tier-env.mjs`, `tier-guard-env.mjs`
 
 ### `plugins/maintenance/tests`
 - 파일: `tmpc1-session-start.test.mjs`
@@ -206,7 +223,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `modgate1b.test.mjs`, `split-optional.test.mjs`, `split.test.mjs`
 
 ### `plugins/project-journal/hooks-handlers`
-- 파일: `on-compact.mjs`, `on-session-start.mjs`, `on-stop.mjs`, `on-tool-use.mjs`
+- 파일: `hub-brief.mjs`, `on-compact.mjs`, `on-session-start.mjs`, `on-stop.mjs`, `on-tool-use.mjs`
 
 ### `plugins/project-journal/lib`
 - 파일: `decision-cli.mjs`
@@ -232,7 +249,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `cli.mjs`, `codex-trust.mjs`, `dotskills-config.mjs`, `eval-gate.mjs`, `hook-bridge.mjs`, `install.mjs`, `migrate.mjs`, `privacy-gate.mjs`, `protect-marker.mjs`, `push-worktree-cleanup.mjs`, `test-all.mjs`, `worktree-common.mjs`, `worktree-safety.mjs`
 
 ### `scripts/commands`
-- 파일: `context.mjs`, `doctor.mjs`, `guide.mjs`, `hook-mode.mjs`, `map.mjs`, `migrate.mjs`, `plugins.mjs`, `test-affected.mjs`, `uninstall.mjs`
+- 파일: `context.mjs`, `doctor.mjs`, `engine.mjs`, `guide.mjs`, `hook-mode.mjs`, `map.mjs`, `migrate.mjs`, `plugins.mjs`, `test-affected.mjs`, `uninstall.mjs`
 - 역할: 하위 명령 하나가 파일 하나다. `scripts/cli.mjs` 는 고른 명령만 불러온다. 정적 import 를 `cli.mjs` 에 더하지 않는다.
 
 ### `scripts/lib`
@@ -255,7 +272,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `impeccable.cmd`
 
 ### `tests`
-- 파일: `atomic-engine-replace.test.mjs`, `cli-guidance.test.mjs`, `cli-lazy.test.mjs`, `cli.test.mjs`, `codex-sync.test.mjs`, `daily-simplify.test.mjs`, `decision-two-tier-hosts.test.mjs`, `dotskills-config.test.mjs`, `dsinst1-tier-engine.test.mjs`, `dsinstfix1-tier-engine.test.mjs`, `dsmp1-master-prompt-install.test.mjs`, `dsto1-task-observer-install.test.mjs`, `engine-install-restore.test.mjs`, `engine-install.test.mjs`, `engine-prebuilt.test.mjs`, `engine-prev.test.mjs`, `engine-test-layout.test.mjs`, `engine-toolchain.test.mjs`, `eval-gate-rust.test.mjs`, `eval-gate.test.mjs`, `fake-cargo.cjs`, `gortex-install.test.mjs`, `grok-host.test.mjs`, `guide.test.mjs`, `hook-golden-contract.test.mjs`, `hook-golden-mode.test.mjs`, `hook-inprocess.test.mjs`, `hook-order.test.mjs`, `host-config-patch.test.mjs`, `impeccable-skill.test.mjs`, `install-preserved-same-version.test.mjs`, `install-sync.test.mjs`, `local-plugin-hooks.test.mjs`, `migrate.test.mjs`, `model-check-discipline.test.mjs`, `module-map-recursive.test.mjs`, `orchestration-compile-defense.test.mjs`, `plugin-disable.test.mjs`, `plugin-hooks-install.test.mjs`, `privacy-gate.test.mjs`, `protect-discover.test.mjs`, `protect-marker.test.mjs`, `push-worktree-cleanup.test.mjs`, `registry.test.mjs`, `shared-skill.test.mjs`, `skill-size.test.mjs`, `tconc1-test-all.test.mjs`, `test-affected-imports.test.mjs`, `test-affected-node.test.mjs`, `test-affected.test.mjs`, `tmpc1-test-all.test.mjs`, `tmpclean-worktree-parity.test.mjs`
+- 파일: `atomic-engine-replace.test.mjs`, `cli-guidance.test.mjs`, `cli-lazy.test.mjs`, `cli.test.mjs`, `codex-sync.test.mjs`, `daily-simplify.test.mjs`, `decision-two-tier-hosts.test.mjs`, `dotskills-config.test.mjs`, `dsinst1-tier-engine.test.mjs`, `dsinstfix1-tier-engine.test.mjs`, `dsmp1-master-prompt-install.test.mjs`, `dsto1-task-observer-install.test.mjs`, `engine-install-restore.test.mjs`, `engine-install.test.mjs`, `engine-prebuilt.test.mjs`, `engine-prev.test.mjs`, `engine-test-layout.test.mjs`, `engine-toolchain.test.mjs`, `eval-gate-rust.test.mjs`, `eval-gate.test.mjs`, `fake-cargo.cjs`, `gortex-install.test.mjs`, `grok-host.test.mjs`, `guide.test.mjs`, `hook-golden-contract.test.mjs`, `hook-golden-mode.test.mjs`, `hook-inprocess.test.mjs`, `hook-order.test.mjs`, `hook-skip.test.mjs`, `host-config-patch.test.mjs`, `hub-hook-reinject.test.mjs`, `hub-live.test.mjs`, `hub-ui.test.mjs`, `impeccable-skill.test.mjs`, `install-preserved-same-version.test.mjs`, `install-sync.test.mjs`, `local-plugin-hooks.test.mjs`, `migrate.test.mjs`, `model-check-discipline.test.mjs`, `module-map-recursive.test.mjs`, `orchestration-compile-defense.test.mjs`, `plugin-disable.test.mjs`, `plugin-hooks-install.test.mjs`, `privacy-gate.test.mjs`, `protect-discover.test.mjs`, `protect-marker.test.mjs`, `push-worktree-cleanup.test.mjs`, `registry.test.mjs`, `shared-skill.test.mjs`, `skill-size.test.mjs`, `tconc1-test-all.test.mjs`, `test-affected-imports.test.mjs`, `test-affected-node.test.mjs`, `test-affected.test.mjs`, `tmpc1-test-all.test.mjs`, `tmpclean-worktree-parity.test.mjs`
 
 ### `tests/support`
-- 파일: `affected-repo.mjs`, `count-spawns.cjs`, `fake-codex.mjs`, `fake-engine.mjs`, `hook-sandbox.mjs`
+- 파일: `affected-repo.mjs`, `chrome.mjs`, `count-spawns.cjs`, `fake-codex.mjs`, `fake-engine.mjs`, `hook-sandbox.mjs`

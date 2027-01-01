@@ -5,6 +5,8 @@ const USAGE = `dotskills <command>
   install    [--with a,b] [--without c] [--host claude] [--dry-run]
   map        index | query <keywords...> [--root DIR] [--db FILE] [--with-guide]
              check [--recursive] [--strict] [--root DIR]
+  hub        init | spec | issue | claim | stamp | artifact | brief | checkpoint [--root DIR]
+             serve [--port N] [--no-open]   이 PC 에서만 열리는 웹 화면을 띄운다
   guide      init | check [--root DIR]
   eval-gate  [--base REF] [--head REF] [--dry-run] [--json]
   test-affected  [--base REF] [--head REF] [--root DIR] [--explain] [--json]
@@ -20,6 +22,7 @@ const USAGE = `dotskills <command>
 const COMMANDS = {
   install: async () => (await import("./install.mjs")).install,
   map: async () => (await import("./commands/map.mjs")).map,
+  hub: async () => (await import("./commands/engine.mjs")).hub,
   guide: async () => (await import("./commands/guide.mjs")).guide,
   "eval-gate": async () => (await import("./eval-gate.mjs")).evalGate,
   "test-affected": async () => (await import("./commands/test-affected.mjs")).testAffected,

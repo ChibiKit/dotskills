@@ -85,16 +85,28 @@ export function listTrackedRepos({ home = os.homedir(), env = process.env } = {}
   return out;
 }
 
+/**
+ * 연결된 작업 트리면 본 저장소 루트, 아니면 null. 서브모듈은 `.git` 이 파일이어도 commondir 가 없어 null 이다.
+ */
+function mainRepoRoot(repoRoot) {
+  try {
+    const gitDir = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(path.join(repoRoot, ".git"), "utf8"))[1];
+    const linked = path.resolve(repoRoot, gitDir);
+    const common = path.resolve(linked, fs.readFileSync(path.join(linked, "commondir"), "utf8").trim());
+    return path.basename(common) === ".git" ? path.dirname(common) : null;
+  } catch { return null; }
+}
+
 export function isRepoTracked(repoRoot, opts = {}) {
   const env = opts.env || process.env;
   if (env.DOTSKILLS_GORTEX_TRACKED === "1") return true;
   if (env.DOTSKILLS_GORTEX_TRACKED === "0") return false;
   if (!repoRoot) return false;
   if (fs.existsSync(path.join(repoRoot, ".gortex.yaml"))) return true;
-  const target = normPath(repoRoot);
+  const targets = [repoRoot, mainRepoRoot(repoRoot)].filter(Boolean).map(normPath);
   return listTrackedRepos(opts).some(entry => {
     const normEntry = normPath(entry);
-    return normEntry === target || target.startsWith(normEntry + path.sep);
+    return targets.some(target => normEntry === target || target.startsWith(normEntry + path.sep));
   });
 }
 

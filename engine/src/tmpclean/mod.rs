@@ -198,7 +198,7 @@ pub fn run(argv: &[String]) -> i32 {
         Ok(options) => options,
         Err(e) => return fail("usage", &e),
     };
-    if options.auto && env::var_os("DOTSKILLS_TMP_CLEAN").is_some_and(|s| s == "0") {
+    if options.auto && (crate::hook::skipped() || env::var_os("DOTSKILLS_TMP_CLEAN").is_some_and(|s| s == "0")) {
         return 0;
     }
     let (now, timestamp) = options.now.take().unwrap_or_else(|| {

@@ -5,7 +5,7 @@
  * Jev 는 글을 쓰지 않는다. state(문자열)와 타입이 정해진 질문을 받아 답과 confidence 를
  * 돌려준다. 그래서 파싱이 필요 없고, 코드가 답을 바로 분기에 쓸 수 있다.
  *
- *   node jev.mjs check                         키가 있는지만 본다 (호출 안 함)
+ *   node jev.mjs check                         어느 백엔드를 쓸지만 본다 (호출 안 함)
  *   node jev.mjs refresh-models                세 공급자의 최신 모델을 지금 조회해 캐시를 갱신한다 (check --refresh-models 도 같다)
  *   node jev.mjs noul   "지시" [--state-file f]
  *   node jev.mjs choice "지시" --option key="설명" --option ... [--state-file f]
@@ -13,16 +13,17 @@
  *   node jev.mjs ask    --questions q.json [--state-file f]
  *   node jev.mjs tier   --state-file spec.md    작업 등급과 호스트별 설정 (Codex effort / Claude 모델)
  *   node jev.mjs review-tier <요청 파일> [--task id] [--root 프로젝트] [--after-approve] [--no-jev]
- *                                               검수 모델(Gemini 4 Neon high/xhigh)과 승인 뒤 확인 판정 여부. 항상 exit 0, JSON
+ *                                               검수 모델(Gemini 4 Neon high/xhigh)과 승인 뒤 확인 판정 여부. JSON
  *
  * --state-file 이 없으면 state 를 stdin 에서 읽는다. 출력은 항상 JSON 한 덩어리다.
- * 시험·진단용으로 --timeout-ms <ms>, --retries <n> 을 줄 수 있다.
- * exit 0 = 답을 받음, 1 = API 오류, 2 = 사용법 오류, 3 = 키 없음(TYPESAFE_API_KEY·OPENAI_API_KEY 둘 다 없음).
+ * --timeout-ms <ms>, --retries <n>, --no-cache, --strict(대체·강등 없이 실패)를 줄 수 있다.
+ * exit 0 = 답을 받았거나 강등 응답(ok:false, degraded:true), 1 = 호출 실패, 2 = 사용법 오류, 3 = --strict·JEV_BACKEND 인데 쓸 백엔드가 없음.
  *
- * 백엔드는 둘이다. 출력 모양은 같다(answers.<키>.{choice|score|noul, confidence, probabilities}, usage, ms, ok, backend).
+ * 백엔드는 다섯 단계다(references/backends.md). 출력 모양은 같다(answers.<키>.{choice|score|noul, confidence}, ms, ok, backend, confidence_source).
  *   TYPESAFE_API_KEY 가 있으면  → Jev (TypeSafe)
  *   없고 OPENAI_API_KEY 가 있으면 → OpenAI Decisions API (POST /v1/decisions, gpt-6-luna)
- *   JEV_BACKEND=jev|decisions 로 하나를 강제할 수 있다(그 키가 없으면 오류).
+ *   둘 다 없으면 다른 API 키의 최경량 모델 → 로그인된 CLI → 규칙과 강등 응답
+ *   JEV_BACKEND 로 하나를 강제할 수 있다(쓸 수 없으면 오류).
  *   Jev 가 크레딧 부족(402, 또는 400·403·429 + 크레딧·quota·billing 낱말)으로 실패하고 OPENAI_API_KEY 가
  *   있으면 같은 요청을 Decisions 에 한 번 다시 보낸다. 출력에 fallback {from, reason, status, message} 이 붙는다.
  *   JEV_CREDIT_FALLBACK=0 또는 JEV_BACKEND=jev 면 대체하지 않는다.

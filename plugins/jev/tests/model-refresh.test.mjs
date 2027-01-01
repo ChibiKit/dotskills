@@ -1,4 +1,5 @@
 // 모델 자동 갱신 시험. 127.0.0.1 가짜 서버와 주입한 fetch 만 쓰고 실제 공급자·agy·사용자 환경변수는 보지 않는다.
+import "./support/isolate.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

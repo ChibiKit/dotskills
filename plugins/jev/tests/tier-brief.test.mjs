@@ -1,5 +1,6 @@
 // node --test plugins/jev/tests/tier-brief.test.mjs
 // buildTierBrief(순수 함수)와 tier() 의 규칙: Jev 가 답하면 확신과 무관하게 Jev 등급, 답 실패는 standard.
+import "./support/isolate.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";

@@ -88,6 +88,7 @@ test("CLI 키 없음: 안전 경계 아님 → high, 확인 판정 없음. 항�
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.deepEqual(r.json, {
     taskId: "dsjev1", safety: false, source: "none", basis: "body-none", matched: [], pathsSource: "text",
+    degraded: true, confidence_source: "degraded", fallback_reason: "no-backend",
     model: "gemini-4-neon-high", tier: "high", confirmOnApprove: false, plan: { first: "gemini-4-neon-high", confirm: null },
     reason: "안전 경계 아님 — 기본 gemini-4-neon-high 로 검수",
     cli: { command: "agy", args: ["--model", "gemini-4-neon-high", "-p"], promptPosition: "last", childEnvRemove: ["GEMINI_API_KEY", "GOOGLE_API_KEY"] },
