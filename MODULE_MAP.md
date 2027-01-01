@@ -49,7 +49,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 요청 검사: Host·토큰·Origin·크기는 `server.rs` 가 본문을 읽기 전에 본다. 머리를 값으로 읽는 일은 `request.rs`, 응답과 멈춘 상대 끊기는 `reply.rs`, 같은 `Idempotency-Key` 의 재전송은 `replay.rs` 가 맡는다. `api.rs` 는 길 안내만 한다.
 - 경로: 받는 경로와 메서드는 `routes.rs` 의 표 하나에만 적는다. 404·405·`Allow` 가 모두 여기서 나온다. 경로를 더하면 표와 `api.rs` 의 `route` 를 함께 고친다.
 - 산출물: `hub.sqlite` 는 `hub-artifacts/`, 이름이 다른 데이터베이스는 그 아래 `db-<해시>/` 에 둔다. 기록에 없는 파일은 덮지 않는다(`artifacts.rs`).
-- 화면과의 약속: 이벤트는 이름 없는 프레임 다음에 이름 있는 프레임으로 보낸다(`sse.rs`). `baseVersion`·`briefHash`·`Idempotency-Key` 는 선택이고, 확장자와 검수 판정 규칙은 `types.rs` 와 `ui/artifacts.js`·`ui/messages.js` 가 같아야 한다.
+- 화면과의 약속: 이벤트는 이름 없는 프레임 다음에 이름 있는 프레임으로 보내고, `EventSource` 가 따로 쓰는 `error`·`open`·`message` 는 이름 없이 한 번만 보낸다(`sse.rs`). `baseVersion` 을 보낸 노드 편집은 승인 전에도 명세의 판을 올린다. `baseVersion`·`briefHash`·`Idempotency-Key` 는 선택이고, 확장자와 검수 판정 규칙은 `types.rs` 와 `ui/artifacts.js`·`ui/messages.js` 가 같아야 한다.
 - 읽기: 여러 번 나눠 읽는 공개 함수는 `HubStore::read` 로 감싸고, 그 안에서는 `&Connection` 을 받는 `sql.rs` 의 조각을 부른다.
 - 옮겨 오기: 이슈는 저장하기 전에 `Entry` 로 읽는다. 생략·`null`·값은 `Given` 으로 가르고, 외부 ID 는 `reference` 하나로만 읽는다.
 - 금지: `cli.rs` 나 서버에 SQL·상태 규칙을 두지 않는다. 규칙은 `HubStore` 에 넣어 명령줄과 API 가 함께 쓴다.

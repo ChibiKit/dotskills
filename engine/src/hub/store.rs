@@ -3,7 +3,7 @@
 //! 연결 하나는 스레드 하나가 쓴다. 여러 스레드는 저마다 `HubStore::open` 을 부른다.
 use super::artifacts;
 use super::brief;
-use super::intel;
+use super::intel::{self, Bump};
 use super::dag::Dag;
 use super::schema;
 use super::sql::*;
@@ -216,7 +216,8 @@ impl IssuePatch {
 
 /// 명세의 몇 번째 판을 보고 고치는가. 노드는 자기가 속한 명세의 판을 따른다.
 ///
-/// shortcut: 승인되지 않은 명세의 노드만 고치면 판이 오르지 않아, 그동안 겹친 노드 편집은 잡지 못한다. 잡아야 하면 노드에 판을 둔다.
+/// 판을 밝힌 노드 편집은 언제나 판을 올리므로 같은 판을 본 다음 편집이 걸린다.
+/// shortcut: 판을 밝히지 않은 편집은 승인 전에 판을 올리지 않아, 그 편집과 겹친 것은 잡지 못한다. 잡아야 하면 모든 노드 편집이 판을 올리게 한다.
 #[derive(Debug, Clone, Copy)]
 pub enum Base {
     Spec(SpecId, i64),
@@ -349,7 +350,7 @@ impl HubStore {
             let node = insert_node(tx, new)?;
             let kind = if node.kind == NodeKind::Constraint { "constraint.added" } else { node_event(&node) };
             log_node(tx, &node, &node.created_by, kind, "added")?;
-            intel::node_edited(tx, &node, &node.created_by, "added")?;
+            intel::node_edited(tx, &node, &node.created_by, "added", Bump::IfApproved)?;
             Ok(node)
         })
     }
@@ -383,13 +384,14 @@ impl HubStore {
     }
 
     pub fn update_node(&mut self, id: NodeId, patch: &NodePatch, agent: &str) -> HubResult<Node> {
+        let bump = if self.base.is_some() { Bump::Always } else { Bump::IfApproved };
         self.write(|tx| {
             let node = node(tx, id)?;
             ensure_owner_open(tx, node.issue_id)?;
             let node = patch_node(tx, node, patch)?;
             log_node(tx, &node, agent, node_event(&node), "updated")?;
-            if patch.rewords() {
-                intel::node_edited(tx, &node, agent, "updated")?;
+            if patch.rewords() || bump == Bump::Always {
+                intel::node_edited(tx, &node, agent, "updated", bump)?;
             }
             Ok(node)
         })
@@ -402,7 +404,7 @@ impl HubStore {
             ensure_owner_open(tx, node.issue_id)?;
             tx.execute("DELETE FROM nodes WHERE id=?1", [id])?;
             log_node(tx, &node, agent, node_event(&node), "deleted")?;
-            intel::node_edited(tx, &node, agent, "deleted")
+            intel::node_edited(tx, &node, agent, "deleted", Bump::IfApproved)
         })
     }
 

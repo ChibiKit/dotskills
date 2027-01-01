@@ -194,3 +194,27 @@ fn events_written_while_reading_the_gap_are_neither_skipped_nor_reordered() {
     writers.into_iter().for_each(|writer| writer.join().unwrap());
     assert_eq!(seen, (1..=(WRITERS * EACH) as i64).collect::<Vec<_>>());
 }
+
+/// `EventSource` 는 `error`·`open`·`message` 를 연결 상태와 기본 통로로 쓴다. 그 이름으로 보내면 화면이 연결을 끊거나 같은 이벤트를 두 번 받는다.
+#[test]
+fn a_kind_the_browser_cannot_listen_for_comes_once_without_a_name() {
+    let server = Server::new();
+    for kind in ["error", "open", "message"] {
+        server.cli(&["event", "--agent", "qa", "--kind", kind, "--summary", "tail"]);
+    }
+    let odd = ["ci\nreport", "error\r", "\u{7}", ""];
+    for kind in odd {
+        let sql = "INSERT INTO events(agent,kind,summary,payload_json,created_at) VALUES('qa',?1,'s','{}','t')";
+        server.db().execute(sql, [kind]).unwrap();
+    }
+    server.cli(&["event", "--agent", "qa", "--kind", "ci.report", "--summary", "end"]);
+
+    let mut page = EventSource::open(&server, "?sinceSeq=0");
+    let all = page.through(8);
+    let (plain, paired) = all.split_at(all.len() - 2);
+    let found: Vec<_> = plain.iter().map(|message| (message.name.as_str(), message.last_id.as_str(), message.data["kind"].as_str().unwrap())).collect();
+    let expected = ["error", "open", "message"].into_iter().chain(odd).zip(["1", "2", "3", "4", "5", "6", "7"]);
+    assert_eq!(found, expected.map(|(kind, id)| ("message", id, kind)).collect::<Vec<_>>());
+    assert_eq!((paired[0].name.as_str(), paired[1].name.as_str()), ("message", "ci.report"), "다른 종류는 전과 같이 두 번 적는다");
+    assert_eq!(page.ids, [1, 2, 3, 4, 5, 6, 7, 8]);
+}

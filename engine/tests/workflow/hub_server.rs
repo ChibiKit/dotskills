@@ -783,10 +783,10 @@ fn sse_heartbeats_sees_other_processes_and_stops_cleanly() {
     let mut line = String::new();
     feed.read_line(&mut line).unwrap();
     assert_eq!(line, ": heartbeat\n");
-    // CLI 처럼 서버를 거치지 않고 쓴 이벤트. 종류에 든 줄바꿈이 프레임을 가르지 못한다.
+    // CLI 처럼 서버를 거치지 않고 쓴 이벤트. 종류에 든 줄바꿈이 프레임을 가르지 못하게 이름 없이 온다.
     server.db().execute("INSERT INTO events(agent, kind, summary, payload_json, created_at) VALUES('cli', 'agent.log' || char(10) || 'id: 99', 's', '{}', 't')", []).unwrap();
     let (seq, kind, data) = next_event(&mut feed);
-    assert_eq!((seq, kind.as_str(), &data["agent"]), (1, "agent.logid: 99", &json!("cli")));
+    assert_eq!((seq, kind.as_str(), &data["kind"]), (1, "", &json!("agent.log\nid: 99")));
 
     let idle = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
     let begun = Instant::now();

@@ -64,6 +64,56 @@ fn d01_only_one_of_two_simultaneous_edits_wins() {
     assert_eq!(server.get(&path).data()["spec"]["version"], 2);
 }
 
+/// 승인 전의 명세에서도 `baseVersion` 을 보낸 노드 편집은 판을 올린다. 그래야 같은 판을 본 다음 편집이 걸린다.
+#[test]
+fn d01_only_one_of_two_simultaneous_node_edits_wins_in_a_draft() {
+    let server = Server::new();
+    let edits = [json!({ "title": "A" }), json!({ "title": "B" })];
+    let checks = [json!({ "checked": true }), json!({ "checked": true, "body": "B" })];
+    for (round, pair) in [&edits, &edits, &edits, &edits, &edits, &checks, &checks].into_iter().enumerate() {
+        let spec = spec(&server);
+        if round % 2 == 1 {
+            server.db().execute("UPDATE specs SET status='review' WHERE id=?1", [&spec]).unwrap();
+        }
+        let path = format!("/api/nodes/{}", node(&server, &spec));
+        let gate = Barrier::new(2);
+        let replies: Vec<Reply> = thread::scope(|scope| {
+            let sent: Vec<_> = pair
+                .iter()
+                .map(|edit| {
+                    let (server, path, gate, mut body) = (&server, &path, &gate, edit.clone());
+                    body["baseVersion"] = json!(1);
+                    scope.spawn(move || {
+                        gate.wait();
+                        server.patch(path, body)
+                    })
+                })
+                .collect();
+            sent.into_iter().map(|edit| edit.join().unwrap()).collect()
+        });
+        let statuses: Vec<u16> = replies.iter().map(|reply| reply.status).collect();
+        assert!(matches!(statuses[..], [200, 409] | [409, 200]), "round {round}: {statuses:?}");
+        let (won, lost) = if statuses[0] == 200 { (0, 1) } else { (1, 0) };
+        assert_eq!(replies[lost].fails(409, "STALE_BRIEF")["currentVersion"], 2);
+        let after = server.get(&format!("/api/specs/{spec}")).data();
+        assert_eq!((&after["spec"]["version"], after["revisions"].as_array().unwrap().len()), (&json!(2), 2), "판마다 개정이 하나씩 남는다");
+        assert_eq!(after["nodes"][0], replies[won].data(), "거절된 편집은 남지 않는다");
+    }
+}
+
+#[test]
+fn d01_a_draft_node_edit_without_a_base_keeps_the_version() {
+    let server = Server::new();
+    let spec = spec(&server);
+    let path = format!("/api/nodes/{}", node(&server, &spec));
+    server.patch(&path, json!({ "title": "A" })).data();
+    server.patch(&path, json!({ "checked": true, "baseVersion": null })).data();
+    assert_eq!(server.get(&format!("/api/specs/{spec}")).data()["spec"]["version"], 1);
+    // 거절된 편집도 판을 올리지 않는다.
+    server.patch(&path, json!({ "title": " ", "baseVersion": 1 })).fails(400, "invalid_input");
+    assert_eq!(server.get(&format!("/api/specs/{spec}")).data()["spec"]["version"], 1);
+}
+
 #[test]
 fn d01_a_node_edit_is_checked_against_the_version_of_its_spec() {
     let server = Server::new();
@@ -73,9 +123,9 @@ fn d01_a_node_edit_is_checked_against_the_version_of_its_spec() {
     server.patch(&format!("/api/specs/{spec}"), json!({ "title": "Moved on" })).data();
 
     let error = server.patch(&path, json!({ "title": "Late", "baseVersion": 1 })).fails(409, "STALE_BRIEF");
-    assert_eq!(error["currentVersion"], 2);
+    assert_eq!(error["currentVersion"], 3);
     assert_eq!(server.get(&format!("/api/specs/{spec}")).data()["nodes"][0]["title"], "Retry once");
-    server.patch(&path, json!({ "title": "Late", "baseVersion": 2 })).data();
+    server.patch(&path, json!({ "title": "Late", "baseVersion": 3 })).data();
     server.patch(&path, json!({ "checked": true })).data();
 
     // 이슈에 달린 규칙에는 견줄 판이 없다. 검사하지 않고 통과시키면 지켜진 줄 안다.

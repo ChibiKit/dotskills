@@ -88,9 +88,9 @@ impl HubStore {
             return Err(HubError::InvalidPath { path: path.display().to_string(), problem: PathProblem::NotRegularFile });
         }
         let content = fs::read(path)?;
-        if format!("{:x}", Sha256::digest(&content)) != artifact.sha256 {
+        if content.len() as i64 != artifact.size_bytes || format!("{:x}", Sha256::digest(&content)) != artifact.sha256 {
             return Err(HubError::Io {
-                message: format!("the stored file of {id} does not match its recorded SHA-256; another database in the same folder may have replaced it"),
+                message: format!("the stored file of {id} does not match its recorded size and SHA-256; another database in the same folder may have replaced it"),
             });
         }
         Ok((artifact, content))

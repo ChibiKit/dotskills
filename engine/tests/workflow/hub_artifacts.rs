@@ -228,3 +228,21 @@ fn the_type_follows_the_last_extension() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+#[test]
+fn a_file_whose_size_differs_from_its_record_is_refused() {
+    let server = Server::new();
+    let content = [7u8; 257];
+    let row = server.post("/api/artifacts", json!({ "title": "t", "mimeType": "text/plain", "contentBase64": base64(&content) })).data();
+    intact(&server, &row, &content);
+    for size in [1, 256, 258, -257] {
+        server.db().execute("UPDATE artifacts SET size_bytes=?1", [size]).unwrap();
+        for path in ["/artifacts/ART-1/raw", "/api/artifacts/ART-1/raw"] {
+            let raw = server.get(path);
+            assert_eq!(raw.status, 500, "{path} with size_bytes={size}: {} bytes", raw.body.len());
+            raw.fails(500, "io_error");
+        }
+    }
+    server.db().execute("UPDATE artifacts SET size_bytes=257", []).unwrap();
+    intact(&server, &row, &content);
+}

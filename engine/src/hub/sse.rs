@@ -112,9 +112,14 @@ pub fn stream(hub: &Hub, mut last: i64, mut out: impl Write, head_only: bool) ->
 /// 이벤트 하나를 같은 내용의 두 프레임으로 적는다. `EventSource` 는 이름 붙은 프레임을 그 이름으로 듣는 쪽에만 주므로,
 /// 이름 없는 프레임이 있어야 `hub event --kind` 로 정한 모르는 종류도 `onmessage` 로 빠짐없이 받는다. 둘 다 듣는 쪽은 `seq` 로 한 번만 센다.
 /// `id` 는 뒤 프레임에만 둔다. 둘 사이에서 끊기면 다시 이을 때 이 이벤트부터 온다.
-/// 종류에 줄바꿈이 섞여도 프레임이 갈라지지 않게 한다. JSON 은 줄바꿈을 이스케이프한다.
+/// 이름으로 쓸 수 없는 종류는 이름 없는 프레임 하나에 `id` 를 함께 적는다. 종류는 `data` 안의 `kind` 로 안다.
 fn frame(event: &Event) -> io::Result<String> {
-    let kind: String = event.kind.chars().filter(|c| !c.is_control()).collect();
-    let data = serde_json::to_string(event)?;
-    Ok(format!("data: {data}\n\nid: {}\nevent: {kind}\ndata: {data}\n\n", event.seq))
+    let (seq, kind, data) = (event.seq, &event.kind, serde_json::to_string(event)?);
+    Ok(if can_name(kind) { format!("data: {data}\n\nid: {seq}\nevent: {kind}\ndata: {data}\n\n") } else { format!("id: {seq}\ndata: {data}\n\n") })
+}
+
+/// `EventSource` 는 `error`·`open` 을 연결 상태에, `message` 를 이름 없는 프레임에 쓴다. 같은 이름으로 보내면 연결 오류로 읽히거나 두 번 받는다.
+/// 줄바꿈 같은 제어 문자는 프레임을 가른다.
+fn can_name(kind: &str) -> bool {
+    !matches!(kind, "" | "error" | "open" | "message") && !kind.contains(char::is_control)
 }

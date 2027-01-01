@@ -321,16 +321,25 @@ fn amend(tx: &Connection, found: &Conflict, AmendedText(text): AmendedText<'_>, 
     }
 }
 
-/// 노드를 하나씩 고쳐도 개정과 같은 길을 지난다. 규칙 충돌을 다시 찾고, 승인된 명세라면 새 판으로 남긴다.
+/// 노드 하나를 고친 것을 명세의 새 판으로 남기는 때.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Bump {
+    IfApproved,
+    /// 부른 쪽이 본 판(`Base`)을 밝혔다. 같은 판을 본 다음 편집을 거절하려면 승인 전에도 올려야 한다.
+    Always,
+}
+
+/// 노드를 하나씩 고쳐도 개정과 같은 길을 지난다. 규칙 충돌을 다시 찾고, `bump` 에 따라 새 판으로 남긴다.
 /// 충돌이 생기면 승인을 거두므로 에이전트는 앞서 승인된 판을 계속 본다.
-pub(super) fn node_edited(tx: &Connection, node: &Node, agent: &str, change: &str) -> HubResult<()> {
+pub(super) fn node_edited(tx: &Connection, node: &Node, agent: &str, change: &str, bump: Bump) -> HubResult<()> {
     let Some(id) = node.spec_id else { return Ok(()) };
     let mut spec = spec(tx, id)?;
     detect_conflicts(tx, &spec, agent)?;
-    if spec.status == SpecStatus::Approved {
-        if !open_rule_conflicts(tx, id)?.is_empty() {
-            spec.status = SpecStatus::Review;
-        }
+    let approved = spec.status == SpecStatus::Approved;
+    if approved && !open_rule_conflicts(tx, id)?.is_empty() {
+        spec.status = SpecStatus::Review;
+    }
+    if approved || bump == Bump::Always {
         save_version(tx, &mut spec, agent, &format!("{} {change}", node.id))?;
     }
     Ok(())
