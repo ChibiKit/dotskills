@@ -267,6 +267,38 @@ scenario("기획서 편집", async ({ t, hub, page, sent, visit, clean, expected
     hub.requests.length = 0;
   });
 
+  await t.test("D01: 먼저 보낸 저장의 실패가, 글이 같은 나중 저장을 취소한 것으로 보지 않는다", async () => {
+    const address = `/api/specs/${spec.id}`;
+    expectedRefusals.push(address);
+    const original = spec.northStar;
+    const type = async (words) => { await page.fill(star, words); await page.evaluate(() => document.activeElement.blur()); };
+    const accepted = async (count) => { await until(() => patches() === count, `받은 저장 ${count}건`); await settled(); };
+    // 첫 PATCH 는 붙잡아 두었다가 서버에 닿지 않은 채 503 으로 끝낸다.
+    await page.evaluate((url) => {
+      const real = window.fetch;
+      window.__refuse = undefined;
+      window.fetch = (input, init) => {
+        if (init?.method !== "PATCH" || input !== url) return real(input, init);
+        window.fetch = real;
+        return new Promise((done) => { window.__refuse = () => done(new Response(JSON.stringify({ ok: false, error: { code: "busy", message: "busy" } }), { status: 503, headers: { "Content-Type": "application/json" } })); });
+      };
+    }, address);
+    await type("AAA");
+    await until(() => page.evaluate(() => Boolean(window.__refuse)), "붙잡은 첫 저장");
+    await type("BBB");
+    await type("AAA");
+    await page.evaluate(() => window.__refuse());
+    await accepted(2);
+    assert.deepEqual([spec.northStar, await value(page, star)], ["AAA", "AAA"]);
+    await type(original);
+    await accepted(3);
+    assert.deepEqual(hub.requests.filter((item) => item.method === "PATCH").map((item) => item.body.northStar), ["BBB", "AAA", original]);
+    assert.deepEqual([spec.northStar, await value(page, star), await page.evaluate(() => document.querySelector(".stale-bar").hidden)], [original, original, true]);
+    await page.send("Page.reload");
+    await until(async () => (await value(page, star)) === original, "새로 고침 뒤");
+    hub.requests.length = 0;
+  });
+
   await t.test("D03: 사유 칸의 Enter 는 아무 결정도 내리지 않는다", async () => {
     await page.fill(".conflict-card input", "The original rule is important. Keep it.");
     await page.key("Enter");

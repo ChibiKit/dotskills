@@ -38,6 +38,8 @@ export function createSpecsView(root, ctx) {
   const drafts = new Map();
   const heldTexts = new Map(); // spec id and field -> text that was not saved because the spec had changed somewhere else
   const writes = new Map(); // address and field -> its newest write, which the next one waits for
+  const edits = new Map(); // text field -> the number of its newest edit; equal texts are still different edits
+  let editSeq = 0;
   let texts = []; // the saved-in-place fields on the page: { key, el, isDirty, commit }
   const addForms = new Map(); // node kind -> the open "add block" form of the spec on the page
 
@@ -312,11 +314,13 @@ export function createSpecsView(root, ctx) {
       if (next === sent) return true;
       if (required && !next) { el.value = sent; return true; }
       sent = next;
+      const edit = ++editSeq;
+      edits.set(key, edit);
       const taken = await attempt(() => save(next));
       if (taken) {
         saved = next;
         if (typed() === saved) heldTexts.delete(key);
-      } else if (sent === next) {
+      } else if (edits.get(key) === edit) { // an older refusal says nothing about what was sent after it
         sent = saved;
         // The page may have been drawn again, or show another spec, since the text was sent.
         const shown = texts.find((field) => field.key === key);
