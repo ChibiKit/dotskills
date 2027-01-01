@@ -49,6 +49,22 @@ test("A01: ASCII 밖의 이름이나 콜론이 든 바깥 블록 속 예시도 �
   }
 }));
 
+// [여는 표시 뒤, BEGIN·END 뒤, 닫는 표시 앞] 의 빈칸
+for (const [where, gaps] of [["BEGIN·END 뒤 탭", [" ", "\t", " "]], ["닫는 표시 앞 탭", [" ", " ", "\t"]], ["여는 표시 뒤 탭", ["\t", " ", " "]], ["모두 탭", ["\t", "\t", "\t"]],
+  ["BEGIN·END 뒤 여러 칸", [" ", "   ", " "]], ["닫는 표시 앞 여러 칸", [" ", " ", "   "]], ["여는 표시 뒤 여러 칸", ["   ", " ", " "]], ["탭과 공백 섞기", [" \t", "\t ", " \t "]]]) {
+  test(`A01: 바깥 마커의 빈칸이 달라도 속의 블록을 남긴다 (${where})`, () => sandbox((box) => {
+    const [lead, mid, tail] = gaps, marker = (kind) => `<!--${lead}${kind}${mid}team${tail}-->`;
+    for (const [bom, eol] of [["", "\n"], ["\uFEFF", "\r\n"]]) {
+      const nested = bom + `${marker("BEGIN")}\n<!-- BEGIN dotskills-memory -->\nKEEP-TEAM\n<!-- END dotskills-memory -->\n${marker("END")}\n`.replaceAll("\n", eol);
+      const { installed, after, removed, last } = everyHost(box, nested), label = JSON.stringify([where, eol]);
+      assert.equal(installed.ok, false, label);
+      for (const text of [...after, ...last]) assert.equal(text, nested, label);
+      assert.equal(removed.problems.length, 5, label);
+      for (const problem of removed.problems) assert.ok(problem.includes("unclosed-begin:team@L1"), problem);
+    }
+  }));
+}
+
 test("A02: 들여쓴 코드 예시 속의 마커는 글이다", () => sandbox((box) => {
   for (const indent of ["    ", "\t", "  \t", "        "]) for (const eol of ["\n", "\r\n"]) {
     const text = `# 지침 예시\n\n${SAMPLE.replace(/^/gm, indent)}\n\n# 다음\nkeep\n`.replaceAll("\n", eol);
