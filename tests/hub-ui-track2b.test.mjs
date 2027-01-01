@@ -4,14 +4,15 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
-import { findChrome, until } from "./support/chrome.mjs";
-import { NEXT, scenario } from "./support/hub-mock.mjs";
+import { findChrome, openBrowser, until } from "./support/chrome.mjs";
+import { createHub, NEXT, scenario } from "./support/hub-mock.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const artifacts = await import("../engine/src/hub/ui/artifacts.js");
@@ -81,6 +82,42 @@ test("T02: Chrome 이 시작하지 못하면 서버와 프로필을 치우고 �
   assert.match(output, /Chrome 이 시작하지 못하고 끝났다/);
   assert.deepEqual(fs.readdirSync(temp, { recursive: true }).filter((name) => /dotskills-hub-ui-/.test(name)), [], "프로필이 남지 않는다");
   removeTempDir(temp);
+});
+
+test("T02: Browser.close 에 답이 없어도 정해진 시간 안에 프로세스와 프로필을 치운다", { skip: !findChrome() && "Chrome 이 없다", timeout: 60_000 }, async () => {
+  const temp = createTempDir("dotskills-hub-ui-close-");
+  const saved = process.env.DOTSKILLS_TEST_TMP;
+  const { send } = WebSocket.prototype;
+  const withheld = [];
+  try {
+    process.env.DOTSKILLS_TEST_TMP = temp;
+    const page = await openBrowser("about:blank");
+    assert.equal(fs.readdirSync(temp).length, 1, "이 시험의 프로필");
+    WebSocket.prototype.send = function (data) { if (data.includes("Browser.close")) withheld.push(() => send.call(this, data)); else send.call(this, data); };
+    const closed = page.close().then(() => "closed");
+    const first = await Promise.race([closed, sleep(8000, "still waiting")]);
+    if (first !== "closed") { withheld.forEach((release) => release()); await closed; }
+    assert.deepEqual([first, withheld.length, fs.readdirSync(temp)], ["closed", 1, []]);
+    assert.throws(() => process.kill(page.pid, 0), { code: "ESRCH" }, "Chrome 이 끝났다");
+  } finally {
+    WebSocket.prototype.send = send;
+    if (saved === undefined) delete process.env.DOTSKILLS_TEST_TMP; else process.env.DOTSKILLS_TEST_TMP = saved;
+    removeTempDir(temp);
+  }
+});
+
+test("T02: 브라우저 정리가 실패해도 열린 스트림을 끊고 모의 서버를 닫는다", { timeout: 20_000 }, async (t) => {
+  const { teardown } = await import("./support/hub-mock.mjs");
+  const { server } = createHub();
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const open = new Promise((done, fail) => http.get({ host: "127.0.0.1", port: server.address().port, path: "/api/events/stream?sinceSeq=0" }, done).on("error", fail));
+  const stream = await open;
+  const ended = new Promise((done) => stream.on("error", done).on("close", done).resume());
+  await assert.rejects(teardown({ close: () => Promise.reject(new Error("close failed")) }, server), /close failed/);
+  assert.equal(server.listening, false);
+  await ended;
 });
 
 /* ---------- 화면에서 ---------- */
@@ -162,6 +199,72 @@ scenario("기획서 편집", async ({ t, hub, page, sent, visit, clean, expected
     await page.click(".stale-bar button", "Save my text");
     await until(() => spec.northStar === "Mine on purpose", "내 글 저장");
     await until(() => page.evaluate(() => document.querySelector(".stale-bar").hidden), "알림 사라짐");
+  });
+
+  await t.test("D01: 내 글 저장이 실패하면 쓰던 글과 알림이 남고, 다시 누르면 저장된다", async () => {
+    const address = `/api/specs/${spec.id}`;
+    expectedRefusals.push(address);
+    await page.fill(star, "Draft the hub refused");
+    elsewhere({ northStar: "External text" });
+    await page.see(".stale-bar", "changed somewhere else");
+    hub.gate.refuse.push({ method: "PATCH", path: address });
+    await page.click(".stale-bar button", "Save my text");
+    await page.see(".toast", "The hub is busy");
+    await settled();
+    assert.deepEqual([await value(page, star), spec.northStar], ["Draft the hub refused", "External text"]);
+    await page.see(".stale-bar", "not saved yet");
+    await page.click(".stale-bar button", "Save my text");
+    await until(() => spec.northStar === "Draft the hub refused", "다시 저장");
+    await until(() => page.evaluate(() => document.querySelector(".stale-bar").hidden), "알림 사라짐");
+
+    // 바깥 변경이 없을 때의 실패도 글을 지우지 않는다.
+    hub.gate.refuse.push({ method: "PATCH", path: address });
+    await page.fill(star, "Refused without a conflict");
+    await page.evaluate(() => document.activeElement.blur());
+    await page.see(".stale-bar", "not saved yet");
+    await visit("#/board"); await visit(`#/specs/${spec.id}`);
+    await page.see(".stale-bar", "not saved yet");
+    assert.equal(await value(page, star), "Refused without a conflict", "화면을 옮겨도 남는다");
+    await page.click(".stale-bar button", "Load latest");
+    await until(async () => (await value(page, star)) === "Draft the hub refused", "최신본");
+    hub.requests.length = 0;
+  });
+
+  await t.test("D01: 같은 칸의 저장은 누른 순서대로 닿아, 늦은 첫 저장이 나중 글을 덮지 않는다", async () => {
+    // 다음 PATCH 하나가 서버에 닿는 것을 늦춘다.
+    const delayNext = () => page.evaluate((url) => {
+      const real = window.fetch;
+      window.__release = undefined;
+      window.fetch = async (input, init) => {
+        if (init?.method === "PATCH" && input === url) { window.fetch = real; await new Promise((done) => { window.__release = done; }); }
+        return real(input, init);
+      };
+    }, `/api/specs/${spec.id}`);
+    const isDelayed = () => until(() => page.evaluate(() => Boolean(window.__release)), "늦춘 저장");
+    const release = async () => { await page.evaluate(() => window.__release()); await settled(); };
+    const type = async (words) => { await page.fill(star, words); await page.evaluate(() => document.activeElement.blur()); };
+    const both = async () => [spec.northStar, await value(page, star), await page.evaluate(() => document.querySelector(".stale-bar").hidden)];
+
+    await delayNext();
+    await type("First save");
+    await isDelayed();
+    await type("Second save");
+    await settled();
+    await release();
+    assert.deepEqual(await both(), ["Second save", "Second save", true]);
+
+    await delayNext();
+    await type("Third save");
+    await isDelayed();
+    await type("Second save"); // 저장 중에 앞의 글로 되돌린 것도 저장이다
+    await release();
+    assert.deepEqual(await both(), ["Second save", "Second save", true]);
+    await type("Newest save");
+    await settled();
+    assert.deepEqual(hub.requests.filter((item) => item.method === "PATCH").map((item) => item.body.northStar), ["First save", "Second save", "Third save", "Second save", "Newest save"]);
+    await page.send("Page.reload");
+    await until(async () => (await value(page, star)) === "Newest save", "새로 고침 뒤");
+    hub.requests.length = 0;
   });
 
   await t.test("D03: 사유 칸의 Enter 는 아무 결정도 내리지 않는다", async () => {
@@ -299,6 +402,26 @@ scenario("이슈 서랍과 보드", async ({ t, hub, page, sent, visit, clean, e
     hub.db.stamps.push({ id: "STP-old", issueId: "HUB-4", stage: "R2Fail", verdict: "pass", commitSha: "a", reviewerModel: "x", testCmd: "t", testSummary: "s", createdAt: hub.now() });
     hub.emit("stamp.recorded", { issueId: "HUB-4" });
     await page.see('.card[data-issue="HUB-4"] .stamp[data-verdict="fail"]', "R2 fail");
+  });
+
+  await t.test("D09: 증거 안내는 막힌 이동에 맞는 단계를 골라, 그대로 기록하면 옮겨진다", async () => {
+    for (const [from, status, stage] of [["R1Review", "R2Pass", "R2Pass"], ["R2Pass", "Done", "DoneProof"]]) {
+      const ready = hub.addIssue({ title: `Needs ${stage}`, goal: "g", status: from });
+      expectedRefusals.push(`/api/issues/${ready.id}`);
+      await open(ready.id);
+      const name = status === "Done" ? "Done" : "R2 pass";
+      await page.click(".transitions button", name);
+      await page.click("#drawer .banner button", `Record the stamp for ${name}`);
+      assert.deepEqual([await value(page, '[data-form="stamp"] [name="stage"]'), await value(page, '[data-form="stamp"] [name="verdict"]')], [stage, "pass"]);
+      for (const [field, words] of Object.entries({ commitSha: "9a8b7c6d5e4f", reviewerModel: "reviewer-x", testCmd: "cargo test", testSummary: "ok" })) await page.fill(`[data-form="stamp"] [name="${field}"]`, words);
+      await page.click('[data-form="stamp"] button[type=submit]');
+      await until(() => hub.db.stamps.some((row) => row.issueId === ready.id && row.stage === stage), stage);
+      await settled();
+      await page.click(".transitions button", name);
+      await until(() => issue(ready.id).status === status, status);
+      await settled();
+    }
+    await shut();
   });
 
   await t.test("D07: 대체된 제약은 현행 규칙에서 빠지고 이력으로 남는다", async () => {

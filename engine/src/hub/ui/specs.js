@@ -37,7 +37,8 @@ export function createSpecsView(root, ctx) {
   // What a person typed on a conflict card and has not sent or cancelled, by conflict id. It outlives every redraw.
   const drafts = new Map();
   const heldTexts = new Map(); // spec id and field -> text that was not saved because the spec had changed somewhere else
-  let texts = []; // the saved-in-place fields on the page: { key, isDirty, commit }
+  const writes = new Map(); // address and field -> its newest write, which the next one waits for
+  let texts = []; // the saved-in-place fields on the page: { key, el, isDirty, commit }
   const addForms = new Map(); // node kind -> the open "add block" form of the spec on the page
 
   const listEl = h("ul.spec-list", { "aria-label": tr("specs.list") });
@@ -204,8 +205,9 @@ export function createSpecsView(root, ctx) {
   }
 
   async function saveHeld() {
-    for (const field of texts.filter((item) => item.isDirty())) await field.commit();
-    await reload();
+    let refused = false;
+    for (const field of texts.filter((item) => item.isDirty())) if (!await field.commit()) refused = true;
+    if (!refused) await reload();
   }
 
   /* ---------- New spec: propose first, so a near-duplicate is revised instead of copied ---------- */
@@ -270,48 +272,76 @@ export function createSpecsView(root, ctx) {
 
   /* ---------- Editor ---------- */
 
+  /** Writes to one field reach the server one at a time, in the order they were made, so a slow one cannot undo a newer one. */
+  async function patch(address, field, value, more) {
+    const lane = `${address} ${field}`;
+    const send = () => api("PATCH", address, { [field]: value, ...more });
+    const write = (writes.get(lane) ?? Promise.resolve()).then(send, send);
+    writes.set(lane, write);
+    try {
+      const reply = await write;
+      // A read sent before this answer may still hold the older value. The caller asks for a new one.
+      if (detail && detail.spec.id === wantedId) takenSeq = ++detailReqSeq;
+      return reply;
+    } finally {
+      if (writes.get(lane) === write) writes.delete(lane);
+    }
+  }
+
   /** Saves in place, so the cursor stays where the person moved it. */
-  async function patchSpec(body) {
+  async function patchSpec(field, value) {
     const { spec } = detail;
-    const reply = pick(await api("PATCH", `/api/specs/${seg(spec.id)}`, { ...body, author: ctx.HUMAN }), "spec");
+    const reply = pick(await patch(`/api/specs/${seg(spec.id)}`, field, value, { author: ctx.HUMAN }), "spec");
     // Only what was sent: anything else in the reply is a change from somewhere else that the editor does not show yet.
-    Object.assign(spec, body, { version: reply.version });
+    Object.assign(spec, { [field]: value, version: Math.max(spec.version, reply.version) });
     if (detail?.spec === spec) { showVersion(); recheck(); }
     live.soon();
   }
 
   /**
-   * A text control that saves when its value is committed and rolls back when the server refuses.
+   * A text control that saves when its value is committed. Text the server did not take stays in the field and brings up the bar.
    * While a newer version waits, it saves nothing by itself: the person chooses between the two in the bar.
    */
   function savedText(className, { key, value, label, required, save }) {
-    let saved = value ?? "";
+    let saved = value ?? ""; // what the server has
+    let sent = saved; // the newest value on its way there
     const typed = () => (required ? el.value.replace(/\s+/g, " ") : el.value).trim();
+    /** Answers whether the server has the text, or is still being sent it. */
     const commit = async () => {
       const next = typed();
-      if (next === saved) return;
-      if (required && !next) { el.value = saved; return; }
-      if (await attempt(() => save(next))) saved = next;
-      else el.value = saved;
-      heldTexts.delete(key);
+      if (next === sent) return true;
+      if (required && !next) { el.value = sent; return true; }
+      sent = next;
+      const taken = await attempt(() => save(next));
+      if (taken) {
+        saved = next;
+        if (typed() === saved) heldTexts.delete(key);
+      } else if (sent === next) {
+        sent = saved;
+        // The page may have been drawn again, or show another spec, since the text was sent.
+        const shown = texts.find((field) => field.key === key);
+        if (shown && !shown.isDirty()) shown.el.value = el.value;
+        heldTexts.set(key, (shown?.el ?? el).value);
+      }
       recheck();
       syncBar();
+      return taken;
     };
     // A textarea even for titles, because a long title has to wrap. `required` ones hold a single line.
     const el = h(`textarea.${className}`, {
       value: heldTexts.get(key) ?? saved, "aria-label": label, rows: 1, placeholder: label, "data-key": key,
       onkeydown: (event) => {
         if (event.key === "Enter" && !event.isComposing && (required || event.ctrlKey || event.metaKey)) { event.preventDefault(); el.blur(); }
-        if (event.key === "Escape") { event.preventDefault(); el.value = saved; heldTexts.delete(key); syncBar(); el.blur(); }
+        if (event.key === "Escape") { event.preventDefault(); el.value = sent; heldTexts.delete(key); syncBar(); el.blur(); }
       },
       onchange: () => {
         if (staleBar.hidden) return commit();
-        if (typed() === saved) heldTexts.delete(key);
+        if (typed() === sent) heldTexts.delete(key);
         else heldTexts.set(key, el.value);
         syncBar();
       },
     });
-    texts.push({ key, commit, isDirty: () => typed() !== saved });
+    texts.push({ key, el, commit, isDirty: () => typed() !== saved });
     return el;
   }
 
@@ -329,14 +359,14 @@ export function createSpecsView(root, ctx) {
         h("div.segmented", { role: "group", "aria-label": tr("specs.status") }, SPEC_STATUSES.map((status) => {
           const blocked = status === "approved" && spec.status !== "approved" && open.length > 0;
           return h("button", { type: "button", "data-key": `status:${status}`, "aria-pressed": String(status === spec.status), disabled: blocked, title: blocked ? tr("conflict.resolveFirst") : undefined,
-            onclick: () => status !== spec.status && attempt(async () => { await patchSpec({ status }); await reload(); }) }, label("specStatus", status));
+            onclick: () => status !== spec.status && attempt(async () => { await patchSpec("status", status); await reload(); }) }, label("specStatus", status));
         })),
         h("button.btn.history", { type: "button", onclick: openHistory }, tr("specs.history", { version: spec.version })),
         h("button.btn", { type: "button", onclick: () => openRevise() }, tr("specs.revise")),
         h("button.btn.btn-primary", { type: "button", onclick: generateIssues }, tr("specs.generate"))),
-      savedText("spec-title", { key: `${spec.id}:title`, value: spec.title, label: tr("specs.title"), required: true, save: (title) => patchSpec({ title }) }),
+      savedText("spec-title", { key: `${spec.id}:title`, value: spec.title, label: tr("specs.title"), required: true, save: (title) => patchSpec("title", title) }),
       h("div.north-star", null, h("span.north-star-label", null, tr("field.northStar")),
-        savedText("north-star-text", { key: `${spec.id}:northStar`, value: spec.northStar, label: tr("field.northStar"), save: (northStar) => patchSpec({ northStar }) })),
+        savedText("north-star-text", { key: `${spec.id}:northStar`, value: spec.northStar, label: tr("field.northStar"), save: (northStar) => patchSpec("northStar", northStar) })),
       renderConflicts(open, incoming, conflicts.filter((conflict) => !isOpen(conflict))),
       KINDS.map((group) => renderGroup(group, nodes.filter((node) => node.kind === group.kind).sort((a, b) => a.position - b.position))));
     editor.parentElement.scrollTop = scroll;
@@ -466,17 +496,17 @@ export function createSpecsView(root, ctx) {
   }
 
   function renderNode(node) {
-    const save = async (body) => {
-      await api("PATCH", `/api/nodes/${seg(node.id)}`, body);
-      Object.assign(node, body);
+    const save = async (field, value) => {
+      await patch(`/api/nodes/${seg(node.id)}`, field, value);
+      node[field] = value;
       live.soon();
     };
     const readOnly = node.immutable || node.superseded;
     const check = node.kind === "AcceptanceCheck" && h("input.check", {
       type: "checkbox", "data-key": `${node.id}:check`, checked: node.checked, disabled: readOnly, "aria-label": tr("node.checkPassed", { title: node.title }),
       onchange: async ({ target }) => {
-        if (await attempt(() => save({ checked: target.checked }))) await attempt(reload);
-        else target.checked = !target.checked;
+        if (await attempt(() => save("checked", target.checked))) await attempt(reload);
+        else target.checked = node.checked;
       },
     });
     if (readOnly) {
@@ -487,12 +517,12 @@ export function createSpecsView(root, ctx) {
     }
     return h("div.node", { "data-node": node.id, "data-checked": node.checked ? "true" : undefined }, check,
       h("div.node-main", null,
-        savedText("node-title", { key: `${node.id}:title`, value: node.title, label: tr("field.title"), required: true, save: (title) => save({ title }) }),
-        savedText("node-body", { key: `${node.id}:body`, value: node.body, label: tr("node.addDetails"), save: (body) => save({ body }) })),
+        savedText("node-title", { key: `${node.id}:title`, value: node.title, label: tr("field.title"), required: true, save: (title) => save("title", title) }),
+        savedText("node-body", { key: `${node.id}:body`, value: node.body, label: tr("node.addDetails"), save: (body) => save("body", body) })),
       h("select.node-priority", { "data-key": `${node.id}:priority`, "aria-label": tr("node.priorityOf", { title: node.title }), "data-priority": node.priority,
         onchange: async ({ target }) => {
-          if (await attempt(() => save({ priority: target.value }))) target.dataset.priority = target.value;
-          else target.value = node.priority;
+          await attempt(() => save("priority", target.value));
+          target.value = target.dataset.priority = node.priority;
         } },
       NODE_PRIORITIES.map((priority) => h("option", { value: priority, selected: priority === node.priority }, label("nodePriority", priority)))),
       h("button.btn.btn-icon.btn-quiet.node-delete", { type: "button", "aria-label": tr("node.deleteNamed", { title: node.title }), onclick: () => confirmDelete(node) }, "✕"));

@@ -333,6 +333,14 @@ export function seed(hub) {
 }
 /* ---------- 브라우저 시험 ---------- */
 
+/** 열린 스트림과 keep-alive 연결까지 끊고 닫는다. */
+const stopServer = (server) => new Promise((closed) => { server.close(closed); server.closeAllConnections(); });
+
+/** 브라우저 정리가 실패해도 서버는 반드시 닫는다. */
+export async function teardown(page, server) {
+  try { await page?.close(); } finally { await stopServer(server); }
+}
+
 /** 시나리오마다 서버와 Chrome 을 따로 띄워 함께 돌린다. 끝나면 토큰·주입·콘솔 오류를 똑같이 확인한다. */
 export const scenario = (name, run, { readOnly = false } = {}) => test(name, { timeout: 120_000 }, async (t) => {
   const hub = createHub();
@@ -341,16 +349,11 @@ export const scenario = (name, run, { readOnly = false } = {}) => test(name, { t
     hub.server.listen(0, "127.0.0.1");
     await once(hub.server, "listening");
     if (!await isBlockedPort(hub.server.address().port)) break;
-    hub.server.closeAllConnections();
-    await new Promise((closed) => hub.server.close(closed));
+    await stopServer(hub.server);
   }
   let page;
   // Chrome 이 뜨지 못해도 서버가 남아 실행을 붙잡지 않게, 서버를 연 바로 뒤에 정리를 건다.
-  t.after(async () => {
-    await page?.close();
-    hub.server.closeAllConnections();
-    hub.server.close();
-  });
+  t.after(() => teardown(page, hub.server));
   const origin = `http://127.0.0.1:${hub.server.address().port}/`;
   page = await openBrowser("about:blank");
   // 화면 언어는 브라우저를 따르므로, 시험하는 PC 의 언어와 상관없이 영어로 연다.

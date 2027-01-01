@@ -28,6 +28,22 @@ export async function until(check, label, ms = 8000) {
 /** 운영체제가 준 빈 포트라도 6000, 6665 같은 번호는 fetch 와 Chrome 이 접속을 거부한다. */
 export const isBlockedPort = (port) => fetch(`http://127.0.0.1:${port}/json`).then(() => false, (error) => error.cause?.message === "bad port");
 
+/** 끝내 달라고 했는지와 상관없이 정해진 시간 안에 프로세스를 끝내고 프로필을 지운다. */
+async function dispose(child, profile, graceMs = 0) {
+  const running = child?.pid && child.exitCode === null && child.signalCode === null;
+  try {
+    if (!running) return;
+    const exited = once(child, "exit");
+    const within = (ms) => Promise.race([exited, sleep(ms, undefined, { ref: false })]);
+    await within(graceMs);
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    child.kill("SIGKILL");
+    await within(2000);
+  } finally {
+    removeTempDir(profile);
+  }
+}
+
 /** 시작하지 못하면 자식 프로세스와 프로필을 치우고 원래 오류를 던진다. 거부되는 포트를 받았으면 다시 띄운다. */
 export async function openBrowser(url) {
   const profile = createTempDir("dotskills-hub-ui-");
@@ -35,13 +51,7 @@ export async function openBrowser(url) {
   try {
     return await start(url, profile, started);
   } catch (error) {
-    const { child } = started;
-    if (child?.pid && child.exitCode === null && child.signalCode === null) {
-      const exited = once(child, "exit");
-      child.kill();
-      await Promise.race([exited, sleep(5000)]);
-    }
-    removeTempDir(profile);
+    await dispose(started.child, profile);
     if (started.blocked) return openBrowser(url);
     throw error;
   }
@@ -122,14 +132,11 @@ async function start(url, profile, started) {
     fs.writeFileSync(path.join(dir, name), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
   }
   async function close() {
-    const exited = child.exitCode === null && child.signalCode === null ? once(child, "exit") : undefined;
-    await send("Browser.close").catch(() => {});
-    await Promise.race([exited, sleep(5000)]);
-    if (child.exitCode === null) child.kill();
-    removeTempDir(profile);
+    send("Browser.close").catch(() => {}); // 답을 기다리지 않는다. 오지 않을 수 있다.
+    try { await dispose(child, profile, 3000); } finally { socket.close(); }
   }
   await send("Page.navigate", { url });
-  return { send, evaluate, see, click, fill, key, shot, resize, close, errors };
+  return { send, evaluate, see, click, fill, key, shot, resize, close, errors, pid: child.pid };
 }
 
 /** 화면 밖으로 나간 요소, 잘린 글자, 서로 겹친 형제를 모은다. */
