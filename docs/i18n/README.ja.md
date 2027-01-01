@@ -101,7 +101,7 @@ node scripts/cli.mjs doctor              # check the result
 
 `~/.dotskills/bin` を `PATH` に追加すると、どのフォルダーからでもすべてのコマンドを `dotskills <command>` で実行できます。
 このプログラムはエンジン本体なので、インストール時に Rust があった場合にだけ置かれます。Rust がない場合は、クローンしたフォルダーで
-`npm link` を実行してください。`context`、`tmp-clean`、`map` の検索を除く同じコマンドが使えます。アンインストールしても、
+`npm link` を実行してください。`context`、`tmp-clean`、`hub`、`map index`、`map query` にはネイティブエンジンが必要です。`map check` は Rust なしでも使えます。アンインストールしても、
 決定の記録、ジャーナル、設定は残ります。アンインストールの方法、アップグレード、OS 別の注意点は
 [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started) にあります。
 
@@ -110,6 +110,7 @@ node scripts/cli.mjs doctor              # check the result
 ```sh
 dotskills doctor --instructions          # 読み取り専用の点検
 dotskills instructions                   # プレビューのみ。何も変更しません
+dotskills instructions --only <IDs>      # ID を変えたら再実行し、新しいハッシュを使います。
 dotskills instructions --apply --only <IDs> --plan <hash>
 dotskills instructions --restore <ID>
 ```
@@ -228,8 +229,9 @@ API キーなしで使える `jev` のフォールバックとともに v2.0.0 �
 互換性があります。ただし、任意プラグイン `jev` の動作を意図的に二つ変えました。質問に答えるバックエンドがない場合は終了コード 3 ではなく 0 で
 終了し、`.env*` などの秘密ファイルは送らずに終了コード 2 で拒否します。詳しくは[変更履歴](../../CHANGELOG.md)をご覧ください。
 
-`dotskills hub` は、仕様と課題を人とエージェントが一緒に扱うローカルの作業場所です。内容はすべてプロジェクト内の SQLite
-データベース一つに保存され、見方は二通りあります。
+`dotskills hub` は、仕様と課題を人とエージェントが一緒に扱うローカルの作業場所です。
+仕様、課題、成果物の一覧は SQLite に、原本は `.dotskills/hub-artifacts/` に保存します。完全なバックアップには hub を停止し、データベースとこのフォルダーを一緒にコピーします。表示は二通りあります。
+
 
 - **人向け:** 仕様エディター、ボード、成果物ギャラリーを備えた Web ページです。
 - **エージェント向け:** いまの作業をトークン予算内にまとめた短いブリーフです。
@@ -316,7 +318,7 @@ Web ページは English、한국어、日本語、简体中文、繁體中文�
 
 - `--owns`、`--reads`、`--needs`、`--fails` はカンマ区切りで複数指定します。`--owns` と `--reads` では、`src/{a,b}.rs` のような波かっこ内のカンマはパスの一部として扱います。
 - `--nodes-json` と `--add-node` には JSON か JSON ファイルのパスを渡します。
-- `brief` 以外の結果は JSON です。`--json` を付けると 1 行で出力します。エラーは `code` を持つ JSON として stderr に出て、終了コードは 1 です。
+- `brief`、`serve` 以外の結果は JSON です。`--json` を付けると 1 行で出力します。エラーは `code` を持つ JSON として stderr に出て、終了コードは 1 です。
 - 課題の状態は `Todo`、`InProgress`、`R1Review`、`R1Fix`、`R2Pass`、`Done`、`Canceled` のいずれかです。
 - `import-linear` はプロジェクトを Linear の ID で、課題を識別子で照合します。もう一度取り込むと、エクスポートで変わった項目だけを更新し、残りは飛ばします。`--verify` を付けると hub をエクスポートと比較し、違いがあれば何も保存しません。`updatedAt` は hub で課題を編集しても変わるため、比較しません。
 
@@ -347,16 +349,17 @@ brief_hash: <64 hex digits>
   省きます。目標、所有パス、制約、不変条件、最新のチェックポイントは、予算を超えても省略も短縮もしません。省いた内容は `truncated` と
   `dropped_sections` に出ます。`--strict-budget` を付けると、予算を超えたときに `budget_too_small` で失敗します。コンテキストサイズが
   不明な場合は、最近の活動だけを省いて通常どおり出力します。
-- **形式。** 既定は `--format compact` です。`--format json` は素の JSON を出力します。
-- **古くなった作業。** 課題、仕様、ルール、所有パスが変わると `brief_hash` も変わります。`issue move` や `stamp` に `--brief-hash` で
-  渡すと、作業が変わっていた場合は `STALE_BRIEF` で失敗し、新しいハッシュを返します。
+  ホスト側の上限で CLI のブリーフがさらに短くなる場合があります。
+
+- **古くなった作業。** 課題、参照する仕様の最新承認版の内容、適用されるルール、進捗、所有パスが変わると `brief_hash` も変わります。`issue move` や `stamp` に `--brief-hash` で
+  渡すと、作業が変わっていた場合は `STALE_BRIEF` で失敗し、新しいハッシュを返します。 下書きの編集競合は `baseVersion` で検出します。
 - **自動。** Claude Code では、`project-journal` のフックがセッション開始時と圧縮後にブリーフを追加します。誰の作業を使うかは
   `DOTSKILLS_AGENT` で指定します。エージェント名がなければ、進行中で最も急ぐ課題になります。
 - **チェックポイント。** 同じフックが圧縮の直前に `dotskills hub checkpoint <issue-id> --auto` にあたるスナップショット（HEAD と
   未コミットのファイル）を自動で残し、圧縮直後の `[HUB-OVER-SUMMARY]` ブリーフが最新のチェックポイントを復元します。
 - **口頭の決定。** hub を使うプロジェクトのブリーフには、会話で決定やルールが変わったらすぐ記録するよう促す 1 行が付きます。
-- **コスト。** `.dotskills/hub.sqlite` がなければ、フックはそのファイルの有無を確認するだけで、ブリーフやチェックポイントのための
-  プロセスは起動しません。`DOTSKILLS_SKIP_HOOKS=1` を設定すると、このフックを含むすべての dotskills フックが無効になります。
+- **コスト。** フックは Git ルートまで `.dotskills/hub.sqlite` を探します。見つからなければブリーフやチェックポイント用のエンジンを起動しません。
+  `DOTSKILLS_SKIP_HOOKS=1` を設定すると、このフックを含むすべての dotskills フックが無効になります。
 
 ### 設定
 

@@ -3,6 +3,12 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## Unreleased
+
+- Preserve decimal budget ratios, active claims and complete Unicode characters in session briefs.
+- Ignore empty Git markers and align the Node.js requirement with SQLite FTS5 support.
+- Add help for `instructions` and `doctor`. Clarify native commands, selection previews, hub output, approved specs and artifact backups.
+
 ## [2.0.1] - 2027-01-02
 
 **v2.0.1 keeps the v2.0.0 commands. The hub database is upgraded one way: once v2.0.1 has opened `hub.sqlite`, v2.0.0 refuses it.** See Compatibility.
@@ -39,7 +45,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Notes for releases b
 ### Changed
 - Upgrade the hub database from `schema_version` 1 to 2 in one transaction the first time it is opened, keeping your data.
 - `jev` checks every answer against its question. A missing answer, or one with the wrong type, choice or score, is no longer reported as a success. An option without its value, such as a bare `--timeout-ms`, is refused instead of ignored.
-- `hub import-linear` refuses an assignee without a readable name, an invalid date, and one project ID with two different names. Nothing from that file is saved.
+- `hub import-linear` refuses an assignee without a readable name, an invalid date, and conflicting names inferred from issues for a project ID missing from the official project list. Nothing from that file is saved.
 - Allow writing Python in folders without a project file above them. `py-guard` used to block it everywhere outside Python projects. Set `mode` to `always` to block it everywhere.
 
 ### Security

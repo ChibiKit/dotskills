@@ -103,7 +103,7 @@ continuent de s’y référer. Redémarrez votre agent et ouvrez un dépôt Git.
 
 Ajoutez `~/.dotskills/bin` à votre `PATH` pour lancer toutes les commandes sous la forme `dotskills <command>` depuis
 n’importe quel dossier. Ce programme est le moteur : il n’est donc présent que si Rust était disponible. Sans Rust, lancez
-`npm link` dans le clone. Vous obtenez la même commande, sans `context`, `tmp-clean` ni la recherche `map`. La
+`npm link` dans le clone. `map check` fonctionne sans Rust. Le moteur natif est nécessaire pour `context`, `tmp-clean`, `hub`, `map index` et `map query`. La
 désinstallation conserve vos décisions, journaux et réglages. La désinstallation, la mise à jour et les notes par système
 sont décrites dans [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started).
 
@@ -112,6 +112,7 @@ sont décrites dans [Getting Started](https://github.com/ChibiKit/dotskills/wiki
 ```sh
 dotskills doctor --instructions          # audit en lecture seule
 dotskills instructions                   # aperçu, ne modifie rien
+dotskills instructions --only <IDs>      # Si les ID changent, relancez cet aperçu et utilisez le nouveau hash.
 dotskills instructions --apply --only <IDs> --plan <hash>
 dotskills instructions --restore <ID>
 ```
@@ -238,8 +239,9 @@ Le hub arrive avec la v2.0.0, en même temps que la solution de repli de `jev` q
 avec les hooks, les skills et les workflows CLI de la v1.x. Deux comportements du plugin facultatif `jev` changent volontairement : sans backend
 disponible pour une question, il se termine avec le code 0 au lieu de 3, et il refuse les fichiers secrets comme `.env*` avec le code 2. Consultez le [journal des modifications](../../CHANGELOG.md).
 
-Avec `dotskills hub`, vous partagez les spécifications et les issues du projet avec vos agents. Une seule base SQLite locale
-alimente les deux vues.
+Avec `dotskills hub`, vous partagez les spécifications et les issues du projet avec vos agents.
+SQLite conserve les spécifications, les issues et la liste des artefacts. Les fichiers se trouvent dans `.dotskills/hub-artifacts/`. Pour une sauvegarde complète, arrêtez le hub et copiez la base et ce dossier. Deux vues sont disponibles.
+
 
 - Dans le navigateur, vous disposez d’un éditeur de spécifications, d’un tableau de suivi et d’une galerie d’artefacts.
 - Chaque agent reçoit une fiche de la tâche en cours qui respecte le budget de tokens.
@@ -326,7 +328,7 @@ L’interface web existe en English, 한국어, 日本語, 简体中文, 繁體�
 
 - `--owns`, `--reads`, `--needs` et `--fails` acceptent des listes séparées par des virgules. Dans `--owns` et `--reads`, une virgule entre accolades fait partie du chemin, comme dans `src/{a,b}.rs`.
 - `--nodes-json` et `--add-node` acceptent du JSON ou le chemin d’un fichier JSON.
-- À l’exception de `brief`, les commandes renvoient du JSON. `--json` l’affiche sur une seule ligne. En cas d’erreur, la commande écrit du JSON avec un champ `code` sur stderr et se termine avec le code 1.
+- À l’exception de `brief` et `serve`, les commandes renvoient du JSON. `--json` l’affiche sur une seule ligne. En cas d’erreur, la commande écrit du JSON avec un champ `code` sur stderr et se termine avec le code 1.
 - Une issue peut avoir l’un des états suivants — `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done` ou `Canceled`.
 - `import-linear` reconnaît les projets à leur ID Linear et les issues à leur identifiant. Un nouvel import met à jour ce qui a changé dans l’export et ignore le reste. Avec `--verify`, la commande compare le hub à l’export et n’enregistre rien en cas d’écart. Elle ne compare pas `updatedAt`, qui change aussi quand vous modifiez une issue dans le hub.
 
@@ -354,11 +356,12 @@ brief_hash: <64 hex digits>
 ```
 
 - **Budget.** Il correspond à la fenêtre de contexte du modèle multipliée par un ratio, de 2 % par défaut. Réglez-les avec `--context-window` et `--budget-ratio`, ou fixez un nombre exact avec `--budget-tokens`. Le hub divise le nombre d’octets par 4 pour estimer le nombre de tokens. Il écarte d’abord les événements récents et les artefacts. Il conserve toujours en entier l’objectif, les chemins réservés, les contraintes, les invariants et le dernier point de reprise, même au-delà du budget. `truncated` et `dropped_sections` indiquent ce qui manque. Avec `--strict-budget`, la commande échoue alors avec `budget_too_small`. Si la fenêtre de contexte est inconnue, la fiche omet l’activité récente et la commande réussit.
-- **Format.** Le format par défaut est `--format compact`. `--format json` affiche uniquement du JSON.
-- **Fiche périmée.** `brief_hash` change dès que l’issue, sa spécification, ses règles ou les chemins réservés avec `--owns` changent. Transmettez-le à `issue move` ou à `stamp` avec `--brief-hash`. Si la tâche a changé, la commande échoue avec `STALE_BRIEF` et renvoie le nouveau hash.
+  L’hôte peut raccourcir la fiche de la CLI selon sa propre limite.
+
+- **Fiche périmée.** `brief_hash` change dès que l’issue, le contenu de la dernière version approuvée de la spécification référencée, les règles applicables, l’avancement ou les chemins réservés avec `--owns` changent. Transmettez-le à `issue move` ou à `stamp` avec `--brief-hash`. Si la tâche a changé, la commande échoue avec `STALE_BRIEF` et renvoie le nouveau hash. Pour les brouillons, `baseVersion` sert à détecter les conflits.
 - **Chargement automatique.** Dans Claude Code, les hooks de `project-journal` ajoutent la fiche au début de la session et après la compression. `DOTSKILLS_AGENT` prime sur le nom ou l’identifiant de l’agent fourni par l’hôte. À défaut d’agent, le hub choisit l’issue en cours la plus urgente.
 - **Points de reprise.** Lancez `dotskills hub checkpoint <issue-id> --auto` pour enregistrer l’état d’une issue. Juste avant la compression, `PreCompact` inscrit automatiquement un point de reprise pour la tâche en cours dans la table `events` existante. Après la compression, la fiche `[HUB-OVER-SUMMARY]` contient le dernier point de reprise. Une ligne rappelle à l’agent de consigner les décisions et les changements de règles convenus uniquement dans la discussion.
-- **Coût.** Si `.dotskills/hub.sqlite` est absent, chaque hook du hub vérifie une fois la présence de ce fichier et s’arrête sans lancer d’autre processus. `DOTSKILLS_SKIP_HOOKS=1` désactive tous les hooks de dotskills, y compris ces deux-là.
+- **Coût.** Les hooks cherchent `.dotskills/hub.sqlite` jusqu’à la racine Git. Sans ce fichier, ils ne lancent pas le moteur pour la fiche ou le point de contrôle. `DOTSKILLS_SKIP_HOOKS=1` désactive tous les hooks de dotskills, y compris ces deux-là.
 
 ### Réglages
 

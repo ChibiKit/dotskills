@@ -98,7 +98,7 @@ node scripts/cli.mjs doctor              # check the result
 
 把 `~/.dotskills/bin` 加入 `PATH` 后，在任何文件夹都能用 `dotskills <command>` 运行所有命令。这个程序就是引擎，
 所以只有安装时有 Rust 才会存在。没有 Rust 时，请在克隆的文件夹中运行 `npm link`，得到的是同一个命令，
-只是没有 `context`、`tmp-clean` 和 `map` 搜索。卸载会保留你的决策、日志和设置。
+只是没有 `context`、`tmp-clean`、`hub`、`map index` 和 `map query`。`map check` 无需 Rust 即可运行。卸载会保留你的决策、日志和设置。
 卸载、升级方法和各系统的说明见 [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started)。
 
 ### 检查指令文件
@@ -106,6 +106,7 @@ node scripts/cli.mjs doctor              # check the result
 ```sh
 dotskills doctor --instructions          # 只读检查
 dotskills instructions                   # 仅预览，不做任何修改
+dotskills instructions --only <IDs>      # 更改 ID 后请重新预览并使用新哈希。
 dotskills instructions --apply --only <IDs> --plan <hash>
 dotskills instructions --restore <ID>
 ```
@@ -217,7 +218,7 @@ dotskills eval-gate --base main --dry-run
 hub 与无需 API 密钥的 `jev` 回退一同在 v2.0.0 中加入。v2.0.0 与 v1.x 的钩子、技能和 CLI 工作流兼容。
 可选插件 `jev` 有两处有意的行为变更：提问时没有可用后端，退出码为 0 而不是 3；遇到 `.env*` 等机密文件时拒绝发送，退出码为 2。详见[更新日志](../../CHANGELOG.md)。
 
-`dotskills hub` 是你和智能体共用的本地工作区，用来管理规格和议题。所有内容都保存在项目里的一个 SQLite 数据库中，有两种查看方式：
+`dotskills hub` 是你和智能体共用的本地工作区，用来管理规格和议题。规格、议题和产物清单存储在 SQLite 中，原件保存在 `.dotskills/hub-artifacts/`。完整备份时，请先停止 hub，再一起复制数据库和该文件夹。有两种查看方式：
 
 - **给人看：** 一个网页，包含规格编辑器、看板和产物画廊。
 - **给智能体看：** 当前任务的简短简报，按 token 预算裁剪。
@@ -302,7 +303,7 @@ dotskills hub serve --port 4317
 
 - `--owns`、`--reads`、`--needs` 和 `--fails` 接受逗号分隔的列表。在 `--owns` 和 `--reads` 中，花括号内的逗号属于路径，例如 `src/{a,b}.rs`。
 - `--nodes-json` 和 `--add-node` 接受 JSON 或 JSON 文件路径。
-- 除 `brief` 外，结果都是 JSON。`--json` 将其输出在一行。错误以带 `code` 的 JSON 写到 stderr，退出码为 1。
+- 除 `brief` 和 `serve` 外，结果都是 JSON。`--json` 将其输出在一行。错误以带 `code` 的 JSON 写到 stderr，退出码为 1。
 - 议题状态为 `Todo`、`InProgress`、`R1Review`、`R1Fix`、`R2Pass`、`Done` 或 `Canceled`。
 - `import-linear` 按 Linear ID 匹配项目，按标识符匹配议题。再次导入时，只更新导出文件中有变化的内容，其余跳过。带 `--verify` 时会将 hub 与导出文件比对，若有差异则什么都不保存。不比对 `updatedAt`，因为在 hub 中编辑议题也会改变它。
 
@@ -330,15 +331,16 @@ brief_hash: <64 hex digits>
   直接指定 token 数。token 数按字节数除以 4 估算。最先丢弃近期事件和产物。目标、所有权路径、约束、不变量和最新检查点即使超出预算
   也绝不丢弃或缩短。`truncated` 和 `dropped_sections` 会列出省略的内容。加上 `--strict-budget` 后，超出预算时命令会以
   `budget_too_small` 失败。不知道上下文窗口大小时，只省略近期活动，命令照常成功。
-- **格式。** 默认是 `--format compact`。`--format json` 输出纯 JSON。
-- **过期的任务。** 议题、规格、规则或所有权路径发生变化时，`brief_hash` 也会变化。用 `--brief-hash` 把它传给 `issue move` 或 `stamp`，
-  若任务已经改变，命令会以 `STALE_BRIEF` 失败并返回新的哈希。
+  宿主可能根据自身的长度限制进一步缩短 CLI 简报。
+
+- **过期的任务。** 议题、所引用规格的最新获批版本的内容、适用规则、进度或所有权路径发生变化时，`brief_hash` 也会变化。用 `--brief-hash` 把它传给 `issue move` 或 `stamp`，
+  若任务已经改变，命令会以 `STALE_BRIEF` 失败并返回新的哈希。 草稿用 `baseVersion` 检测编辑冲突。
 - **自动注入。** 在 Claude Code 中，`project-journal` 钩子会在会话开始时和压缩后加入简报。用 `DOTSKILLS_AGENT` 指定使用谁的任务。
   没有智能体名称时，取进行中最紧急的议题。
 - **检查点。** 同一组钩子会在压缩前自动记录相当于 `dotskills hub checkpoint <issue-id> --auto` 的快照（HEAD 和未提交的文件），
   压缩后的 `[HUB-OVER-SUMMARY]` 简报会恢复最新的检查点。
 - **口头决定。** 使用 hub 的项目，简报里会带一行提醒：对话中的决定或规则有变化时，要立即记录下来。
-- **开销。** 没有 `.dotskills/hub.sqlite` 时，钩子只检查这一个文件，不为简报或检查点启动任何进程。
+- **开销。** 钩子向上查找 `.dotskills/hub.sqlite`，直到 Git 根目录。找不到时，不会为简报或检查点启动引擎。
   设置 `DOTSKILLS_SKIP_HOOKS=1` 会关闭包括它在内的所有 dotskills 钩子。
 
 ### 设置
