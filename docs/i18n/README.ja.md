@@ -105,6 +105,19 @@ node scripts/cli.mjs doctor              # check the result
 決定の記録、ジャーナル、設定は残ります。アンインストールの方法、アップグレード、OS 別の注意点は
 [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started) にあります。
 
+### 指示ファイルを点検する
+
+```sh
+dotskills doctor --instructions          # 読み取り専用の点検
+dotskills instructions                   # プレビューのみ。何も変更しません
+dotskills instructions --apply --only <IDs> --plan <hash>
+dotskills instructions --restore <ID>
+```
+
+`doctor --instructions` は、五つのホストの最上位の指示ファイルを一画面で点検します。重複、矛盾、残った記述、壊れたマーカーを表示し、何も書き込みません。全体の結果は `--json` で確認できます。
+
+`instructions` は、標準ではプレビューのみです。適用するには、プレビューに表示された ID と計画ハッシュを指定してください。書き込む前にファイルをバックアップし、選ばなかった内容はそのまま残します。その間にファイルが変わった場合や、マーカーが壊れている場合は何も書き込みません。`--restore` には適用 ID を指定します。適用後に自分で編集したファイルは上書きしません。表示メッセージは韓国語です。
+
 ## 主な機能
 
 ### スキル
@@ -148,6 +161,8 @@ dotskills install
 - `verify-harness` は、API キー、トークン、個人のホームパスをソースファイルに書く編集を止めます。**Rust プロジェクト内では、
   Python ファイルの作成も止めます。** この動作は
   [変更できます](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard)。
+- `verify-harness` の Python フック `py-guard` は、作業フォルダーではなく、変更するファイルから上にたどって最初に見つかるプロジェクトファイルで判断します。Rust リポジトリの中でも、独自のプロジェクトファイルを持つ Python アプリは止めません。`~/.dotskills/py-allow.json` の `mode` に `off`、`rust-only`、`auto`（既定）、`always` のいずれかを指定するか、`dotskills hub serve` の画面の **ガードレール** ボタンで同じファイルを編集できます。
+- `decision-memory` は、すべての環境変数や、`OPENAI_API_KEY` のように名前から秘密とわかる変数の値を出力するシェルコマンドを拒否します。PowerShell、POSIX シェル、1 行で書いた `node`、`bun`、`deno`、Python のコードが対象です。名前や設定の有無を確認するコマンドはそのまま使えます。うっかりを防ぐ仕組みで、サンドボックスではありません。
 - `maintenance` が削除するのは、変更がなく、マージ済みで、使われていないワークツリーだけです。プロジェクトのルートに空の
   `.dotskills-protect` ファイルを置くと、そのプロジェクトは整理の対象から外れます。
 - `dotskills hook-mode rust` で決定フックの処理を Rust エンジンに切り替え、`dotskills hook-mode js` ですぐに戻せます。
@@ -267,6 +282,12 @@ dotskills hub serve --port 4317
 変更しません。コミットしたくない場合は `.dotskills/hub.sqlite*` と `.dotskills/hub-artifacts/` を追加してください。
 `--root` か `--db` を指定しない限り、Git のワークツリーごとに別のデータベースになります。
 
+### 表示言語、検索、アップグレード
+
+Web ページは English、한국어、日本語、简体中文、繁體中文、Español、Français、Deutsch に対応しています。ブラウザーの言語に合わせて表示し、上部のバーで変更できます。似た仕様の検索では FTS5 の `trigram` 索引も使うため、韓国語、日本語、中国語の複合語や分かち書きのない文章も見つかります。
+
+> **アップグレードは一方通行です。** v2.0.1 が `hub.sqlite` を初めて開くと、データを保ったままスキーマをバージョン 1 から 2 に上げます。それ以降、v2.0.0 はこのファイルを開くことを拒否します。元に戻せるようにするには、hub を使う処理がないときに、先に `.dotskills/hub.sqlite*` をコピーしてください。
+
 ### コマンド
 
 | コマンド | 役割 |
@@ -286,18 +307,18 @@ dotskills hub serve --port 4317
 | `issue add-constraint <id>` | `--title` と `--body` で恒久ルールを追加します |
 | `claim` | `--issue`、`--agent`、`--owns`、`--reads` でパスを確保します。`--release` で解放します |
 | `event` | `--agent`、`--kind`、`--summary` でログを 1 件追加します |
-| `checkpoint [<id>]` | チェックポイントを残します。`--auto`（HEAD と未コミットのファイル）か `--note` が必要です |
+| `checkpoint [<id>]` | チェックポイントを残します。`--auto`（Git の `HEAD` と未コミットのファイル名）か `--note` が必要で、両方も指定できます。ID を省略すると、`--agent` で指定したエージェントの課題、または進行中で最も急ぐ課題に残します |
 | `stamp` | 課題のレビュー根拠を記録します |
-| `brief [<id>]` | 指定した課題、`--agent` で指定したエージェントの課題、または進行中で最も急ぐ課題のブリーフを出力します |
+| `brief [<id>]` | 指定した課題、`--agent` で指定したエージェントの課題、または進行中で最も急ぐ課題のブリーフを出力します。ID は `checkpoint` と同じく `--issue` でも指定できますが、指定は一度だけです |
 | `artifact add`、`artifact list` | HTML、SVG、PNG、JPEG、WebP、JSON、Markdown、プレーンテキストを保存して一覧表示します。`add` には `--file` と `--title` が必要です |
 | `import-linear --file <export.json>` | Linear のエクスポートファイルからプロジェクト、課題、コメントを取り込みます。ネットワーク通信はしません |
 | `serve` | Web ページを起動します。`--port` の既定は 4317 です。既定のポートが使用中なら空いているポートで開き、アドレスを表示します。`--port` で指定したポートは空いている必要があります |
 
-- `--owns`、`--reads`、`--needs`、`--fails` はカンマ区切りで複数指定します。
+- `--owns`、`--reads`、`--needs`、`--fails` はカンマ区切りで複数指定します。`--owns` と `--reads` では、`src/{a,b}.rs` のような波かっこ内のカンマはパスの一部として扱います。
 - `--nodes-json` と `--add-node` には JSON か JSON ファイルのパスを渡します。
 - `brief` 以外の結果は JSON です。`--json` を付けると 1 行で出力します。エラーは `code` を持つ JSON として stderr に出て、終了コードは 1 です。
 - 課題の状態は `Todo`、`InProgress`、`R1Review`、`R1Fix`、`R2Pass`、`Done`、`Canceled` のいずれかです。
-- `import-linear` はプロジェクトを Linear の ID で、課題を識別子で照合します。もう一度取り込むと、エクスポートで変わった項目だけを更新し、残りは飛ばします。`--verify` を付けると hub をエクスポートと比較し、違いがあれば何も保存しません。
+- `import-linear` はプロジェクトを Linear の ID で、課題を識別子で照合します。もう一度取り込むと、エクスポートで変わった項目だけを更新し、残りは飛ばします。`--verify` を付けると hub をエクスポートと比較し、違いがあれば何も保存しません。`updatedAt` は hub で課題を編集しても変わるため、比較しません。
 
 ### 互いに矛盾しない仕様
 

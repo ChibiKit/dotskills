@@ -107,6 +107,19 @@ n’importe quel dossier. Ce programme est le moteur : il n’est donc présent 
 désinstallation conserve vos décisions, journaux et réglages. La désinstallation, la mise à jour et les notes par système
 sont décrites dans [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started).
 
+### Vérifier vos fichiers d’instructions
+
+```sh
+dotskills doctor --instructions          # audit en lecture seule
+dotskills instructions                   # aperçu, ne modifie rien
+dotskills instructions --apply --only <IDs> --plan <hash>
+dotskills instructions --restore <ID>
+```
+
+`doctor --instructions` présente sur un seul écran le fichier d’instructions principal de chacun des cinq hôtes : doublons, conflits, restes et marqueurs endommagés. La commande n’écrit rien, et `--json` affiche le rapport complet.
+
+Par défaut, `instructions` ne produit qu’un aperçu. Pour appliquer les changements, indiquez les identifiants et l’empreinte du plan affichés dans celui-ci. Les fichiers sont d’abord sauvegardés, le texte non sélectionné reste tel quel, et rien n’est écrit si un fichier a changé entre-temps ou si ses marqueurs sont endommagés. `--restore` prend l’identifiant de l’application et conserve les fichiers que vous avez modifiés ensuite. Les messages sont en coréen.
+
 ## Fonctions principales
 
 ### Skills
@@ -151,6 +164,8 @@ l’agent. Ils ajoutent des décisions à un prompt, raccourcissent la sortie d�
 - `verify-harness` bloque les modifications qui écrivent des clés d’API, des jetons ou des chemins personnels
   dans le code source. **Dans les projets Rust, il bloque aussi l’écriture de fichiers Python.** Ce
   comportement [est modifiable](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard).
+- `py-guard`, le hook Python de `verify-harness`, se fie au fichier de projet le plus proche au-dessus du fichier modifié, et non au répertoire de travail. Une application Python dotée de son propre fichier de projet dans un dépôt Rust n’est donc pas bloquée. Réglez `mode` dans `~/.dotskills/py-allow.json` sur `off`, `rust-only`, `auto` (par défaut) ou `always`, ou utilisez le bouton **Garde-fous** de `dotskills hub serve`, qui modifie le même fichier.
+- `decision-memory` refuse les commandes shell qui afficheraient toutes les variables d’environnement, ou la valeur d’une variable au nom secret comme `OPENAI_API_KEY`. Sont couverts PowerShell, les shells POSIX et le code d’une ligne pour `node`, `bun`, `deno` et Python. Vérifier les noms ou si une variable est définie reste possible. Ce hook évite les accidents, ce n’est pas un bac à sable.
 - `maintenance` ne supprime un worktree que s’il est propre, fusionné et inutilisé. Un fichier
   `.dotskills-protect` vide à la racine d’un projet y désactive le nettoyage.
 - `dotskills hook-mode rust` confie les hooks de décisions au moteur Rust, et `dotskills hook-mode js` revient
@@ -277,6 +292,12 @@ Dans le dossier courant, le hub enregistre la base dans `.dotskills/hub.sqlite` 
 `init` ne modifie pas `.gitignore`. Ajoutez-y `.dotskills/hub.sqlite*` et `.dotskills/hub-artifacts/` pour les exclure des commits.
 Chaque worktree Git a sa propre base, sauf si vous précisez `--root` ou `--db`.
 
+### Langues, recherche et mise à jour
+
+L’interface web existe en English, 한국어, 日本語, 简体中文, 繁體中文, Español, Français et Deutsch. Elle suit la langue du navigateur, et vous pouvez la changer dans la barre supérieure. La recherche de spécifications similaires utilise aussi un index FTS5 `trigram` : elle retrouve les mots composés et le texte sans espaces en coréen, en japonais et en chinois.
+
+> **La mise à jour est à sens unique.** La première fois que la v2.0.1 ouvre `hub.sqlite`, elle fait passer le schéma de la version 1 à la version 2 en conservant vos données. La v2.0.0 refuse alors d’ouvrir le fichier. Pour pouvoir revenir en arrière, copiez d’abord `.dotskills/hub.sqlite*` pendant que rien n’utilise le hub.
+
 ### Commandes
 
 | Commande | Rôle |
@@ -296,18 +317,18 @@ Chaque worktree Git a sa propre base, sauf si vous précisez `--root` ou `--db`.
 | `issue add-constraint <id>` | Ajoute une règle permanente avec `--title` et `--body` |
 | `claim` | Réserve des chemins avec `--issue`, `--agent`, `--owns` et `--reads`. `--release` les libère |
 | `event` | Ajoute une entrée au journal avec `--agent`, `--kind` et `--summary` |
-| `checkpoint <issue-id> --auto` | Enregistre le `HEAD` de Git et les noms des fichiers dont les modifications restent à committer. Ajoutez une note avec `--note` |
+| `checkpoint [<id>]` | Enregistre un point de reprise. Exige `--auto` (le `HEAD` de Git et les noms des fichiers dont les modifications restent à committer), `--note` ou les deux. Sans ID, la commande utilise l’issue de l’agent désigné par `--agent` ou l’issue en cours la plus urgente |
 | `stamp` | Consigne les justificatifs de la revue d’une issue |
-| `brief [<id>]` | Affiche la fiche de l’issue indiquée, celle de l’agent désigné par `--agent` ou celle de l’issue en cours la plus urgente |
+| `brief [<id>]` | Affiche la fiche de l’issue indiquée, celle de l’agent désigné par `--agent` ou celle de l’issue en cours la plus urgente. Vous pouvez aussi donner l’ID avec `--issue`, ici et dans `checkpoint`, mais une seule fois |
 | `artifact add`, `artifact list` | Enregistrent et listent les fichiers HTML, SVG, PNG, JPEG, WebP, JSON, Markdown et texte brut. `add` exige `--file` et `--title` |
 | `import-linear --file <export.json>` | Importe les projets, les issues et les commentaires d’un export Linear sans requête réseau |
 | `serve` | Lance le serveur web. Par défaut, `--port` vaut 4317. Si ce port est occupé, le serveur en prend un libre et affiche l’adresse. Un port choisi avec `--port` doit être libre |
 
-- `--owns`, `--reads`, `--needs` et `--fails` acceptent des listes séparées par des virgules.
+- `--owns`, `--reads`, `--needs` et `--fails` acceptent des listes séparées par des virgules. Dans `--owns` et `--reads`, une virgule entre accolades fait partie du chemin, comme dans `src/{a,b}.rs`.
 - `--nodes-json` et `--add-node` acceptent du JSON ou le chemin d’un fichier JSON.
 - À l’exception de `brief`, les commandes renvoient du JSON. `--json` l’affiche sur une seule ligne. En cas d’erreur, la commande écrit du JSON avec un champ `code` sur stderr et se termine avec le code 1.
 - Une issue peut avoir l’un des états suivants — `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done` ou `Canceled`.
-- `import-linear` reconnaît les projets à leur ID Linear et les issues à leur identifiant. Un nouvel import met à jour ce qui a changé dans l’export et ignore le reste. Avec `--verify`, la commande compare le hub à l’export et n’enregistre rien en cas d’écart.
+- `import-linear` reconnaît les projets à leur ID Linear et les issues à leur identifiant. Un nouvel import met à jour ce qui a changé dans l’export et ignore le reste. Avec `--verify`, la commande compare le hub à l’export et n’enregistre rien en cas d’écart. Elle ne compare pas `updatedAt`, qui change aussi quand vous modifiez une issue dans le hub.
 
 ### Éviter les contradictions entre spécifications
 

@@ -105,6 +105,19 @@ Git 저장소를 열면 코어 플러그인을 바로 쓸 수 있습니다.
 제거 방법과 업그레이드, OS별 안내는
 [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started)에 있습니다.
 
+### 지시 파일 점검하기
+
+```sh
+dotskills doctor --instructions          # 읽기 전용 점검
+dotskills instructions                   # 미리 보기, 아무것도 바꾸지 않습니다
+dotskills instructions --apply --only <IDs> --plan <hash>
+dotskills instructions --restore <ID>
+```
+
+`doctor --instructions`는 다섯 호스트의 최상위 지시 파일을 한 화면에서 점검합니다. 중복, 충돌, 남은 흔적, 손상된 마커를 알려 주고 아무것도 쓰지 않습니다. 전체 결과는 `--json`으로 볼 수 있습니다.
+
+`instructions`는 기본이 미리 보기입니다. 적용하려면 미리 보기에 나온 ID와 계획 해시를 함께 넘기십시오. 쓰기 전에 파일을 백업하고, 고르지 않은 내용은 그대로 둡니다. 그사이 파일이 바뀌었거나 마커가 손상됐으면 아무것도 쓰지 않습니다. `--restore`에는 적용 ID를 넣으며, 적용 뒤에 직접 고친 파일은 덮지 않습니다.
+
 ## 주요 기능
 
 ### 스킬
@@ -148,6 +161,8 @@ dotskills install
 - `verify-harness`는 API 키, 토큰, 개인 홈 경로를 소스 파일에 적는 편집을 막습니다. **Rust 프로젝트 안에서는
   Python 파일 작성도 막습니다.** 이 동작은
   [바꿀 수 있습니다](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard).
+- `verify-harness`의 Python 훅인 `py-guard`는 작업 폴더가 아니라, 고치는 파일에서 위로 올라가며 처음 만나는 프로젝트 파일로 판단합니다. 그래서 Rust 저장소 안에 있어도 자체 프로젝트 파일을 둔 Python 앱은 막지 않습니다. `~/.dotskills/py-allow.json`의 `mode`를 `off`, `rust-only`, `auto`(기본값), `always` 중 하나로 정하거나, `dotskills hub serve` 화면의 **가드레일** 버튼에서 같은 파일을 고칠 수 있습니다.
+- `decision-memory`는 환경변수 전체나 `OPENAI_API_KEY`처럼 이름이 비밀값을 뜻하는 변수의 값을 출력하는 셸 명령을 거부합니다. PowerShell, POSIX 셸, 한 줄로 적은 `node`·`bun`·`deno`·Python 코드에 적용합니다. 이름이나 설정 여부를 확인하는 명령은 그대로 쓸 수 있습니다. 실수를 막는 장치이며 샌드박스는 아닙니다.
 - `maintenance`는 깨끗하고, 병합됐고, 아무도 쓰지 않는 워크트리만 지웁니다. 프로젝트 루트에 빈
   `.dotskills-protect` 파일을 두면 그 프로젝트는 정리하지 않습니다.
 - `dotskills hook-mode rust`를 실행하면 결정 훅을 Rust 엔진이 처리합니다. `dotskills hook-mode js`로 바로 되돌릴 수 있습니다.
@@ -266,6 +281,12 @@ dotskills hub serve --port 4317
 고치지 않습니다. 커밋하고 싶지 않다면 `.dotskills/hub.sqlite*`와 `.dotskills/hub-artifacts/`를 직접 추가하세요.
 `--root`나 `--db`를 지정하지 않으면 Git 워크트리마다 데이터베이스가 따로 생깁니다.
 
+### 화면 언어, 검색, 업그레이드
+
+웹 페이지는 English, 한국어, 日本語, 简体中文, 繁體中文, Español, Français, Deutsch를 지원합니다. 브라우저 언어를 따르며 상단에서 바꿀 수 있습니다. 비슷한 명세를 찾을 때는 FTS5 `trigram` 색인도 함께 써서, 한국어·일본어·중국어의 복합어와 띄어쓰지 않은 글도 찾습니다.
+
+> **업그레이드는 되돌릴 수 없습니다.** v2.0.1이 `hub.sqlite`를 처음 열면 데이터는 그대로 둔 채 스키마를 버전 1에서 2로 올립니다. 그 뒤로 v2.0.0은 이 파일 열기를 거부합니다. 이전 버전으로 돌아갈 수 있어야 한다면, hub를 쓰는 작업이 없을 때 `.dotskills/hub.sqlite*`를 먼저 복사해 두세요.
+
 ### 명령
 
 | 명령 | 하는 일 |
@@ -285,18 +306,18 @@ dotskills hub serve --port 4317
 | `issue add-constraint <id>` | `--title`과 `--body`로 영구 규칙을 더합니다 |
 | `claim` | `--issue`, `--agent`, `--owns`, `--reads`로 경로를 점유합니다. `--release`로 돌려줍니다 |
 | `event` | `--agent`, `--kind`, `--summary`로 기록 한 건을 남깁니다 |
-| `checkpoint [<id>]` | 체크포인트를 남깁니다. `--auto`(HEAD와 커밋하지 않은 파일) 또는 `--note`가 필요합니다 |
+| `checkpoint [<id>]` | 체크포인트를 남깁니다. `--auto`(Git `HEAD`와 커밋하지 않은 파일 이름)나 `--note` 중 하나는 필요하며 함께 써도 됩니다. ID를 생략하면 `--agent`로 지정한 에이전트의 이슈나 진행 중인 가장 급한 이슈에 남깁니다 |
 | `stamp` | 이슈의 검수 근거를 기록합니다 |
-| `brief [<id>]` | 지정한 이슈, `--agent`로 지정한 에이전트의 이슈, 또는 진행 중인 가장 급한 이슈의 브리프를 출력합니다 |
+| `brief [<id>]` | 지정한 이슈, `--agent`로 지정한 에이전트의 이슈, 또는 진행 중인 가장 급한 이슈의 브리프를 출력합니다. ID는 `checkpoint`에서처럼 `--issue`로 줄 수도 있지만 한 번만 적어야 합니다 |
 | `artifact add`, `artifact list` | HTML, SVG, PNG, JPEG, WebP, JSON, Markdown, 일반 텍스트 파일을 저장하고 나열합니다. `add`에는 `--file`과 `--title`이 필요합니다 |
 | `import-linear --file <export.json>` | Linear 내보내기 파일에서 프로젝트, 이슈, 댓글을 가져옵니다. 네트워크 요청은 하지 않습니다 |
 | `serve` | 웹 페이지를 띄웁니다. `--port` 기본값은 4317입니다. 기본 포트를 이미 쓰고 있으면 빈 포트로 열고 주소를 출력합니다. `--port`로 직접 고른 포트는 비어 있어야 합니다 |
 
-- `--owns`, `--reads`, `--needs`, `--fails`는 쉼표로 구분한 목록을 받습니다.
+- `--owns`, `--reads`, `--needs`, `--fails`는 쉼표로 구분한 목록을 받습니다. `--owns`와 `--reads`에서 `src/{a,b}.rs`처럼 중괄호 안에 있는 쉼표는 경로의 일부로 봅니다.
 - `--nodes-json`과 `--add-node`는 JSON이나 JSON 파일 경로를 받습니다.
 - `brief`를 뺀 결과는 JSON입니다. `--json`을 주면 한 줄로 출력합니다. 오류는 `code`가 담긴 JSON으로 stderr에 나가고, 종료 코드는 1입니다.
 - 이슈 상태는 `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done`, `Canceled` 중 하나입니다.
-- `import-linear`는 프로젝트를 Linear ID로, 이슈를 식별자로 찾습니다. 다시 가져오면 내보내기 파일에서 바뀐 항목만 갱신하고 나머지는 건너뜁니다. `--verify`를 주면 hub를 내보내기 파일과 비교하고, 다르면 아무것도 저장하지 않습니다.
+- `import-linear`는 프로젝트를 Linear ID로, 이슈를 식별자로 찾습니다. 다시 가져오면 내보내기 파일에서 바뀐 항목만 갱신하고 나머지는 건너뜁니다. `--verify`를 주면 hub를 내보내기 파일과 비교하고, 다르면 아무것도 저장하지 않습니다. `updatedAt`은 hub에서 이슈를 고쳐도 바뀌므로 비교하지 않습니다.
 
 ### 서로 모순되지 않는 명세
 

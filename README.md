@@ -104,6 +104,19 @@ You get the same command without `context`, `tmp-clean` and the `map` search. Un
 journals and settings. How to uninstall, upgrades and per-OS notes are in
 [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started).
 
+### Check your instruction files
+
+```sh
+dotskills doctor --instructions          # read-only audit
+dotskills instructions                   # preview, changes nothing
+dotskills instructions --apply --only <IDs> --plan <hash>
+dotskills instructions --restore <ID>
+```
+
+`doctor --instructions` shows on one screen what each of the five hosts reads from its top-level instruction file: duplicates, conflicts, leftovers and damaged markers. It writes nothing, and `--json` prints the full report.
+
+`instructions` is a dry run by default. To apply, pass the IDs and the plan hash from the preview. Files are backed up first, text you did not select is left as it was, and nothing is written if a file changed in the meantime or its markers are damaged. `--restore` takes the apply ID and keeps files you edited afterwards. The messages are in Korean.
+
 ## Key Features
 
 ### Skills
@@ -148,6 +161,8 @@ remembering a rule. They add decisions to a prompt, shorten tool output or refus
 - `verify-harness` blocks edits that write API keys, tokens or personal home paths into
   source files. **Inside Rust projects it also blocks writing Python files.** You can
   [change that](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard).
+- `py-guard`, the Python hook of `verify-harness`, goes by the nearest project file above the file being changed, not by the working directory. A Python app with its own project file inside a Rust repository is not blocked. Set `mode` in `~/.dotskills/py-allow.json` to `off`, `rust-only`, `auto` (default) or `always`, or use the **Guardrails** button of `dotskills hub serve`, which edits the same file.
+- `decision-memory` refuses shell commands that would print all environment variables, or the value of one with a secret name such as `OPENAI_API_KEY`. It covers PowerShell, POSIX shells and one-line `node`, `bun`, `deno` and Python code. Checking names or whether a variable is set still works. It catches accidents and is not a sandbox.
 - `maintenance` removes a worktree only when it is clean, merged and not in use. An empty
   `.dotskills-protect` file in a project root turns cleanup off for that project.
 - `dotskills hook-mode rust` moves the decision hooks to the Rust engine, and `dotskills hook-mode js` moves them
@@ -272,6 +287,12 @@ The database is `.dotskills/hub.sqlite` in the current folder, and artifacts are
 does not edit `.gitignore`. Add `.dotskills/hub.sqlite*` and `.dotskills/hub-artifacts/` if you do not want to commit them.
 Each Git worktree has its own database unless you pass `--root` or `--db`.
 
+### Languages, search and upgrading
+
+The web page is available in English, 한국어, 日本語, 简体中文, 繁體中文, Español, Français and Deutsch. It follows your browser language, and you can change it in the top bar. Similar-spec search also uses an FTS5 `trigram` index, so Korean, Japanese and Chinese compounds and unspaced text are found.
+
+> **Upgrading is one way.** The first time v2.0.1 opens `hub.sqlite`, it upgrades the schema from version 1 to 2 and keeps your data. v2.0.0 then refuses to open the file. To be able to go back, copy `.dotskills/hub.sqlite*` first, while nothing is using the hub.
+
 ### Commands
 
 | Command | Purpose |
@@ -291,18 +312,18 @@ Each Git worktree has its own database unless you pass `--root` or `--db`.
 | `issue add-constraint <id>` | Adds a permanent rule with `--title` and `--body` |
 | `claim` | Claims paths with `--issue`, `--agent`, `--owns` and `--reads`. `--release` gives them back |
 | `event` | Adds a log entry with `--agent`, `--kind` and `--summary` |
-| `checkpoint <issue-id> --auto` | Records Git `HEAD` and the names of files with uncommitted changes for the issue. Add a note with `--note` |
+| `checkpoint [<id>]` | Records a checkpoint. Needs `--auto` (Git `HEAD` and the names of files with uncommitted changes), `--note` or both. Without an ID, it uses the issue of the agent in `--agent`, or the most urgent issue in progress |
 | `stamp` | Records review evidence for an issue |
-| `brief [<id>]` | Prints the brief of one issue, of an agent's issue with `--agent`, or of the most urgent issue in progress |
+| `brief [<id>]` | Prints the brief of one issue, of an agent's issue with `--agent`, or of the most urgent issue in progress. You can also give the ID with `--issue`, here and in `checkpoint`, but only once |
 | `artifact add`, `artifact list` | Store and list HTML, SVG, PNG, JPEG, WebP, JSON, Markdown and plain text files. `add` needs `--file` and `--title` |
 | `import-linear --file <export.json>` | Imports projects, issues and comments from a Linear export file. Makes no network request |
 | `serve` | Starts the web page. `--port` defaults to 4317. If that default is in use, it opens a free port and prints the address. A port you choose with `--port` must be free |
 
-- `--owns`, `--reads`, `--needs` and `--fails` take comma-separated lists.
+- `--owns`, `--reads`, `--needs` and `--fails` take comma-separated lists. In `--owns` and `--reads`, a comma inside braces belongs to the path, as in `src/{a,b}.rs`.
 - `--nodes-json` and `--add-node` take JSON or the path of a JSON file.
 - Results are JSON, except for `brief`. `--json` prints them on one line. Errors are JSON on stderr with a `code`, and the exit code is 1.
 - An issue is `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done` or `Canceled`.
-- `import-linear` matches projects by their Linear ID and issues by their identifier. A repeated import updates the items that changed in the export and skips the rest. With `--verify` it compares the hub with the export, and saves nothing if they differ.
+- `import-linear` matches projects by their Linear ID and issues by their identifier. A repeated import updates the items that changed in the export and skips the rest. With `--verify` it compares the hub with the export, and saves nothing if they differ. It does not compare `updatedAt`, which also changes when you edit an issue in the hub.
 
 ### Specs that do not contradict each other
 

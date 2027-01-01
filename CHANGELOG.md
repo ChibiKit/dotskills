@@ -3,17 +3,115 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
-## [Unreleased]
+## [2.0.1] - 2027-01-02
+
+**v2.0.1 keeps the v2.0.0 commands. The hub database is upgraded one way: once v2.0.1 has opened `hub.sqlite`, v2.0.0 refuses it.** See Compatibility.
 
 ### Added
-- Edit the `py-guard` exceptions in the browser. The **Guardrails** button of `dotskills hub serve` sets the mode, blocking of Python runs and the allowed paths in `~/.dotskills/py-allow.json`, in all eight languages. Fields it does not know are kept.
-- Set `mode` in `py-allow.json` to `off`, `rust-only`, `auto` or `always`. The older `scope` field still works.
+
+**Instruction files**
+- Audit the top-level instruction files of Claude Code, Codex CLI, Antigravity, OpenCode and Grok CLI on one screen with `dotskills doctor --instructions`. It writes nothing, shows home folders as `~` and never prints the text or headings of your files. `--json` prints the full report. It exits with code 1 when a marker is damaged.
+- Preview a cleanup with `dotskills instructions`. Nothing changes until you pass `--apply --only <IDs> --plan <hash>`. The hash pins the files, their real paths and their contents, so a plan that has gone stale writes nothing. Sections you wrote yourself are included only when you name their IDs.
+- Back up each file and verify the backup by SHA-256 before writing. Text you did not select stays byte for byte the same. Undo an apply with `dotskills instructions --restore <ID>`, which keeps any file you edited afterwards (`preserved-modified`).
+
+**dotskills hub**
+- Use the web page in English, Korean, Japanese, Simplified Chinese, Traditional Chinese, Spanish, French or German. It follows the browser language, and a menu in the top bar remembers your choice. Switching keeps half-typed forms and open panels.
+- Find similar specs written in Korean, Japanese or Chinese, including compounds and text without spaces, with an FTS5 `trigram` index beside the word index.
+- Name the issue of `hub brief` and `hub checkpoint` with `--issue` as well as by position.
+- Protect edits made through the local API from overwriting each other. All of this is optional for existing callers:
+  - Send `baseVersion` with an edit to a spec or one of its nodes. If the spec has changed since, the edit is refused with `409`, `STALE_BRIEF` and the `currentVersion`. A node edit that sends it raises the spec version even in a draft, so the second of two overlapping edits is caught.
+  - Read `briefHash` from `GET /api/issues/{id}` and send it back with the `PATCH`. If the task of the issue has changed since, the edit is refused with `STALE_BRIEF`.
+  - Send an `Idempotency-Key` when you create an issue or a spec. Repeating the request returns the first answer and creates nothing new, and using the key for a different request is refused. The server keeps the latest 256 keys in memory until it stops.
+  - Read the upload limit from `artifactLimit` in `GET /api/health`. It is the size of the whole request in bytes, including the Base64 text.
+
+**Guardrails**
+- Edit the exceptions of `py-guard`, the Python hook of `verify-harness`, in the browser. The **Guardrails** button of `dotskills hub serve` sets the mode, whether running Python is blocked too, and the allowed paths, in all eight languages. A save applies to the next tool call.
+- Read and change the same settings with `GET` and `PUT /api/guardrails`. `~/.dotskills/py-allow.json` stays the only place they are stored. It is replaced in one step, fields the page does not know are kept, and a file that is not valid JSON is reported instead of overwritten. `PUT` needs the token of the page like every other change, and the hook refuses agent commands that call it with a tool such as `curl`.
+- Choose where `py-guard` applies with `mode` in `py-allow.json`. The older `scope` field still works.
+  - `off`: never block Python.
+  - `rust-only`: block only inside Rust projects.
+  - `auto` (default): the same as `rust-only`. If `blockPythonExec` is on, running Python is also blocked in folders without a project file.
+  - `always`: block everywhere, including Python projects.
+
+**gortex**
+- Keep `gortex` from registering new repositories at session start with a setting on disk: `0`, `off` or `false` in `~/.dotskills/gortex-auto-track`, or `"autoTrack": false` in `~/.dotskills/gortex-config.json`. `DOTSKILLS_GORTEX_AUTO_TRACK=0` still works, but a session that inherited an older environment did not see it. Repositories that are already registered stay registered.
 
 ### Changed
-- `py-guard` no longer blocks writing Python in folders without a `Cargo.toml` above them. Set `mode` to `always` to block it everywhere.
+- Upgrade the hub database from `schema_version` 1 to 2 in one transaction the first time it is opened, keeping your data.
+- `jev` checks every answer against its question. A missing answer, or one with the wrong type, choice or score, is no longer reported as a success. An option without its value, such as a bare `--timeout-ms`, is refused instead of ignored.
+- `hub import-linear` refuses an assignee without a readable name, an invalid date, and one project ID with two different names. Nothing from that file is saved.
+- Allow writing Python in folders without a project file above them. `py-guard` used to block it everywhere outside Python projects. Set `mode` to `always` to block it everywhere.
+
+### Security
+- Refuse shell commands that would print environment variable values in plain text, before they run, in all five hosts: Claude Code, Codex CLI, Antigravity, OpenCode and Grok CLI. The `PreToolUse` hook of `decision-memory` does this, with the same rules in JavaScript and in the Rust engine, so API keys and tokens stay out of the agent's context.
+  - It covers the whole list, as with `env`, `printenv`, `Get-ChildItem Env:` or `[Environment]::GetEnvironmentVariables()`, also when a filter such as `grep -i token` would leave secrets in it or the list goes to a file.
+  - It covers a single variable with a secret name, such as one ending in `API_KEY`, `TOKEN` or `PASSWORD` or containing `SECRET`, when a command such as `echo`, `printf`, `Write-Output` or `printenv` would show it.
+  - It reads one-line code given to `node`, `bun` or `deno` with `-e`, `--eval`, `-p` or `--print`, to `deno eval`, and to `python` or `py` with `-c`.
+  - Checks that show only names, counts or whether a variable is set still run, as do `env NAME=value command` and passing a secret to another command. The refusal suggests such checks.
+  - It is always on and has no switch of its own. `DOTSKILLS_SKIP_HOOKS=1` turns it off together with every other hook. It catches accidents and is not a sandbox: `set`, `export -p`, script files, code on standard input and other languages are not checked.
 
 ### Fixed
-- `py-guard` judges the project of the file being changed instead of the working directory, so a Python app inside a Rust repository is no longer blocked. A relative entry in `allowPaths` now matches from any working directory.
+
+**Instruction files**
+- Refuse to edit an instruction file with a missing `END` marker or a stray, crossed or duplicated marker, instead of risking the removal of your own text. `install` refuses such a file too, and `uninstall` refuses when a dotskills marker is affected.
+- Preserve the BOM, CRLF line endings and fenced code blocks of instruction files. A heading or marker inside a code block is treated as text.
+- Remove a hand-written section only when its heading matches exactly, and stop at the next heading.
+- Back up instruction files before `install` changes them, skip per-account copies, and write a file that two hosts share through a link only once.
+
+**Linear import**
+- Compare the assignee and creation time with `--verify`, and cancel the whole import if they differ.
+- Keep an assignee you changed in the hub until the assignee in the export changes too.
+- Read numeric and text IDs the same way, so projects with the same name stay separate and parent links are kept.
+- Apply edited comments, corrected creation times and cleared project descriptions on a repeated import. Importing many comments again no longer slows down quadratically.
+
+**Hub commands, briefs and rules**
+- Use the issue given with `--issue`. `hub brief` and `hub checkpoint` ignored it and could act on another issue. An ID given twice is refused.
+- Keep commas inside braces, as in `src/{a,b}.rs`, when reading `--owns` and `--reads`.
+- Bring back the note of a manual checkpoint in the brief.
+- Report a minimum budget that works when you retry with it, and calculate budget ratios exactly. One out-of-range number in `hub.config.json` no longer discards the other settings.
+- Read the status and claims of an issue list from the same moment.
+- Read negated bans such as "not forbidden" as permission in all eight languages, and compare whole Korean words, so rules about different things no longer conflict.
+- Find an identical proposal even when it has no keywords, and keep punctuation in your own rule words.
+
+**Hooks**
+- Keep the goal and the checkpoint when a long hub brief is shortened to fit the host's limit, and constraints as far as they fit. The shortened brief says what is missing and how to read all of it.
+- Read hook input correctly when a Korean, Japanese or Chinese character is split between two chunks. Checkpoints and context could be lost without an error.
+- Find the hub of the repository from a nested package, accept briefs with CRLF line endings, and stop reporting pending work as saved when it could not be written.
+- Recognize linked worktrees, separate Git directories and more YAML notations in the `gortex` plugin, and register only real repositories.
+
+**jev**
+- Stop leaving orphaned `node.exe` processes on Windows when a judging CLI times out or `jev` is ended. A small separate process ends the CLI and its children, so `jev` can return without waiting for the cleanup. It retries only while the CLI is still running, so it never ends another program that reuses the process ID. Each `taskkill` is limited to 15 seconds and all retries together to 30 seconds.
+- Write long JSON answers to a pipe in full before exiting.
+- Keep the verdict of `tier` and `review-tier` when the target model cannot be found, and fall back when the model list is empty.
+- Run the `jev`, `decision-memory` and hook tests the same way on Windows and Linux, with a time limit on every `jev` call.
+
+**Guardrails and project map**
+- Judge Python files by the project they belong to, not by the working directory. `py-guard` walks up from the file and uses the nearest project file, so a Python app with its own `pyproject.toml`, `requirements.txt`, `uv.lock` or `.venv` inside a Rust repository is no longer blocked. A folder that has both a `Cargo.toml` and a Python project file counts as Rust.
+- Match a relative entry in `allowPaths` from any working directory, and read Git Bash paths such as `/c/repo` correctly on Windows.
+- Build the index of `dotskills map` in file name order, so the same project gives the same order on every file system.
+
+**Hub web page**
+- Keep other people's changes. `Load latest` only loads, and editing one field of an issue no longer restores old values in the others.
+- Require a click to settle a rule conflict. Pressing Enter in the reason field no longer replaces the rule.
+- Show a review recorded for a failed stage as failed on the board.
+- Work with many tabs open. Tabs share one live connection, recover after a dropped connection or a server restart, and no longer skip events.
+- Keep what you are typing during live updates, and stop a double click or a failed refresh from creating the same item twice.
+- Keep keyboard focus inside the full-screen panel, fix `Skip to content` and narrow layouts, and let you turn off one-letter shortcuts.
+- Show large numbers in JSON previews exactly as written, reopen a preview that failed, and give the upload limit before sending.
+
+**Hub server and artifacts**
+- Store the artifacts of each database separately, so two databases in one folder cannot overwrite each other's files. A file that does not match its recorded size and SHA-256 is not served, and a file the database did not record is kept instead of replaced. Artifacts saved by v2.0.0 stay readable.
+- Refuse an oversized file before reading it into memory.
+- Apply the header limit consistently, send no body for `HEAD`, name the allowed methods in `405` answers, and shut down without waiting for a stalled download.
+- Deliver events with a custom `--kind` to the web page, including kinds named `error`, `open` or `message`, which the browser took for changes of the connection.
+- Refuse a passing verdict on an `R1Fail` or `R2Fail` stamp.
+
+### Compatibility
+- A v2.0.0 engine fails closed on an upgraded `hub.sqlite` with `unsupported hub schema_version` and does not upgrade or downgrade it. To be able to go back, copy `.dotskills/hub.sqlite*` while nothing is using the hub, before you run v2.0.1.
+- If v2.0.0 merged projects with numeric IDs, importing the file again creates separate specs and sets the affected issues to the values in the export. The old merged spec stays. Parent links that v2.0.0 missed are not repaired if the export is unchanged, and `--verify` reports them.
+- The messages of `doctor --instructions` and `instructions` are in Korean, like other command output.
+
+Run `dotskills install` after updating. The hub needs the Rust engine.
 
 ## [2.0.0] - 2027-01-01
 

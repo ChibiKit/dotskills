@@ -101,6 +101,19 @@ node scripts/cli.mjs doctor              # check the result
 只是没有 `context`、`tmp-clean` 和 `map` 搜索。卸载会保留你的决策、日志和设置。
 卸载、升级方法和各系统的说明见 [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started)。
 
+### 检查指令文件
+
+```sh
+dotskills doctor --instructions          # 只读检查
+dotskills instructions                   # 仅预览，不做任何修改
+dotskills instructions --apply --only <IDs> --plan <hash>
+dotskills instructions --restore <ID>
+```
+
+`doctor --instructions` 在一屏内检查五个宿主的顶层指令文件，列出重复、冲突、残留内容和损坏的标记，并且不写入任何内容。用 `--json` 查看完整结果。
+
+`instructions` 默认只做预览。要应用修改，请传入预览中给出的 ID 和计划哈希。写入前会先备份文件，未选中的内容保持原样；如果文件在此期间发生变化或标记损坏，则不写入任何内容。`--restore` 接收应用 ID，应用之后你改过的文件会保留不动。提示信息为韩语。
+
 ## 主要功能
 
 ### 技能
@@ -142,6 +155,8 @@ dotskills install
 
 - `verify-harness` 会阻止把 API 密钥、令牌或个人主目录路径写进源文件的编辑。**在 Rust 项目中，它还会阻止编写 Python 文件。**
   这一行为[可以更改](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard)。
+- `verify-harness` 的 Python 钩子 `py-guard` 不看工作目录，而是从要修改的文件向上查找，以最近的项目文件为准。因此，Rust 仓库中自带项目文件的 Python 应用不会被阻止。可以把 `~/.dotskills/py-allow.json` 中的 `mode` 设为 `off`、`rust-only`、`auto`（默认）或 `always`，也可以用 `dotskills hub serve` 页面上的**防护规则**按钮编辑同一个文件。
+- `decision-memory` 会拒绝输出全部环境变量的 shell 命令，以及输出 `OPENAI_API_KEY` 这类名称表明是机密的变量值的命令。它适用于 PowerShell、POSIX shell，以及 `node`、`bun`、`deno` 和 Python 的单行代码。查看变量名或检查是否已设置的命令仍可使用。它用来防止失误，不是沙箱。
 - `maintenance` 只删除干净、已合并且没有被使用的工作树。在项目根目录放一个空的 `.dotskills-protect` 文件，就会对该项目关闭清理。
 - `dotskills hook-mode rust` 把决策钩子交给 Rust 引擎处理，`dotskills hook-mode js` 可以立即切回。默认是 `js`。
 
@@ -253,6 +268,12 @@ dotskills hub serve --port 4317
 数据库位于当前文件夹的 `.dotskills/hub.sqlite`，产物放在 `.dotskills/hub-artifacts`。`init` 不会修改 `.gitignore`。如果不想提交它们，
 请自行添加 `.dotskills/hub.sqlite*` 和 `.dotskills/hub-artifacts/`。除非传入 `--root` 或 `--db`，每个 Git 工作树都有自己的数据库。
 
+### 界面语言、搜索与升级
+
+网页支持 English、한국어、日本語、简体中文、繁體中文、Español、Français 和 Deutsch，默认跟随浏览器语言，也可以在顶部栏切换。查找相似规格时还会使用 FTS5 `trigram` 索引，因此能找到韩语、日语和中文的复合词以及不带空格的文本。
+
+> **升级是单向的。** v2.0.1 第一次打开 `hub.sqlite` 时，会在保留数据的同时把结构从版本 1 升级到 2。此后 v2.0.0 会拒绝打开该文件。如需能够回退，请在没有任何程序使用 hub 时，先复制 `.dotskills/hub.sqlite*`。
+
 ### 命令
 
 | 命令 | 用途 |
@@ -272,18 +293,18 @@ dotskills hub serve --port 4317
 | `issue add-constraint <id>` | 用 `--title` 和 `--body` 添加永久规则 |
 | `claim` | 用 `--issue`、`--agent`、`--owns` 和 `--reads` 认领路径。`--release` 归还 |
 | `event` | 用 `--agent`、`--kind` 和 `--summary` 添加一条日志 |
-| `checkpoint [<id>]` | 记录检查点。需要 `--auto`（HEAD 和未提交的文件）或 `--note` |
+| `checkpoint [<id>]` | 记录检查点。需要 `--auto`（Git `HEAD` 和未提交文件的名称）或 `--note`，也可以同时使用。省略 ID 时，使用 `--agent` 指定智能体的议题，或进行中最紧急的议题 |
 | `stamp` | 记录议题的评审证据 |
-| `brief [<id>]` | 输出指定议题、`--agent` 指定智能体的议题，或进行中最紧急议题的简报 |
+| `brief [<id>]` | 输出指定议题、`--agent` 指定智能体的议题，或进行中最紧急议题的简报。ID 也可以用 `--issue` 指定，`checkpoint` 同样如此，但只能指定一次 |
 | `artifact add`、`artifact list` | 保存和列出 HTML、SVG、PNG、JPEG、WebP、JSON、Markdown 和纯文本文件。`add` 需要 `--file` 和 `--title` |
 | `import-linear --file <export.json>` | 从 Linear 导出文件导入项目、议题和评论。不发起网络请求 |
 | `serve` | 启动网页。`--port` 默认是 4317。默认端口被占用时，会改用空闲端口并输出地址。用 `--port` 指定的端口必须空闲 |
 
-- `--owns`、`--reads`、`--needs` 和 `--fails` 接受逗号分隔的列表。
+- `--owns`、`--reads`、`--needs` 和 `--fails` 接受逗号分隔的列表。在 `--owns` 和 `--reads` 中，花括号内的逗号属于路径，例如 `src/{a,b}.rs`。
 - `--nodes-json` 和 `--add-node` 接受 JSON 或 JSON 文件路径。
 - 除 `brief` 外，结果都是 JSON。`--json` 将其输出在一行。错误以带 `code` 的 JSON 写到 stderr，退出码为 1。
 - 议题状态为 `Todo`、`InProgress`、`R1Review`、`R1Fix`、`R2Pass`、`Done` 或 `Canceled`。
-- `import-linear` 按 Linear ID 匹配项目，按标识符匹配议题。再次导入时，只更新导出文件中有变化的内容，其余跳过。带 `--verify` 时会将 hub 与导出文件比对，若有差异则什么都不保存。
+- `import-linear` 按 Linear ID 匹配项目，按标识符匹配议题。再次导入时，只更新导出文件中有变化的内容，其余跳过。带 `--verify` 时会将 hub 与导出文件比对，若有差异则什么都不保存。不比对 `updatedAt`，因为在 hub 中编辑议题也会改变它。
 
 ### 互不矛盾的规格
 
