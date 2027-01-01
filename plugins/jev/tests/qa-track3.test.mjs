@@ -29,10 +29,19 @@ const askOne = (q, ...more) => ["ask", "--questions", file("q.json", JSON.string
 const slowPipe = (args, env) => new Promise((resolve, reject) => {
   const child = spawn(process.execPath, [JEV, ...args], { env, cwd: tmp, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
   let out = "";
-  child.stdout.setEncoding("utf8");
-  setTimeout(() => child.stdout.on("data", c => { out += c; }), 500);
+  child.stdout.pause().setEncoding("utf8").on("data", c => { out += c; });
+  const resume = setTimeout(() => child.stdout.resume(), 500);
+  const deadline = setTimeout(() => {
+    child.kill("SIGKILL");
+    child.stdout.destroy();
+    reject(new Error("Timed out reading CLI output"));
+  }, 30_000);
   child.on("error", reject);
-  child.on("close", status => resolve({ status, out }));
+  child.on("close", status => {
+    clearTimeout(resume);
+    clearTimeout(deadline);
+    resolve({ status, out });
+  });
 });
 
 test("A01: 파이프로 받는 400개 답과 강등 질문이 잘리지 않는다", async () => {
