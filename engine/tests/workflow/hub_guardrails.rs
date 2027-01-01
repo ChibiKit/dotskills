@@ -72,7 +72,7 @@ impl Server {
 }
 
 fn body(mode: &str) -> Value {
-    json!({ "mode": mode, "blockPythonExec": true, "allowPaths": ["apps/epub-trans"] })
+    json!({ "mode": mode, "blockPythonExec": true, "allowPaths": ["apps/example-app"] })
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn a_missing_file_shows_the_defaults_and_is_not_created_by_reading() {
 
     let (status, reply) = server.put(&body("rust-only"));
     assert_eq!(status, 200, "{reply}");
-    assert_eq!(reply["data"], json!({ "mode": "rust-only", "blockPythonExec": true, "allowPaths": ["apps/epub-trans"], "configPath": path, "exists": true }));
+    assert_eq!(reply["data"], json!({ "mode": "rust-only", "blockPythonExec": true, "allowPaths": ["apps/example-app"], "configPath": path, "exists": true }));
     assert_eq!((server.get(), server.saved()), (reply["data"].clone(), body("rust-only")));
 }
 

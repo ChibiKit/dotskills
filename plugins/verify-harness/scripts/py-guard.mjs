@@ -124,7 +124,7 @@ function normalizePath(p) {
 
 /**
  * allowPaths 아래에 있는지. 상대 경로 예외는 작업 폴더와 대상의 모든 상위 폴더를 기준으로 푼다.
- * 그래서 저장소 밖에서 부르거나 `apps/epub-trans` 안에서 불러도 같은 예외가 맞는다.
+ * 그래서 저장소 밖에서 부르거나 `apps/example-app` 안에서 불러도 같은 예외가 맞는다.
  * `.` 과 `..` 로 시작하는 예외는 모든 파일에 맞게 되므로 작업 폴더 기준으로만 푼다.
  */
 function isPathAllowed(candidate, allowPaths, cwd = process.cwd()) {

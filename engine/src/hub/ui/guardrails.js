@@ -12,7 +12,7 @@ export function createGuardrails(ctx) {
   function content(saved, close) {
     const paths = [...saved.allowPaths];
     const list = h("ul.guard-paths");
-    const entry = h("input", { type: "text", id: "guard-path", placeholder: "apps/epub-trans", maxlength: MAX_PATH_CHARS, autocomplete: "off", spellcheck: "false" });
+    const entry = h("input", { type: "text", id: "guard-path", placeholder: "apps/example-app", maxlength: MAX_PATH_CHARS, autocomplete: "off", spellcheck: "false" });
     const runs = h("input", { type: "checkbox", name: "blockPythonExec", checked: saved.blockPythonExec });
     const failure = errorLine();
     const once = exclusive(failure);

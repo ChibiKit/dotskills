@@ -53,22 +53,22 @@ scenario("열기·고치기·저장", async ({ hub, page, sent, clean }) => {
   assert.deepEqual(await form(page), { mode: "auto", blockPythonExec: false, allowPaths: [] });
   await page.see("dialog .guard-paths", "No exceptions yet.");
   await page.see("dialog", "dotskills-home/py-allow.json");
-  assert.equal(await page.evaluate(() => document.querySelector("#guard-path").placeholder), "apps/epub-trans");
+  assert.equal(await page.evaluate(() => document.querySelector("#guard-path").placeholder), "apps/example-app");
   for (const mode of MODES) await page.see("dialog .hint", dictionaries.en[`guardrailsHint.${mode}`]);
   await clean("빈 창");
   await page.shot("guardrails-empty.png");
 
   await page.click("dialog label.guard-mode", "Always");
   await page.click("dialog label.guard-mode", "Also block running Python");
-  await page.fill("#guard-path", "  apps/epub-trans ");
+  await page.fill("#guard-path", "  apps/example-app ");
   await page.click("dialog .guard-add button", "Add");
   await page.fill("#guard-path", "tools/old");
   await page.key("Enter");
-  await page.fill("#guard-path", "apps/epub-trans");
+  await page.fill("#guard-path", "apps/example-app");
   await page.key("Enter");
   await page.fill("#guard-path", XSS);
   await page.key("Enter");
-  assert.deepEqual((await form(page)).allowPaths, ["apps/epub-trans", "tools/old", XSS], "같은 경로는 한 번만, 글은 글 그대로");
+  assert.deepEqual((await form(page)).allowPaths, ["apps/example-app", "tools/old", XSS], "같은 경로는 한 번만, 글은 글 그대로");
   assert.equal(hub.requests.length, 0, "Enter 는 저장하지 않는다");
   await clean("채운 창");
   await page.shot("guardrails-filled.png");
@@ -78,7 +78,7 @@ scenario("열기·고치기·저장", async ({ hub, page, sent, clean }) => {
   await page.click("dialog button", "Save guardrails");
   await page.see(".toast", "Guardrails saved");
   await closed(page);
-  const expected = { mode: "always", blockPythonExec: true, allowPaths: ["apps/epub-trans", XSS, "not/added/yet"] };
+  const expected = { mode: "always", blockPythonExec: true, allowPaths: ["apps/example-app", XSS, "not/added/yet"] };
   assert.deepEqual(sent("PUT", API).body, expected, "Add 를 누르지 않은 글도 저장한다");
 
   await open(page);
@@ -144,7 +144,7 @@ scenario("저장하는 동안에는 아무 칸도 고칠 수 없다", async ({ h
 });
 
 scenario("여덟 언어와 좁은 화면에서 잘리지 않는다", async ({ hub, page, clean }) => {
-  hub.db.guardrails.allowPaths = ["apps/epub-trans", "a-folder-with-a-very-long-name/".repeat(6)];
+  hub.db.guardrails.allowPaths = ["apps/example-app", "a-folder-with-a-very-long-name/".repeat(6)];
   for (const width of [1440, 390]) {
     await page.resize(width, 900);
     for (const code of LOCALES) {
@@ -181,14 +181,14 @@ test("실제 서버: 화면에서 저장한 예외를 파일과 훅이 그대로
   await page.send("Emulation.setUserAgentOverride", { userAgent: await page.evaluate(() => navigator.userAgent), acceptLanguage: "en-US" });
   await page.send("Page.navigate", { url: line.replace("dotskills hub: ", "") });
   await page.see("#live", "Live");
-  const denied = () => checkPythonPolicy({ tool_name: "Write", cwd: repo, tool_input: { file_path: "apps/epub-trans/a.py" } }, { dotHome: home }).deny;
+  const denied = () => checkPythonPolicy({ tool_name: "Write", cwd: repo, tool_input: { file_path: "apps/example-app/a.py" } }, { dotHome: home }).deny;
   assert.equal(denied(), true);
 
   await open(page);
-  await page.fill("#guard-path", "apps/epub-trans");
+  await page.fill("#guard-path", "apps/example-app");
   await page.click("dialog button", "Save guardrails");
   await page.see(".toast", "Guardrails saved");
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { scope: "auto", mode: "auto", blockPythonExec: false, allowPaths: ["apps/epub-trans"], allowModules: ["pip"], approvedBy: "user" });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { scope: "auto", mode: "auto", blockPythonExec: false, allowPaths: ["apps/example-app"], allowModules: ["pip"], approvedBy: "user" });
   assert.equal(denied(), false);
 
   fs.writeFileSync(file, "{broken");
