@@ -1,6 +1,8 @@
 //! 환경변수 값을 그대로 출력하는 셸 명령을 알아본다. 디스크와 환경변수를 보지 않고 명령의 글만 읽는다.
 //! JS 쪽 짝은 `plugins/decision-memory/lib/env-dump.mjs` 다. 규칙의 까닭과 한계는 거기에 적는다.
+//! node·python 등에 인자로 준 한 줄 코드는 `inline_code.rs` 가 읽는다.
 //! 두 쪽은 `tests/env-dump-guard.test.mjs` 의 명령 목록으로 견준다.
+use super::inline_code::{inline_shows, Exposure};
 use super::normalize::Tool;
 use super::text::{is_space, trim};
 use regex::Regex;
@@ -18,6 +20,7 @@ macro_rules! re {
         RE.get_or_init(|| Regex::new($pattern).expect("built-in pattern"))
     }};
 }
+pub(super) use re;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shell {
@@ -44,7 +47,7 @@ enum Redirect {
     Other,
 }
 
-fn is_secret(name: &str) -> bool {
+pub(super) fn is_secret(name: &str) -> bool {
     re!(r"(?i)(?:^|_)(?:API_?KEY|TOKEN|PRIVATE_KEY|PASSWD)$|PASSWORD$|(?:^|_)SECRET").is_match(name)
 }
 
@@ -360,6 +363,18 @@ fn names_only(text: &str) -> bool {
         && !re!(r"\$_(?:[^.A-Za-z0-9_]|$)").is_match(&rest)
 }
 
+/// 글은 버리고 개수나 있는지만 남기는 단계인지.
+fn counts_only(stage: &Stage, shell: Shell) -> bool {
+    let Some((first, rest)) = command_start(&stage.words, shell).split_first() else { return false };
+    let any = |wanted: &Regex| rest.iter().any(|word| wanted.is_match(&plain(word, shell)));
+    match executable(first, shell).as_str() {
+        "wc" | "measure-object" | "measure" | "out-null" => true,
+        "grep" | "egrep" | "rg" => any(re!(r"^(?:-[A-Za-z]*[qc][A-Za-z]*|--quiet|--count)$")),
+        "select-string" | "sls" => any(re!(r"(?i)^-quiet$")),
+        _ => false,
+    }
+}
+
 /// 환경변수 목록을 받아 이름·개수·비밀이 아닌 줄만 남기는 단계인지.
 fn keeps_safe(stage: &Stage, shell: Shell) -> bool {
     let Some((first, rest)) = command_start(&stage.words, shell).split_first() else { return false };
@@ -425,7 +440,11 @@ impl Flow {
 
     /// 목록 전체를 내는 명령의 결과가 거르지 않고 남는지.
     fn dumped(&self, shell: Shell) -> bool {
-        !self.targets().any(|to| re!(r"(?i)^(?:/dev/null|\$null|nul)$").is_match(to)) && !self.later.iter().any(|stage| keeps_safe(stage, shell))
+        self.dumped_past(shell, keeps_safe)
+    }
+
+    fn dumped_past(&self, shell: Shell, safe: fn(&Stage, Shell) -> bool) -> bool {
+        !self.targets().any(|to| re!(r"(?i)^(?:/dev/null|\$null|nul)$").is_match(to)) && !self.later.iter().any(|stage| safe(stage, shell))
     }
 
     /// 값 하나가 화면까지 가는지. 파일이나 다른 명령으로 넘기는 것은 출력이 아니다.
@@ -575,7 +594,12 @@ fn command_prints(words: &[String], flow: &Flow, shell: Shell, depth: usize) -> 
             let script = args[at.map_or(0, |at| at + 1)..].join(" ");
             printed(&chars_of(&script), &flow.received(), PowerShell, depth + 1)
         }
-        _ => false,
+        // 객체를 통째로 찍으면 한 줄에 여러 값이 섞이므로 줄을 고르는 거르개는 믿지 않는다.
+        _ => match inline_shows(&name, &args) {
+            Exposure::Nothing => false,
+            Exposure::One => flow.shown(shell),
+            Exposure::Mapping | Exposure::Values => flow.dumped_past(shell, counts_only),
+        },
     }
 }
 

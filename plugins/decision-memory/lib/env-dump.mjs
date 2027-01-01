@@ -3,8 +3,10 @@
  * 엔진의 짝은 engine/src/hook/env_dump.rs 이고, 두 쪽은 tests/env-dump-guard.test.mjs 의 명령 목록으로 견준다.
  *
  * 막는 것: 거르지 않은 env·printenv·Get-ChildItem Env:·GetEnvironmentVariables(), 비밀 이름의 변수를 화면에 내는 echo·printf·Write-Output·printenv 등.
- * 넘기는 것: 이름이나 개수만 남기는 파이프, 존재 확인, 가린 값, 파일이나 다른 명령으로 넘기는 값, `env A=1 명령`.
- * shortcut: 실수로 찍는 것을 막는 그물이지 샌드박스가 아니다. `set`·`export -p`·다른 언어의 한 줄 코드(node -e 등)·스크립트 파일 안은 보지 않는다. 그쪽에서 새는 일이 보이면 넓힌다.
+ * node·bun·deno 의 -e·--eval·-p·--print(deno eval 포함)와 python·py 의 -c 에 적은 한 줄 코드도 읽어, 환경변수 전체나 비밀 이름의 값을 출력하면 막는다.
+ * 넘기는 것: 이름이나 개수만 남기는 파이프와 식, 존재 확인, 가린 값, 파일이나 다른 명령으로 넘기는 값, `env A=1 명령`.
+ * shortcut: 실수로 찍는 것을 막는 그물이지 샌드박스가 아니다. `set`·`export -p`·스크립트 파일 안·표준 입력으로 준 코드·그 밖의 언어는 보지 않는다.
+ * 한 줄 코드는 돌려 보지 않고 대입과 반복만 따라간다. 모르는 함수에 넘긴 값은 출력으로 보지 않고, 코드 안에서 이름을 골라낸 목록은 전체로 본다. 어긋나는 일이 보이면 넓힌다.
  */
 export const GUIDANCE = '환경변수 값이 그대로 출력되는 명령이라 막았습니다. 값 대신 존재나 이름만 확인하십시오: `Test-Path Env:<NAME>`, `Get-ChildItem Env: | Select-Object Name`, `[ -n "$VAR" ]`.';
 
@@ -173,6 +175,17 @@ const namesOnly = text => {
   return /\.(?:Name|Key)\b/i.test(rest) && !/\.Value\b/i.test(rest) && !/\$_(?:[^.\w]|$)/.test(rest);
 };
 
+/** 글은 버리고 개수나 있는지만 남기는 단계인지. */
+function countsOnly(stage, ps) {
+  const [first, ...rest] = commandStart(stage.words, ps), args = rest.map(word => plain(word, ps));
+  switch (first === undefined ? '' : executable(first, ps)) {
+    case 'wc': case 'measure-object': case 'measure': case 'out-null': return true;
+    case 'grep': case 'egrep': case 'rg': return args.some(arg => /^(?:-[A-Za-z]*[qc][A-Za-z]*|--quiet|--count)$/.test(arg));
+    case 'select-string': case 'sls': return args.some(arg => /^-quiet$/i.test(arg));
+    default: return false;
+  }
+}
+
 /** 환경변수 목록을 받아 이름·개수·비밀이 아닌 줄만 남기는 단계인지. */
 function keepsSafe(stage, ps) {
   const words = commandStart(stage.words, ps);
@@ -213,7 +226,7 @@ const ON_SCREEN = /^(?:\/dev\/(?:stdout|stderr|tty)|con)$/i;
 const PASSES = new Set(['cat', 'tee', 'head', 'tail', 'sort', 'uniq', 'tr', 'base64', 'xxd', 'od', 'rev', 'out-string', 'out-host', 'write-output', 'write-host']);
 
 /** 목록 전체를 내는 명령의 결과가 거르지 않고 남는지. */
-const dumped = (flow, ps) => !flow.some(({ to }) => to !== undefined && DISCARDED.test(to)) && !flow.slice(1).some(stage => keepsSafe(stage, ps));
+const dumped = (flow, ps, safe = keepsSafe) => !flow.some(({ to }) => to !== undefined && DISCARDED.test(to)) && !flow.slice(1).some(stage => safe(stage, ps));
 /** 값 하나가 화면까지 가는지. 파일이나 다른 명령으로 넘기는 것은 출력이 아니다. */
 const shown = (flow, ps) => flow.every(({ to }) => to === undefined || ON_SCREEN.test(to))
   && flow.slice(1).every(({ words }) => !words.length || PASSES.has(executable(commandStart(words, ps)[0] ?? '', ps)));
@@ -247,6 +260,238 @@ function reveals(word, flow, ps, depth) {
     i++;
   }
   return false;
+}
+
+// 한 줄 코드의 식이 내는 것. 뒤로 갈수록 많이 낸다. MAPPING 은 환경변수 객체 자체라 이름으로 고르거나 이름만 돌 수 있다.
+const NOTHING = 0, ONE = 1, MAPPING = 2, VALUES = 3;
+// shortcut: 한 줄 코드는 앞의 이만큼만 읽는다. 값마다 식을 훑어 길이의 제곱으로 느려지기 때문이다. 더 긴 코드에서 새면 훑기를 줄이고 늘린다.
+const MAX_TOKENS = 4_000;
+
+// 첫 묶음은 주석, 둘째 묶음은 문자열, 나머지는 낱말과 기호다.
+const JS_TOKEN = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:[^"\\]|\\[\s\S])*"?|'(?:[^'\\]|\\[\s\S])*'?|`(?:[^`\\]|\\[\s\S])*`?)|[A-Za-z0-9_$]+|\.\.\.|[=!]==?|=>|&&|\|\||\?\?|\?\.|\+=|[^ \t\r]/gu;
+const PY_TOKEN = /(#[^\n]*)|([rRbBuUfF]{0,2}(?:"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\]|\\[\s\S])*"?|'(?:[^'\\]|\\[\s\S])*'?))|[A-Za-z0-9_$]+|[=!]=|\+=|\*\*|[^ \t\r]/gu;
+const JS_PART = /\$\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g, PY_PART = /\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g;
+/** 괄호 앞에 와도 함수 이름이 아닌 낱말. */
+const KEYWORD = /^(?:return|in|of|and|or|not|else|yield|await|case|is)$/;
+/** 받은 값을 담아 돌려주는 함수. 여기에 없는 함수의 결과는 값으로 보지 않는다. */
+const CARRIES = /^(?:stringify|inspect|entries|values|fromEntries|from|assign|freeze|structuredClone|String|Map|concat|btoa|map|flatMap|reduce|dict|list|sorted|set|tuple|reversed|enumerate|str|repr|format|pformat|dumps|join|b64encode)$/;
+/** 파이썬에서 객체를 그대로 받으면 이름만 도는 함수. */
+const ITERATES = /^(?:list|sorted|set|tuple|reversed|enumerate|join|map)$/;
+/** 값 하나를 거의 그대로 돌려주는 메서드. 나머지(length·slice·startsWith 등)의 결과는 값 그대로가 아니다. */
+const SAME_TEXT = /^(?:toString|valueOf|trim|strip|split|encode|decode|concat|upper|lower|toUpperCase|toLowerCase)$/;
+const OPENS = /^[([{]$/, CLOSES = /^[)\]}]$/;
+
+const isWord = token => /^[A-Za-z0-9_$]/.test(token ?? '');
+const callable = token => isWord(token) && !KEYWORD.test(token);
+/** 뒤의 `(`·`[` 가 호출이나 찾아보기인지. */
+const isTarget = token => callable(token) || token === ')' || token === ']';
+
+/** 코드를 조각으로 나눈다. 문자열은 앞에 `"` 를 붙여 적고, 글 안에 끼운 식은 괄호로 편다. `a['b']` 는 `a.b` 로 적는다. */
+function tokenize(source, python) {
+  const out = [];
+  for (const [token, comment, literal] of source.matchAll(python ? PY_TOKEN : JS_TOKEN)) {
+    if (comment) continue;
+    if (out.at(-1) === '?.') { out.pop(); if (token !== '[' && token !== '(') out.push('.'); }
+    if (literal) {
+      const filled = python ? /^[a-z]*f/i.test(literal) : literal[0] === '`';
+      const parts = filled ? [...literal.replaceAll('{{', '').matchAll(python ? PY_PART : JS_PART)] : [];
+      if (parts.length) out.push('(', ...parts.flatMap(part => ['+', '(', ...tokenize(part[1], python), ')']), ')');
+      else out.push(`"${literal.replace(/^[A-Za-z]*["'`]+|["'`]+$/g, '')}`);
+    } else if (token === ']' && out.length > 2 && out.at(-1)[0] === '"' && out.at(-2) === '[' && isTarget(out.at(-3))) out.splice(-2, 2, '.', out.at(-1).slice(1));
+    else out.push(token);
+  }
+  return out;
+}
+
+/** 한 줄 코드 하나. 괄호의 짝과 바깥 괄호, 환경변수가 담긴 변수의 이름을 안다. */
+class Code {
+  constructor(source, python) {
+    Object.assign(this, { python, tokens: [], parent: [], pair: [], names: new Map() });
+    const open = [];
+    for (const token of tokenize(source, python).slice(0, MAX_TOKENS)) {
+      const at = this.tokens.length;
+      if (token === '\n' && open.length && this.tokens[open.at(-1)] !== '{') continue;
+      if (CLOSES.test(token) && open.length) { this.pair[at] = open.pop(); this.pair[this.pair[at]] = at; }
+      this.parent.push(open.at(-1) ?? -1);
+      if (OPENS.test(token)) open.push(at);
+      this.tokens.push(token === '\n' ? ';' : token);
+    }
+    for (const at of open) this.pair[at] = this.tokens.length;
+    for (let at = 1; at < this.tokens.length; at++) this.remember(at);
+  }
+
+  after(open) { return Math.min(this.pair[open] + 1, this.tokens.length); }
+
+  /** at 에서 끝나는 `a.b(c).d` 꼴의 첫 자리. */
+  begin(at) {
+    const { tokens, pair } = this;
+    for (;;) {
+      if (CLOSES.test(tokens[at])) at = pair[at] ?? at;
+      if (at > 0 && /^[([]$/.test(tokens[at]) && isTarget(tokens[at - 1])) at--;
+      else if (at > 1 && tokens[at - 1] === '.') at -= 2;
+      else return at;
+    }
+  }
+
+  /** from 부터 같은 깊이에서 stop 이 맞는 첫 자리. 없으면 to. */
+  until(from, to, stop) {
+    while (from < to && !stop.test(this.tokens[from])) from = OPENS.test(this.tokens[from]) ? this.after(from) : from + 1;
+    return Math.min(from, to);
+  }
+
+  /** 이름으로 값 하나를 고를 때. 변수로 고르면 코드가 이름을 모두 도는지, 비밀 이름을 적었는지로 짐작한다. */
+  chosen(key = '') {
+    const { tokens } = this, secret = token => token[0] === '"' && SECRET.test(token.slice(1));
+    if (key[0] === '"') return secret(key) ? ONE : NOTHING;
+    const loops = tokens.some((_, at) => {
+      if (this.mapping(at) !== MAPPING) return false;
+      const start = this.begin(at), before = tokens[start - 1];
+      return (/^(?:in|of)$/.test(before) && tokens.slice(Math.max(0, start - 5), start).includes('for')) || (tokens[at + 1] === '.' && tokens[at + 2] === 'keys')
+        || (before === '(' && /^(?:keys|ownKeys|getOwnPropertyNames|list|sorted|set)$/.test(tokens[start - 2]));
+    });
+    return loops ? VALUES : tokens.some(secret) ? ONE : NOTHING;
+  }
+
+  /** at 의 낱말이 환경변수 객체이거나 거기서 온 변수일 때 내는 것. */
+  mapping(at) {
+    const { tokens, python } = this, token = tokens[at], owner = at > 1 && tokens[at - 1] === '.' ? tokens[at - 2] : undefined;
+    if (python ? /^environb?$/.test(token) : token === 'env' && owner !== undefined && (/^(?:process|Bun)$/.test(owner)
+      || (owner === ')' && /^"(?:node:)?process$/.test(tokens[at - 3])) || (owner === 'Deno' && /^(?:toObject|get)$/.test(tokens[at + 2])))) return MAPPING;
+    return owner === undefined ? this.names.get(token) ?? NOTHING : NOTHING;
+  }
+
+  /** to 앞까지 붙은 `.이름`·`.메서드()`·`[자리]` 를 지난 뒤에 남는 것과 그 다음 자리. */
+  follow(kind, at, to) {
+    const { tokens, python } = this;
+    while (kind && at < to && (tokens[at] === '[' || (tokens[at] === '.' && at + 1 < tokens.length))) {
+      const index = tokens[at] === '[', member = index ? '' : tokens[at + 1], call = !index && tokens[at + 2] === '(';
+      const end = index ? this.after(at) : call ? this.after(at + 2) : at + 2;
+      if (kind === MAPPING) {
+        if (index) kind = this.chosen(tokens[at + 1]);
+        else if (!call) kind = SECRET.test(member) ? ONE : NOTHING;
+        else if (/^(?:get|pop|setdefault|__getitem__)$/.test(member)) kind = this.chosen(tokens[at + 3]);
+        else if (!/^(?:toObject|copy)$/.test(member)) kind = python && /^(?:items|values)$/.test(member) ? VALUES : NOTHING;
+      } else if (kind === ONE) kind = SAME_TEXT.test(member) ? ONE : NOTHING;
+      // 콜백이 무엇을 내는지는 그 안에서 따로 본다.
+      else if (index ? tokens[at + 1] === '0' && tokens[at + 2] === ']' : /^(?:length|size|some|every|includes|has)$/.test(member)
+        || (/^(?:map|flatMap|forEach|reduce)$/.test(member) && tokens.slice(at + 3, end).includes('=>'))) kind = NOTHING;
+      at = end;
+    }
+    return [kind, at];
+  }
+
+  /** 참·거짓이나 비교로만 쓰는 자리, 또는 반복 변수를 적은 자리인지. */
+  tested(start, end, from, to) {
+    const { tokens, python, pair } = this;
+    if (start > from && /^(?:!|not|typeof|[=!]==?|if|elif|while|in|is|of)$/.test(tokens[start - 1])) return true;
+    if (end < to && /^(?:&&|[=!]==?|=>|is|not|and|in|of|instanceof)$/.test(tokens[end])) return true;
+    if (!python) { const next = this.until(end, to, /^(?:[?,;:)\]}]|=>)$/); return next < to && tokens[next] === '?'; }
+    for (let at = start - 1; at >= from; at--) {
+      if (CLOSES.test(tokens[at])) at = pair[at] ?? at;
+      else if (/^(?:if|elif|while)$/.test(tokens[at])) return true;
+      else if (/^(?:[,;:([{]|else|for|in)$/.test(tokens[at])) return false;
+    }
+    return false;
+  }
+
+  /** from 부터 to 앞까지의 식을 출력하면 나오는 것. */
+  leak(from, to) {
+    let most = NOTHING;
+    for (let at = from; at < to && most < VALUES;) {
+      most = Math.max(most, this.reaches(at, from, to));
+      // 모르는 함수의 괄호 안에서는 나오는 것이 없다.
+      at = at > from && this.tokens[at] === '(' && callable(this.tokens[at - 1]) && !CARRIES.test(this.tokens[at - 1]) ? this.after(at) : at + 1;
+    }
+    return most;
+  }
+
+  /** at 의 낱말에서 나온 값이 바깥 함수들을 지나 식 끝까지 남는지. */
+  reaches(at, from, to) {
+    const { tokens, python, parent } = this;
+    const getenv = python && /^getenvb?$/.test(tokens[at]) && tokens[at + 1] === '(';
+    let [kind, end] = getenv ? this.follow(this.chosen(tokens[at + 2]), this.after(at + 1), to) : this.follow(this.mapping(at), at + 1, to);
+    let start = kind ? this.begin(at) : at;
+    while (kind) {
+      const before = start > from ? tokens[start - 1] : '', names = python && kind === MAPPING;
+      if (this.tested(start, end, from, to) || (names && before === '*')) return NOTHING;
+      const open = parent[start];
+      if (open < from) return kind;
+      const bracket = tokens[open], callee = open > 0 && bracket !== '{' ? tokens[open - 1] : undefined;
+      if (bracket === '[' && isTarget(callee)) return NOTHING;
+      const called = bracket === '(' && callable(callee);
+      if (called && (!CARRIES.test(callee) || (names && ITERATES.test(callee)))) return NOTHING;
+      const whole = called ? /^(?:dict|assign|freeze|structuredClone)$/.test(callee) : bracket === '(' || (bracket === '{' && /^(?:\.\.\.|\*\*)$/.test(before));
+      start = this.begin(open);
+      [kind, end] = this.follow(kind === MAPPING && !whole ? VALUES : kind, this.after(open), to);
+    }
+    return NOTHING;
+  }
+
+  /** from 부터 to 앞까지 적은 변수 가운데 값을 받는 것. 환경변수 짝을 받는 `[k, v]` 는 뒤의 것이고 `[k]` 에는 없다. */
+  receives(from, to) {
+    const { tokens, python, names, pair } = this, open = python ? -1 : tokens.indexOf('[', from), paired = open >= 0 && open < to;
+    const list = (paired ? tokens.slice(open + 1, pair[open]) : tokens.slice(from, to)).filter(token => token === ',' || (isWord(token) && !/^(?:const|let|var)$/.test(token)));
+    const name = paired || python ? list.findLast(isWord) : list.find(isWord);
+    if (name !== undefined && !(paired && !list.includes(','))) names.set(name, VALUES);
+  }
+
+  /** at 의 대입·반복·콜백이 환경변수를 변수에 담으면 그 이름을 적는다. */
+  remember(at) {
+    const { tokens, parent, pair, names, python } = this, token = tokens[at], before = tokens[at - 1];
+    if (token === '=' || token === '+=') {
+      const end = this.until(at + 1, tokens.length, /^[,;)\]}]$/), kind = this.leak(at + 1, end);
+      if (isWord(before) && !(at > 1 && tokens[at - 2] === '.')) { if (kind) names.set(before, kind); else if (token === '=' && end > at + 1) names.delete(before); }
+      else if (before === '}' && !python) for (let i = (pair[at - 1] ?? at) + 1; i < at - 1; i++) {
+        if (kind === MAPPING && SECRET.test(tokens[i]) && isWord(tokens[i])) names.set(tokens[i + 1] === ':' ? tokens[i + 2] : tokens[i], ONE);
+        if (tokens[i] === 'env' && tokens[at + 1] === 'process' && end === at + 2) names.set('env', MAPPING);
+      }
+    } else if (token === 'in' || token === 'of') {
+      let from = at - 1;
+      while (from >= 0 && !/^(?:for|in|of|if|;)$/.test(tokens[from])) from--;
+      if (from >= 0 && tokens[from] === 'for' && this.leak(at + 1, this.until(at + 1, tokens.length, /^(?:[:;)\]}]|if|for|else)$/)) === VALUES) this.receives(from + 1, at);
+    } else if (token === '=>') {
+      const from = before === ')' ? pair[at - 1] ?? at - 1 : at - 1, open = parent[from];
+      if (open > 2 && tokens[open] === '(' && tokens[open - 2] === '.' && this.leak(this.begin(open), open - 2) === VALUES) this.receives(from, at);
+    }
+  }
+
+  /** at 의 낱말이 출력 함수면 그것이 내는 것. */
+  prints(at) {
+    const { tokens, parent, pair, python } = this, token = tokens[at], owner = at > 1 && tokens[at - 1] === '.' ? tokens[at - 2] : '', open = parent[at];
+    if (python ? !/^(?:print|pprint|pp)$/.test(token) && !(/^(?:write|writelines)$/.test(token) && /^(?:stdout|stderr|buffer)$/.test(owner))
+      : owner !== 'console' && !(/^(?:write|end)$/.test(token) && /^(?:stdout|stderr)$/.test(owner))) return NOTHING;
+    if (tokens[at + 1] === '(') return this.leak(at + 2, pair[at + 1]);
+    // 출력 함수 자체를 넘기는 `map(print, 값들)` 과 `값들.forEach(console.log)`.
+    if (open < 3 || !(python ? tokens[at + 1] === ',' : tokens[open - 2] === '.')) return NOTHING;
+    return (python ? this.leak(at + 2, pair[open]) : this.leak(this.begin(open), open - 2)) === VALUES ? VALUES : NOTHING;
+  }
+
+  /** 코드를 돌리면 화면에 나오는 것. evaluated 는 마지막 식의 값도 찍는 -p 다. */
+  shows(evaluated) {
+    const { tokens, parent } = this;
+    let most = tokens.reduce((found, _, at) => Math.max(found, this.prints(at)), NOTHING), to = tokens.length;
+    if (!evaluated) return most;
+    while (to && tokens[to - 1] === ';') to--;
+    let from = to;
+    while (from && !(tokens[from - 1] === ';' && parent[from - 1] === -1)) from--;
+    return Math.max(most, this.leak(from, to));
+  }
+}
+
+/** 인터프리터의 인자로 준 한 줄 코드가 내는 것. 한 줄 코드가 아니면 NOTHING. */
+function inlineShows(name, args) {
+  const python = /^(?:python|py)[0-9.]*$/.test(name);
+  if (!python && !/^(?:node|nodejs|bun|deno)$/.test(name)) return NOTHING;
+  let evaluates = false, prints = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i], given = (python ? /^-[bBdEhiIOPqRsSuvVx]*c([\s\S]*)$/ : /^--(?:eval|print)=([\s\S]*)$/).exec(arg);
+    if (given) return new Code(given[1] || (python && args[i + 1]) || '', python).shows(prints || arg.startsWith('--print'));
+    if (!python && /^(?:-e|-p|-pe|--eval|--print)$/.test(arg)) { evaluates = true; prints ||= arg.includes('p'); }
+    else if (name === 'deno' && arg === 'eval' && !evaluates) evaluates = true;
+    else if ((python ? /^-[XW]$/ : /^(?:-r|-C|--(?:require|import|loader|experimental-loader|conditions|input-type|env-file|ext|config))$/).test(arg)) i++;
+    else if (!arg.startsWith('-') || arg === '-' || (python && arg === '-m')) return evaluates ? new Code(arg, false).shows(prints) : NOTHING;
+  }
+  return NOTHING;
 }
 
 /** 낱말들로 된 명령 하나가 값을 내는지. flow 는 이 단계와 그 뒤의 단계들이다. */
@@ -299,7 +544,11 @@ function commandPrints(words, flow, ps, depth) {
       const at = args.findIndex(arg => /^-c(?:ommand)?$/i.test(arg));
       return (at >= 0 || !args[0]?.startsWith('-')) && printed(args.slice(at + 1).join(' '), received(flow), true, depth + 1);
     }
-    default: return false;
+    default: {
+      // 객체를 통째로 찍으면 한 줄에 여러 값이 섞이므로 줄을 고르는 거르개는 믿지 않는다.
+      const kind = inlineShows(name, args);
+      return kind === ONE ? shown(flow, ps) : kind !== NOTHING && dumped(flow, ps, countsOnly);
+    }
   }
 }
 

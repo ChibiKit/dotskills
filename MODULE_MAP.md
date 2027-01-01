@@ -33,7 +33,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `build.rs`, `discover.rs`, `inputs.rs`, `mod.rs`, `skillmd.rs`, `tree_hash.rs`
 
 ### `engine/src/hook`
-- 파일: `brief.rs`, `env_dump.rs`, `gate.rs`, `js.rs`, `mod.rs`, `normalize.rs`, `paths.rs`, `records.rs`, `render.rs`, `scope.rs`, `state.rs`, `target.rs`, `text.rs`
+- 파일: `brief.rs`, `env_dump.rs`, `gate.rs`, `inline_code.rs`, `js.rs`, `mod.rs`, `normalize.rs`, `paths.rs`, `records.rs`, `render.rs`, `scope.rs`, `state.rs`, `target.rs`, `text.rs`
 - 역할: `dotskills hook <이벤트> --host <claude|codex|antigravity|opencode|grok>`. 볼 필요 없는 호출은 디스크를 열지 않고 넘기고, 결정 기억의 훅만 엔진에서 처리한다. 오류·시간 초과·알 수 없는 플러그인은 JS 훅으로 넘긴다.
 - 켜기: `dotskills hook-mode rust`. 되돌리기: `dotskills hook-mode js` 한 줄이면 등록과 이미 열린 세션이 함께 JS 로 돌아간다. 한 세션만 바꾸려면 환경변수 `DOTSKILLS_HOOK_ENGINE=js|rust` 를 쓴다. 정하지 않으면 js 다.
 - 규칙: 결정 기억의 규칙은 `plugins/decision-memory/lib` 와 두 벌이다. 한쪽을 고치면 `engine/tests/workflow/hook_differential.rs` 가 다른 쪽도 고치라고 알린다. 다섯 호스트의 입출력은 `tests/hook-golden-contract.json` 하나로 맞춘다.

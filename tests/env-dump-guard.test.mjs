@@ -82,6 +82,57 @@ const BLOCKED = [
   ["shell", ["bash", "-lc", "env | sort"]],
   ["shell", ["printenv"]],
   ["exec_command", "env"],
+  ["Bash", "node -e \"console.log(process.env)\""],
+  ["PowerShell", "node -e \"console.log(process.env)\""],
+  ["Bash", "node -e 'console.log(process.env)'"],
+  ["Bash", "node --eval \"console.log(JSON.stringify(process.env, null, 2))\""],
+  ["Bash", "node --eval='console.dir(process.env)'"],
+  ["Bash", "node -p process.env"],
+  ["Bash", "node -p \"process.env.OPENAI_API_KEY\""],
+  ["Bash", "node --print \"process.env['GITHUB_TOKEN'] || 'none'\""],
+  ["Bash", "node -pe 'JSON.stringify(process.env)'"],
+  ["Bash", "node --no-warnings -r dotenv/config -e \"console.log(process.env)\""],
+  ["Bash", "cd app && NODE_ENV=test node.exe -e \"console.error(process.env)\" 2>&1 | head"],
+  ["Bash", "node -e \"process.stdout.write(JSON.stringify(process.env))\" | grep -i node"],
+  ["Bash", "node -e \"console.log(process.env)\" > env.txt"],
+  ["Bash", "node -e \"console.log('key', process.env.ANTHROPIC_API_KEY)\""],
+  ["Bash", "node -e 'console.log(`key=${process.env.DB_PASSWORD}`)'"],
+  ["Bash", "node -e \"console.log(process.env?.['NPM_TOKEN'].trim())\""],
+  ["Bash", "node -e \"console.log(process.env.NODE_ENV ? process.env.GH_TOKEN : '')\""],
+  ["Bash", "node -e \"const e = process.env; console.log(e)\""],
+  ["Bash", "node -e \"const { GH_TOKEN: t } = process.env; console.log(t)\""],
+  ["Bash", "node -e \"const { env } = process; console.log({ ...env })\""],
+  ["Bash", "node -e \"console.log(require('process').env)\""],
+  ["Bash", "node -e \"for (const k in process.env) console.log(k, process.env[k])\""],
+  ["Bash", "node -e \"for (const [k, v] of Object.entries(process.env)) { console.log(k + '=' + v) }\""],
+  ["Bash", "node -e \"Object.entries(process.env).forEach(([k, v]) => console.log(k, v))\""],
+  ["Bash", "node -e \"console.log(Object.keys(process.env).map(k => k + '=' + process.env[k]).join('\\n'))\""],
+  ["Bash", "node -e \"Object.values(process.env).forEach(console.log)\""],
+  ["Bash", "bun -e \"console.log(Bun.env)\""],
+  ["Bash", "bun -p 'process.env.STRIPE_API_KEY'"],
+  ["Bash", "deno eval \"console.log(Deno.env.toObject())\""],
+  ["Bash", "deno eval -p \"Deno.env.get('OPENAI_API_KEY')\""],
+  ["Bash", "deno -e 'console.log(Deno.env.toObject())'"],
+  ["Bash", "python -c \"import os; print(os.environ)\""],
+  ["PowerShell", "python -c \"import os; print(os.environ)\""],
+  ["Bash", "python3 -c 'import os; print(dict(os.environ))'"],
+  ["Bash", "python3.12 -Ic \"import os, json; print(json.dumps(dict(os.environ), indent=2))\""],
+  ["PowerShell", "py -3 -c \"import os; print(os.getenv('OPENAI_API_KEY'))\""],
+  ["Bash", "python -X utf8 -c \"import os; print(os.environ['GITHUB_TOKEN'])\""],
+  ["Bash", "python -c \"import os; print('key:', os.environ.get('ANTHROPIC_API_KEY', ''))\""],
+  ["Bash", "python -c \"import os; print(f'{os.environ.get(\\\"DB_PASSWORD\\\")}')\""],
+  ["Bash", "python -c \"from os import environ; print(environ)\""],
+  ["Bash", "python -c \"from pprint import pprint; import os; pprint(os.environ.copy())\""],
+  ["Bash", "python -c \"import os, sys; sys.stdout.write(str(os.environ))\""],
+  ["Bash", "python - <<< '' ; python -c '\nimport os\nfor k, v in os.environ.items():\n    print(k, v)\n'"],
+  ["Bash", "python -c \"import os; print('\\n'.join(f'{k}={v}' for k, v in os.environ.items()))\""],
+  ["Bash", "python -c \"import os; [print(k, os.environ[k]) for k in sorted(os.environ)]\""],
+  ["Bash", "python -c \"import os; e = os.environ; print(e)\""],
+  ["Bash", "bash -lc 'node -e \"console.log(process.env)\"'"],
+  ["Bash", "echo \"$(node -p process.env.GH_TOKEN)\""],
+  ["shell", ["node", "-e", "console.log(process.env)"]],
+  ["shell", ["python", "-c", "import os; print(os.environ)"]],
+  ["exec_command", "node -e \"console.log(process.env)\""],
 ];
 
 const ALLOWED = [
@@ -184,6 +235,57 @@ const ALLOWED = [
   ["shell", ["git", "commit", "-m", "env; printenv"]],
   ["exec_command", "git status"],
   ["Read", "env"],
+  ["PowerShell", "node -e \"console.log(Object.keys(process.env))\""],
+  ["Bash", "node -p \"Object.keys(process.env).filter(k => /KEY/.test(k)).sort().join('\\n')\""],
+  ["Bash", "node -e \"for (const k in process.env) console.log(k)\""],
+  ["Bash", "node -e \"Object.entries(process.env).forEach(([k, v]) => console.log(k, v.length))\""],
+  ["Bash", "node -p \"Object.entries(process.env).map(([k]) => k).join()\""],
+  ["Bash", "node -e \"console.log(Object.keys(process.env).map(k => [k, !!process.env[k]]))\""],
+  ["Bash", "node -e \"console.log(Object.keys(process.env).length)\""],
+  ["Bash", "node -e \"console.log(Boolean(process.env.FOO_API_KEY))\""],
+  ["Bash", "node -p \"!!process.env.OPENAI_API_KEY\""],
+  ["Bash", "node -p \"'OPENAI_API_KEY' in process.env\""],
+  ["Bash", "node -e \"console.log(process.env.OPENAI_API_KEY ? 'set' : 'missing')\""],
+  ["Bash", "node -e \"console.log(process.env.A_API_KEY || process.env.B_API_KEY ? 'set' : 'missing')\""],
+  ["Bash", "node -e \"console.log(typeof process.env.GH_TOKEN, process.env.GH_TOKEN !== undefined)\""],
+  ["Bash", "node -e \"console.log(process.env.GH_TOKEN?.length, process.env.GH_TOKEN.slice(0, 4))\""],
+  ["Bash", "node -e \"if (process.env.GH_TOKEN) console.log('set')\""],
+  ["Bash", "node -p \"if (process.env.GH_TOKEN) 'set'\""],
+  ["Bash", "node -p process.env.NODE_ENV"],
+  ["Bash", "node -e \"console.log(process.env.PATH)\""],
+  ["PowerShell", "node -e \"console.log(process.env.TEMP)\""],
+  ["Bash", "node -e \"const { PATH, GH_TOKEN } = process.env; console.log(PATH)\""],
+  ["Bash", "node -e \"console.log('hi')\""],
+  ["Bash", "node -e \"console.log(1+1)\""],
+  ["Bash", "node -e \"console.log('process.env')\""],
+  ["Bash", "node -e \"// console.log(process.env)\nconsole.log(1)\""],
+  ["Bash", "node -e \"process.env.GH_TOKEN = 'x'; require('./run.js')\""],
+  ["Bash", "node -e \"console.log(require('child_process').execSync('git status', { env: process.env }).toString())\""],
+  ["Bash", "node -e \"fetch(u, { headers: { a: process.env.API_TOKEN } }).then(r => console.log(r.status))\""],
+  ["Bash", "node -e \"console.log(process.env)\" > /dev/null"],
+  ["Bash", "node -e \"console.log(process.env)\" | wc -l"],
+  ["Bash", "node -p process.env.GH_TOKEN | gh auth login --with-token"],
+  ["Bash", "node scripts/show.mjs -e \"console.log(process.env)\""],
+  ["Bash", "node --version"],
+  ["Bash", "bun -e \"console.log(Bun.version)\""],
+  ["Bash", "deno eval \"console.log(Deno.env.has('GH_TOKEN'), Object.keys(Deno.env.toObject()))\""],
+  ["Bash", "python -c \"import os; print(list(os.environ.keys()))\""],
+  ["Bash", "python -c \"import os; print(list(os.environ))\""],
+  ["Bash", "python -c \"import os; print(sorted(os.environ.keys()))\""],
+  ["Bash", "python -c \"import os; print('\\n'.join(sorted(os.environ)))\""],
+  ["Bash", "python -c \"import os; print([k for k in os.environ if 'KEY' in k])\""],
+  ["Bash", "python -c \"import os; print([k for k, v in os.environ.items()])\""],
+  ["Bash", "python -c \"import os; print('OPENAI_API_KEY' in os.environ)\""],
+  ["Bash", "python -c \"import os; print('set' if os.environ.get('A_TOKEN') or os.getenv('B_TOKEN') else 'missing')\""],
+  ["Bash", "python -c \"import os; print(bool(os.getenv('OPENAI_API_KEY')), len(os.environ))\""],
+  ["Bash", "python -c \"import os; print(os.getenv('OPENAI_API_KEY') is not None, os.environ.get('PATH'))\""],
+  ["Bash", "python -c \"import os; k = os.getenv('GH_TOKEN'); k = 'set' if k else 'missing'; print(k)\""],
+  ["Bash", "python -c \"import os; k = 'PATH'; print(os.environ[k] if k in os.environ else '')\""],
+  ["Bash", "python -c \"import os, subprocess; print(subprocess.run(['git', 'status'], env={**os.environ, 'A': '1'}).returncode)\""],
+  ["Bash", "python -c \"import sys; print(sys.version)  # os.environ\""],
+  ["Bash", "python -m http.server -c \"print(os.environ)\""],
+  ["Bash", "git commit -m 'block node -e \"console.log(process.env)\"'"],
+  ["shell", ["node", "-e", "console.log('hi')"]],
 ];
 
 test("값을 그대로 찍는 명령만 알아본다", () => {
@@ -195,6 +297,7 @@ test("값을 그대로 찍는 명령만 알아본다", () => {
 test("읽지 못할 입력과 깊이 겹친 글은 조용히 지나간다", () => {
   for (const input of [undefined, null, {}, { command: 3 }, { command: ["env", 1] }, { command: "" }]) assert.equal(dumpsEnv("Bash", input), false);
   for (const open of ["(", "{", "$(", "\"$(", "`", "'", "<<", ">"]) assert.equal(dumpsEnv("Bash", { command: open.repeat(20_000) }), false, open);
+  for (const open of ["(", "[", "{", "`${", "console.log(", "a=>", "process.env[", "["]) for (const run of ["node -e", "python -c"]) assert.equal(dumpsEnv("Bash", { command: `${run} '${open.repeat(5_000)}'` }), false, open);
   assert.equal(dumpsEnv("exec_command", { cmd: "env" }), true);
   assert.equal(GUIDANCE.includes("\n"), false);
 });
@@ -221,7 +324,9 @@ const HOSTS = {
 for (const [host, [args, call, block, pass]] of Object.entries(HOSTS)) test(`${host}: 등록된 훅이 막고, 안전한 명령은 지나간다`, (t) => {
   assert.deepEqual(fire(t, args, call("env | sort")), block);
   assert.deepEqual(fire(t, args, call("echo $OPENAI_API_KEY")), block);
+  for (const command of ['node -e "console.log(process.env)"', 'python -c "import os; print(os.environ)"']) assert.deepEqual(fire(t, args, call(command)), block, command);
   assert.deepEqual(fire(t, args, call("env NODE_ENV=test npm test")), pass);
+  for (const command of ['node -e "console.log(Object.keys(process.env))"', 'python -c "import os; print(list(os.environ))"']) assert.deepEqual(fire(t, args, call(command)), pass, command);
   assert.deepEqual(fire(t, args, call("env"), { DOTSKILLS_SKIP_HOOKS: "1" }), {});
 });
 

@@ -9,6 +9,7 @@
 mod brief;
 mod env_dump;
 mod gate;
+mod inline_code;
 mod js;
 pub mod normalize;
 pub mod paths;

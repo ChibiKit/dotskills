@@ -180,6 +180,24 @@ fn env_dumps_are_denied_alike() {
         ("opencode", json!({"sessionID": "h", "tool": "bash", "input": {"command": "echo $GH_TOKEN"}})),
         ("grok", json!({"sessionId": "h", "toolName": "run_terminal_command", "toolInput": {"command": "printenv"}})),
     ];
+    // 한 줄 코드도 호스트마다 막고, 이름만 보는 것은 지나간다.
+    for (command, denied) in [
+        (r#"node -e "console.log(process.env)""#, true),
+        (r#"python -c "import os; print(os.environ)""#, true),
+        (r#"node -e "console.log(Object.keys(process.env))""#, false),
+        (r#"python -c "import os; print(list(os.environ))""#, false),
+    ] {
+        let calls = [
+            ("claude", json!({"session_id": "i", "tool_name": "Bash", "tool_input": {"command": command}})),
+            ("codex", json!({"session_id": "i", "tool_name": "exec_command", "tool_input": {"cmd": command}})),
+            ("antigravity", json!({"conversationId": "i", "toolCall": {"name": "run_command", "args": {"CommandLine": command}}})),
+            ("opencode", json!({"sessionID": "i", "tool": "bash", "input": {"command": command}})),
+            ("grok", json!({"sessionId": "i", "toolName": "run_terminal_command", "toolInput": {"command": command}})),
+        ];
+        for (answer, (host, _)) in compare(&home, &calls.clone().map(|(host, input)| (host, "PreToolUse", input))).iter().zip(&calls) {
+            assert_eq!(answer.to_string().contains("Test-Path Env:<NAME>"), denied, "{host} {command}: {answer}");
+        }
+    }
     for (host, answer) in hosts.iter().map(|(host, _)| *host).zip(compare(&home, &hosts.clone().map(|(host, input)| (host, "PreToolUse", input)))) {
         assert!(answer.to_string().contains("Test-Path Env:<NAME>"), "{host}: {answer}");
     }
