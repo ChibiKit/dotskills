@@ -248,12 +248,12 @@ node benchmarks/run-bench.mjs
 | 任务 | 使用前 | dotskills 1.46.0 | 差异 |
 |---|---|---|---:|
 | 阅读有 2 个失败的测试日志 | 24,957 B 进入上下文 | 摘要 1,618 B，全文可用 SQLite FTS5 搜索 | −93.5% |
-| 在本仓库中查找模块 | 读完 `MODULE_MAP.md`：16,668 B，约 4,167 个 token | `map query --with-guide`：358 B，约 90 个 token，26.6 ms | −97.9% |
+| 在本仓库中查找模块 | 读完 `MODULE_MAP.md`：16,668 B，约 4,167 个 token | `map query --with-guide`：358 B，约 90 个 token，25.2 ms | −97.9% |
 | 在有 10 个测试的生成项目中选择测试 | 10 个全部运行 | `test-affected` 在只改文档时选 0 个，改一个模块选 1 个，改共享模块选 3 个 | 取决于改动 |
-| 检查只改了文档的 dotskills 提交 | 运行钩子、技能、说明卡和 CLI 测试：5,196.5 ms | `eval-gate` 跳过：162.8 ms | −96.9% |
+| 用 `eval-gate` 检查 dotskills 提交 | 改了技能时运行钩子、技能、说明卡和 CLI 测试：5,196.5 ms | 只改了文档时跳过：162.8 ms | −96.9% |
 | 配置五个宿主 | 逐个修改宿主的钩子设置 | 一次 `install`，每个设置文件最多写入一次 | 未计时 |
 
-地图一行是五次查询的中位数，返回结果为 115 到 505 B。在生成项目中，只要有一个文件用计算出的名称加载模块，10 个测试就会全部选中。
+地图一行是五次查询的中位数，返回结果为 115 到 505 B。时间测的是大小为中位数的那一次查询。`eval-gate` 一行比较的是改了技能的提交和只改了文档的提交，并非同一提交在使用前后的对比。在生成项目中，只要有一个文件用计算出的名称加载模块，10 个测试就会全部选中。
 **dotskills 本身就是这种项目：截至 1.46.0 的最近 20 个提交，`test-affected` 每次都选中了全部测试。** 能省多少取决于代码加载模块的方式。
 
 ### 从 1.44.4 到 1.46.0
@@ -274,6 +274,8 @@ node benchmarks/run-bench.mjs
 
 测量环境：Windows 11 x64，64 GB 内存，Node.js 26.15.1，Rust 1.101.0。时间为中位数，因机器而异。token 数按字节数除以 4 估算。
 全部结果和命令见 [Wiki](https://github.com/ChibiKit/dotskills/wiki/Benchmarks)。
+
+96 天生产日志的实地测量结果见[英文 README](../../README.md#field-measurements-96-day-production-log)。
 
 ## 回复语言
 

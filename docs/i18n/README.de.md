@@ -272,12 +272,12 @@ node benchmarks/run-bench.mjs
 | Aufgabe | Ohne dotskills | Mit dotskills 1.46.0 | Unterschied |
 |---|---|---|---:|
 | Ein Test-Log mit 2 Fehlschlägen lesen | 24.957 B im Kontext | 1.618 B Zusammenfassung. Der volle Text bleibt mit SQLite FTS5 durchsuchbar | −93,5 % |
-| Ein Modul in diesem Repository finden | `MODULE_MAP.md` lesen: 16.668 B, rund 4.167 Tokens | `map query --with-guide`: 358 B, rund 90 Tokens, in 26,6 ms | −97,9 % |
+| Ein Modul in diesem Repository finden | `MODULE_MAP.md` lesen: 16.668 B, rund 4.167 Tokens | `map query --with-guide`: 358 B, rund 90 Tokens, in 25,2 ms | −97,9 % |
 | Tests in einem generierten Projekt mit 10 Tests auswählen | Alle 10 starten | `test-affected` wählt 0 bei reiner Dokumentation, 1 bei einem Modul, 3 bei einem gemeinsam genutzten Modul | Je nach Änderung |
-| Einen dotskills-Commit prüfen, der nur Dokumentation ändert | Tests für Hooks, Skills, Karteikarte und CLI: 5.196,5 ms | `eval-gate` überspringt sie: 162,8 ms | −96,9 % |
+| Einen dotskills-Commit mit `eval-gate` prüfen | Ein Skill wurde geändert, die Tests für Hooks, Skills, Karteikarte und CLI laufen: 5.196,5 ms | Nur Dokumentation wurde geändert, sie werden übersprungen: 162,8 ms | −96,9 % |
 | Fünf Hosts einrichten | Die Hook-Einstellungen jedes Hosts bearbeiten | Ein `install`, das jede Einstellungsdatei höchstens einmal schreibt | Nicht gemessen |
 
-Der Wert für die Karte ist der Median aus fünf Suchen, die 115 bis 505 B lieferten. Im generierten Projekt werden alle
+Der Wert für die Karte ist der Median aus fünf Suchen, die 115 bis 505 B lieferten. Die Zeit gilt für die Suche mit der mittleren Größe. Die `eval-gate`-Zeile vergleicht einen Commit, der einen Skill ändert, mit einem, der nur Dokumentation ändert, nicht denselben Commit vorher und nachher. Im generierten Projekt werden alle
 10 Tests ausgewählt, sobald eine Datei ein Modul über einen berechneten Namen lädt. **Bei dotskills selbst ist das so: Für
 jeden der letzten 20 Commits bis 1.46.0 wählte `test-affected` alle Tests aus.** Wie viel du sparst, hängt davon ab, wie
 dein Code Module importiert.
@@ -302,6 +302,8 @@ doppelt speichert und weil die Grenze von 20 MiB nur die 79 zuletzt benutzten Au
 Gemessen unter Windows 11 x64 mit 64 GB RAM, Node.js 26.15.1 und Rust 1.101.0. Zeiten sind Mediane und hängen vom Rechner
 ab. Tokens sind als Bytes geteilt durch 4 geschätzt. Alle Ergebnisse und die Befehle stehen im
 [Wiki](https://github.com/ChibiKit/dotskills/wiki/Benchmarks).
+
+Die Feldmessungen aus 96 Tagen Produktionsprotokollen stehen in der [englischen README](../../README.md#field-measurements-96-day-production-log).
 
 ## Sprache der Antworten
 

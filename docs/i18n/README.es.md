@@ -270,12 +270,12 @@ node benchmarks/run-bench.mjs
 | Tarea | Sin dotskills | Con dotskills 1.46.0 | Diferencia |
 |---|---|---|---:|
 | Leer un log de pruebas con 2 fallos | 24 957 B en el contexto | Resumen de 1618 B. El texto completo se puede buscar con SQLite FTS5 | −93,5 % |
-| Encontrar un módulo en este repositorio | Leer `MODULE_MAP.md`: 16 668 B, unos 4167 tokens | `map query --with-guide`: 358 B, unos 90 tokens, en 26,6 ms | −97,9 % |
+| Encontrar un módulo en este repositorio | Leer `MODULE_MAP.md`: 16 668 B, unos 4167 tokens | `map query --with-guide`: 358 B, unos 90 tokens, en 25,2 ms | −97,9 % |
 | Elegir pruebas en un proyecto generado con 10 pruebas | Ejecutar las 10 | `test-affected` elige 0 si solo cambia la documentación, 1 si cambia un módulo y 3 si es un módulo compartido | Según el cambio |
-| Revisar un commit de dotskills que solo cambia documentación | Pruebas de hooks, skills, ficha y CLI: 5196,5 ms | `eval-gate` las omite: 162,8 ms | −96,9 % |
+| Revisar un commit de dotskills con `eval-gate` | Cambia una skill y se ejecutan las pruebas de hooks, skills, ficha y CLI: 5196,5 ms | Solo cambia la documentación y se omiten: 162,8 ms | −96,9 % |
 | Configurar cinco hosts | Editar los hooks de cada host | Un `install`, que escribe cada archivo de ajustes una vez como máximo | Sin cronometrar |
 
-La cifra del mapa es la mediana de cinco búsquedas, que devolvieron entre 115 y 505 B. En el proyecto generado se eligen
+La cifra del mapa es la mediana de cinco búsquedas, que devolvieron entre 115 y 505 B. El tiempo corresponde a la búsqueda de tamaño mediano. La fila de `eval-gate` compara un commit que cambia una skill con otro que solo cambia documentación, no un mismo commit antes y después. En el proyecto generado se eligen
 las 10 pruebas en cuanto un archivo carga un módulo con un nombre calculado. **dotskills es uno de esos proyectos: en
 sus últimos 20 commits hasta la 1.46.0, `test-affected` eligió siempre todas las pruebas.** El ahorro depende de cómo
 importe los módulos tu código.
@@ -300,6 +300,8 @@ y porque el límite de 20 MiB conserva solo las 79 salidas usadas más recientem
 Medido en Windows 11 x64 con 64 GB de RAM, Node.js 26.15.1 y Rust 1.101.0. Los tiempos son medianas y dependen del equipo.
 Los tokens se estiman dividiendo los bytes entre 4. Todos los resultados y los comandos están en la
 [wiki](https://github.com/ChibiKit/dotskills/wiki/Benchmarks).
+
+Las mediciones de campo del registro de producción de 96 días están en el [README en inglés](../../README.md#field-measurements-96-day-production-log).
 
 ## Idioma de las respuestas
 

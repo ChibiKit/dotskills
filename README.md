@@ -268,12 +268,12 @@ node benchmarks/run-bench.mjs
 | Task | Without | With dotskills 1.46.0 | Difference |
 |---|---|---|---:|
 | Read a test log with 2 failures | 24,957 B in the context | 1,618 B summary. The full text stays searchable in SQLite FTS5 | −93.5% |
-| Find a module in this repository | Read `MODULE_MAP.md`: 16,668 B, about 4,167 tokens | `map query --with-guide`: 358 B, about 90 tokens, in 26.6 ms | −97.9% |
+| Find a module in this repository | Read `MODULE_MAP.md`: 16,668 B, about 4,167 tokens | `map query --with-guide`: 358 B, about 90 tokens, in 25.2 ms | −97.9% |
 | Choose tests in a generated project with 10 tests | Run all 10 | `test-affected` selects 0 for documentation, 1 for one module, 3 for a shared module | Depends on the change |
-| Check a dotskills commit that only changes documentation | Hook, skill, guide and CLI suites: 5,196.5 ms | `eval-gate` skips them: 162.8 ms | −96.9% |
+| Check a dotskills commit with `eval-gate` | A skill changed, so the hook, skill, guide and CLI suites run: 5,196.5 ms | Only documentation changed, so they are skipped: 162.8 ms | −96.9% |
 | Set up five hosts | Edit the hook settings of each host | One `install`, which writes each settings file at most once | Not timed |
 
-The map figure is the median of five queries, which returned 115 to 505 B. In the generated project, all 10 tests are
+The map figure is the median of five queries, which returned 115 to 505 B. The time is for the query with that median size. The `eval-gate` row compares a commit that changes a skill with one that changes only documentation, not one commit before and after. In the generated project, all 10 tests are
 selected as soon as one file loads a module by a computed name. **dotskills itself is such a project: for each of its
 last 20 commits up to 1.46.0, `test-affected` selected every test.** How much you save depends on how your code
 imports modules.

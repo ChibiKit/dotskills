@@ -273,12 +273,12 @@ node benchmarks/run-bench.mjs
 | Tâche | Sans dotskills | Avec dotskills 1.46.0 | Écart |
 |---|---|---|---:|
 | Lire un log de test avec 2 échecs | 24 957 o dans le contexte | Résumé de 1 618 o. Le texte complet reste consultable avec SQLite FTS5 | −93,5 % |
-| Trouver un module dans ce dépôt | Lire `MODULE_MAP.md` : 16 668 o, environ 4 167 tokens | `map query --with-guide` : 358 o, environ 90 tokens, en 26,6 ms | −97,9 % |
+| Trouver un module dans ce dépôt | Lire `MODULE_MAP.md` : 16 668 o, environ 4 167 tokens | `map query --with-guide` : 358 o, environ 90 tokens, en 25,2 ms | −97,9 % |
 | Choisir les tests d’un projet généré qui en compte 10 | Lancer les 10 | `test-affected` en choisit 0 pour la documentation, 1 pour un module, 3 pour un module partagé | Selon la modification |
-| Vérifier un commit de dotskills qui ne touche que la documentation | Tests des hooks, des skills, de la fiche et de la CLI : 5 196,5 ms | `eval-gate` les saute : 162,8 ms | −96,9 % |
+| Vérifier un commit de dotskills avec `eval-gate` | Une skill a changé, les tests des hooks, des skills, de la fiche et de la CLI sont lancés : 5 196,5 ms | Seule la documentation a changé, ils sont sautés : 162,8 ms | −96,9 % |
 | Configurer cinq hôtes | Modifier les hooks de chaque hôte | Un seul `install`, qui écrit chaque fichier de réglages une fois au plus | Non chronométré |
 
-La valeur de la carte est la médiane de cinq recherches, qui ont renvoyé de 115 à 505 o. Dans le projet généré, les
+La valeur de la carte est la médiane de cinq recherches, qui ont renvoyé de 115 à 505 o. Le temps est celui de la recherche de taille médiane. La ligne `eval-gate` compare un commit qui modifie une skill à un commit qui ne touche que la documentation, et non un même commit avant et après. Dans le projet généré, les
 10 tests sont choisis dès qu’un fichier charge un module par un nom calculé. **dotskills est dans ce cas : pour chacun de
 ses 20 derniers commits jusqu’à la 1.46.0, `test-affected` a choisi tous les tests.** Le gain dépend de la façon dont
 votre code importe ses modules.
@@ -303,6 +303,8 @@ texte en double et parce que la limite de 20 Mio ne garde que les 79 sorties uti
 Mesuré sous Windows 11 x64 avec 64 Go de RAM, Node.js 26.15.1 et Rust 1.101.0. Les temps sont des médianes et dépendent de
 la machine. Les tokens sont estimés en divisant les octets par 4. Tous les résultats et les commandes sont dans le
 [wiki](https://github.com/ChibiKit/dotskills/wiki/Benchmarks).
+
+Les mesures de terrain tirées de 96 jours de journaux de production se trouvent dans le [README en anglais](../../README.md#field-measurements-96-day-production-log).
 
 ## Langue des réponses
 
