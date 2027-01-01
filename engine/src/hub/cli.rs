@@ -132,17 +132,42 @@ impl Args {
         self.opt(key).map(|s| s.parse().map_err(bad)).transpose()
     }
 
-    /// 세 번째 낱말이나 `--<key>` 로 준 ID.
-    fn id<T: FromStr<Err = HubError>>(&self, key: &str) -> Result<T> {
-        match self.words.get(2) {
-            Some(word) => Ok(word.parse()?),
-            None => self.req_parsed(key),
+    /// `at` 번째 낱말이나 `--<key>` 로 준 ID. 둘 다 주면 한쪽을 조용히 버리지 않고 거절한다.
+    fn chosen<T: FromStr<Err = HubError>>(&self, at: usize, key: &str) -> Result<Option<T>> {
+        match (self.words.get(at), self.opt(key)) {
+            (Some(_), Some(_)) => Err(err("invalid_arguments", format!("give the ID once, as a word or with --{key}"))),
+            (Some(id), None) => Ok(Some(id.parse()?)),
+            (None, Some(id)) => Ok(Some(id.parse()?)),
+            (None, None) => Ok(None),
         }
     }
 
+    /// 세 번째 낱말이나 `--<key>` 로 준, 꼭 있어야 하는 ID.
+    fn id<T: FromStr<Err = HubError>>(&self, key: &str) -> Result<T> {
+        self.chosen(2, key)?.ok_or_else(|| err("missing_argument", format!("--{key}")))
+    }
+
+    /// `brief` 와 `checkpoint` 가 함께 쓰는, 이슈를 고른 결과. 고르지 않았으면 없다.
+    fn issue(&self) -> Result<Option<IssueId>> {
+        self.chosen(1, "issue")
+    }
+
     fn csv(&self, key: &str) -> Vec<String> {
-        let items = self.opt(key).into_iter().flat_map(|s| s.split(','));
-        items.map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
+        listed(self.opt(key).into_iter().flat_map(|s| s.split(',')))
+    }
+
+    /// 경로 목록. `src/{a,b}.rs` 의 중괄호 안 쉼표는 글롭의 것이다.
+    fn paths(&self, key: &str) -> Vec<String> {
+        let mut depth = 0usize;
+        let between = |c: char| {
+            match c {
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            c == ',' && depth == 0
+        };
+        listed(self.opt(key).unwrap_or_default().split(between))
     }
 
     fn author(&self) -> &str {
@@ -166,6 +191,10 @@ impl Args {
         }
         Ok(out)
     }
+}
+
+fn listed<'a>(items: impl Iterator<Item = &'a str>) -> Vec<String> {
+    items.map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
 }
 
 /// `serve` 는 서버를 띄우는 쪽이 준다. 명령줄은 주소와 포트를 확인해 넘기기만 한다.
@@ -323,8 +352,8 @@ fn issue(store: &mut HubStore, a: &Args) -> Result<Value> {
             external_ref: None,
             priority: a.parsed("priority")?.unwrap_or_default(),
             assignee: a.text("assignee"),
-            owns: a.csv("owns"),
-            reads: a.csv("reads"),
+            owns: a.paths("owns"),
+            reads: a.paths("reads"),
             needs: a.csv("needs").iter().map(|id| id.parse()).collect::<HubResult<_>>()?,
             fails: a.csv("fails"),
             verify_cmd: a.text("verify-cmd"),
@@ -345,7 +374,7 @@ fn claim(store: &mut HubStore, a: &Args) -> Result<Value> {
     if a.has("release") {
         store.release_claims(id, Some(agent))?;
     } else {
-        store.claim_paths(id, agent, &a.csv("owns"), &a.csv("reads"))?;
+        store.claim_paths(id, agent, &a.paths("owns"), &a.paths("reads"))?;
     }
     let mut held = store.list_claims(Some(id), true)?;
     held.retain(|c| c.agent == agent);
@@ -420,8 +449,9 @@ fn checkpoint(store: &mut HubStore, a: &Args, root: &Path) -> Result<Value> {
     if !a.has("auto") && !a.has("note") {
         return Err(err("missing_argument", "--auto or --note"));
     }
-    let target = match (a.words.get(1), a.opt("agent")) {
-        (Some(id), _) => BriefTarget::Issue(id.parse()?),
+    // `--agent` 는 적은 사람이기도 하므로 이슈와 함께 줄 수 있다.
+    let target = match (a.issue()?, a.opt("agent")) {
+        (Some(id), _) => BriefTarget::Issue(id),
         (None, Some(agent)) => BriefTarget::Agent(agent),
         (None, None) => BriefTarget::Active,
     };
@@ -430,9 +460,9 @@ fn checkpoint(store: &mut HubStore, a: &Args, root: &Path) -> Result<Value> {
 }
 
 fn brief(store: &HubStore, a: &Args) -> Result<String> {
-    let target = match (a.words.get(1), a.opt("agent")) {
+    let target = match (a.issue()?, a.opt("agent")) {
         (Some(_), Some(_)) => return Err(err("invalid_arguments", "choose an issue or an agent")),
-        (Some(id), None) => BriefTarget::Issue(id.parse()?),
+        (Some(id), None) => BriefTarget::Issue(id),
         (None, Some(agent)) => BriefTarget::Agent(agent),
         (None, None) => BriefTarget::Active,
     };

@@ -1,5 +1,5 @@
 //! 행 읽기와 한 트랜잭션 안에서 여러 저장 연산이 함께 쓰는 조각. 이벤트 기록과 번호 발급도 여기 있다.
-use super::store::{ImportIssue, IssuePatch, NewEvent, NewIssue, NewNode, NewSpec, NodePatch};
+use super::store::{ImportIssue, IssueFilter, IssuePatch, IssueSummary, NewEvent, NewIssue, NewNode, NewSpec, NodePatch};
 use super::dag::Dag;
 use super::types::*;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -46,6 +46,27 @@ pub(super) fn issue(conn: &Connection, id: IssueId) -> HubResult<Issue> {
 
 pub(super) fn issue_by_ref(conn: &Connection, external_ref: &str) -> HubResult<Option<Issue>> {
     Ok(conn.query_row("SELECT * FROM issues WHERE external_ref=?1", [external_ref], issue_row).optional()?)
+}
+
+pub(super) fn issues(conn: &Connection, filter: IssueFilter) -> HubResult<Vec<Issue>> {
+    let sql = "SELECT * FROM issues WHERE (?1 IS NULL OR status=?1) AND (?2 IS NULL OR spec_id=?2) ORDER BY rowid";
+    all(conn, sql, params![filter.status, filter.spec_id], issue_row)
+}
+
+/// 이슈마다 여러 번 나눠 읽으므로 `HubStore::read` 안에서 부른다.
+pub(super) fn issue_summaries(conn: &Connection, filter: IssueFilter) -> HubResult<Vec<IssueSummary>> {
+    let count = |sql: &str, id: IssueId| conn.prepare_cached(sql)?.query_row([id], |r| r.get(0));
+    let constraints = "SELECT count(*) FROM nodes WHERE issue_id=?1 AND kind='Constraint' AND superseded=0";
+    let summary = |issue: Issue| {
+        Ok(IssueSummary {
+            claims: claims(conn, Some(issue.id), true)?,
+            stamps: stamps(conn, issue.id)?,
+            artifact_count: count("SELECT count(*) FROM artifacts WHERE issue_id=?1", issue.id)?,
+            constraint_count: count(constraints, issue.id)?,
+            issue,
+        })
+    };
+    issues(conn, filter)?.into_iter().map(summary).collect()
 }
 
 pub(super) fn nodes_of_spec(conn: &Connection, id: SpecId) -> HubResult<Vec<Node>> {

@@ -32,6 +32,16 @@ impl BudgetRequest {
 }
 
 impl Budget {
+    /// `tokens` 를 안내받은 쪽이 다시 부를 수 있는 모양들. 토큰 수를 바로 적거나, 같은 비율로 창을 키운다.
+    /// 그만큼의 예산이 되는 창이 여럿이면 가장 크게 적히는 것을 쓴다.
+    pub(super) fn retries(self, tokens: usize) -> impl Iterator<Item = Self> {
+        let wider = match self {
+            Self::Dynamic { window: _, ratio } => Some(Self::Dynamic { window: ContextWindow::widest(tokens, ratio), ratio }),
+            Self::Fixed(_) | Self::Unknown => None,
+        };
+        std::iter::once(Self::Fixed(tokens)).chain(wider)
+    }
+
     #[must_use]
     pub fn mode(self) -> &'static str {
         match self {

@@ -70,15 +70,93 @@ fn external_ref(identifier: &str) -> String {
     format!("linear:{identifier}")
 }
 
-/// 내보내기에 `assignee` 가 없으면 `None`, 비어 있으면 빈 글자.
-fn assignee(issue: &Value) -> Option<String> {
-    let v = issue.get("assignee")?;
-    Some(v.as_str().or(v["displayName"].as_str()).or(v["name"].as_str()).unwrap_or("").into())
+/// 내보내기의 한 칸. 생략은 모른다는 뜻이고 `null` 은 비웠다는 뜻이라 서로 바꿔 쓸 수 없다.
+#[must_use]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Given<T> {
+    Missing,
+    Null,
+    Value(T),
 }
 
-/// 비어 있지 않은 글자. 빈 칸만 있으면 없는 것과 같다.
-fn filled<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v[key].as_str().filter(|text| !text.trim().is_empty())
+impl<'a> Given<&'a Value> {
+    fn of(v: &'a Value, key: &str) -> Self {
+        match v.get(key) {
+            None => Self::Missing,
+            Some(Value::Null) => Self::Null,
+            Some(value) => Self::Value(value),
+        }
+    }
+}
+
+fn assignee(issue: &Value) -> Given<String> {
+    match Given::of(issue, "assignee") {
+        Given::Missing => Given::Missing,
+        Given::Null => Given::Null,
+        Given::Value(v) => Given::Value(v.as_str().or(v["displayName"].as_str()).or(v["name"].as_str()).unwrap_or("").into()),
+    }
+}
+
+impl Given<String> {
+    /// 저장할 글자. 생략했으면 `kept` 를 남긴다.
+    fn or_keep(&self, kept: &str) -> String {
+        match self {
+            Self::Missing => kept.into(),
+            Self::Null => String::new(),
+            Self::Value(text) => text.clone(),
+        }
+    }
+}
+
+/// 다른 항목을 가리키는 ID. 도구에 따라 숫자로도 오므로 프로젝트·이슈·부모가 모두 이 함수로 읽어 `7` 과 `"7"` 을 같게 본다.
+/// 빈 칸은 없는 것과 같고, 읽을 수 없는 값은 없는 척하지 않고 거절한다.
+fn reference(v: &Value, key: &str, of: &str) -> HubResult<Option<String>> {
+    match &v[key] {
+        Value::Null => Ok(None),
+        Value::String(id) => Ok(Some(id.clone()).filter(|id| !id.trim().is_empty())),
+        Value::Number(id) if id.is_i64() || id.is_u64() => Ok(Some(id.to_string())),
+        other @ (Value::Number(_) | Value::Bool(_) | Value::Array(_) | Value::Object(_)) => {
+            Err(HubError::invalid(format!("invalid export: {of} {key} must be text or a whole number, found {other}")))
+        }
+    }
+}
+
+/// 적혀 있는 시각을 UTC 밀리초로 맞춘다.
+fn time(v: &Value, key: &str, of: &str) -> HubResult<Option<String>> {
+    let found = match Given::of(v, key) {
+        Given::Missing | Given::Null => return Ok(None),
+        Given::Value(found) => found,
+    };
+    let time = found.as_str().and_then(|text| timestamp(Some(text)).ok());
+    time.map(Some).ok_or_else(|| HubError::invalid(format!("invalid export: {of} {key} must be an RFC 3339 time, found {found}")))
+}
+
+/// 저장하기 전에 읽어 둔 이슈 한 건. 틀린 칸은 여기서 거른다.
+struct Entry<'a> {
+    raw: &'a Value,
+    key: String,
+    project_id: Option<String>,
+    project_name: Option<&'a str>,
+    parent: Option<String>,
+    assignee: Given<String>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+}
+
+impl<'a> Entry<'a> {
+    fn read(raw: &'a Value) -> HubResult<Self> {
+        let key = reference(raw, "identifier", "issue")?.ok_or_else(|| HubError::invalid("invalid export: identifier is required"))?;
+        Ok(Self {
+            project_id: reference(raw, "projectId", &key)?,
+            project_name: raw["projectName"].as_str().filter(|name| !name.trim().is_empty()),
+            parent: reference(raw, "parentIdentifier", &key)?,
+            assignee: assignee(raw),
+            created_at: time(raw, "createdAt", &key)?,
+            updated_at: time(raw, "updatedAt", &key)?,
+            raw,
+            key,
+        })
+    }
 }
 
 /// 프로젝트를 가르는 열쇠. 이름은 겹칠 수 있으므로 외부 ID 가 없을 때만 쓴다.
@@ -91,8 +169,8 @@ enum ProjectKey {
 impl ProjectKey {
     fn of(project: &Value) -> HubResult<Self> {
         let name = field(project, "name")?;
-        Ok(match filled(project, "id") {
-            Some(id) => Self::Id(id.into()),
+        Ok(match reference(project, "id", &format!("project {name}"))? {
+            Some(id) => Self::Id(id),
             None => Self::Name(name.into()),
         })
     }
@@ -115,7 +193,7 @@ impl fmt::Display for ProjectKey {
 type Projects = Vec<(ProjectKey, Value)>;
 
 /// 내보내기의 프로젝트와, 이슈에만 나오는 프로젝트. 이슈의 순서가 결과를 바꾸지 않도록 ID 가 있는 것부터 모은다.
-fn projects(export: &Value, issues: &[Value]) -> HubResult<Projects> {
+fn projects(export: &Value, issues: &[Entry]) -> HubResult<Projects> {
     let mut out = Projects::new();
     for p in if export.is_array() { &[] } else { array(export, "projects")? } {
         let key = ProjectKey::of(p)?;
@@ -124,23 +202,35 @@ fn projects(export: &Value, issues: &[Value]) -> HubResult<Projects> {
         }
         out.push((key, p.clone()));
     }
-    let (keyed, named): (Vec<&Value>, Vec<&Value>) = issues.iter().partition(|i| filled(i, "projectId").is_some());
+    let listed = out.len();
+    let (keyed, named): (Vec<&Entry>, Vec<&Entry>) = issues.iter().partition(|i| i.project_id.is_some());
     for i in keyed.into_iter().chain(named) {
-        if filled(i, "projectName").is_some() && project_of(&out, i)?.is_none() {
-            let p = json!({ "name": i["projectName"], "id": i["projectId"] });
-            out.push((ProjectKey::of(&p)?, p));
+        let Some(name) = i.project_name else { continue };
+        match project_of(&out, i)? {
+            None => {
+                let p = json!({ "name": name, "id": i.project_id });
+                out.push((ProjectKey::of(&p)?, p));
+            }
+            // 프로젝트 목록에 없는 ID 를 이슈마다 다르게 부르면 어느 이름이 맞는지 알 수 없다.
+            Some(at) if at >= listed && out[at].1["name"] != name => {
+                let mut names = [name, field(&out[at].1, "name")?];
+                names.sort_unstable();
+                let (key, [one, other]) = (&out[at].0, names);
+                return Err(HubError::invalid(format!("invalid export: project {key} is named both {one:?} and {other:?}; list it in projects")));
+            }
+            Some(_) => {}
         }
     }
     Ok(out)
 }
 
 /// 이슈가 속한 프로젝트의 자리. ID 가 있으면 그 ID 로만 찾는다. 이름만 있으면 ID 없는 프로젝트가 먼저고, 없으면 그 이름이 하나뿐일 때만 잇는다.
-fn project_of(projects: &Projects, issue: &Value) -> HubResult<Option<usize>> {
+fn project_of(projects: &Projects, issue: &Entry) -> HubResult<Option<usize>> {
     let at = |wanted: ProjectKey| projects.iter().position(|(key, _)| *key == wanted);
-    if let Some(id) = filled(issue, "projectId") {
-        return Ok(at(ProjectKey::Id(id.into())));
+    if let Some(id) = &issue.project_id {
+        return Ok(at(ProjectKey::Id(id.clone())));
     }
-    let Some(name) = filled(issue, "projectName") else { return Ok(None) };
+    let Some(name) = issue.project_name else { return Ok(None) };
     if let Some(at) = at(ProjectKey::Name(name.into())) {
         return Ok(Some(at));
     }
@@ -189,7 +279,12 @@ fn project(tx: &Connection, key: &ProjectKey, p: &Value, known: &[Event], used: 
         if last.is_some_and(|e| e.payload == *p) {
             return Ok(ProjectSpec { id: held.id, change: Change::Unchanged, lost: false });
         }
-        let star = if p["description"].is_string() { north_star(p, name) } else { &held.north_star };
+        let star = match Given::of(p, "description") {
+            Given::Null | Given::Value(_) => north_star(p, name),
+            // 이름에서 온 의도는 새 이름을 따라가고, 적어 둔 설명은 생략했다고 지우지 않는다.
+            Given::Missing if last.is_some_and(|e| e.payload["name"] == held.north_star) => name,
+            Given::Missing => &held.north_star,
+        };
         if (held.title.as_str(), held.north_star.as_str()) != (name, star) {
             let (title, north_star) = (Some(name.into()), Some(star.into()));
             let change = ReviseSpec { title, north_star, note: "imported".into(), author: AGENT.into(), ..ReviseSpec::default() };
@@ -224,15 +319,27 @@ fn compare(out: &mut Vec<String>, what: &str, fields: &[(&str, Value, Value)]) {
     out.extend(wrong.map(|(name, want, have)| format!("{what} {name}: expected {want}, found {have}")));
 }
 
+/// 전에 옮긴 이슈에 할 일.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sync {
+    Created,
+    /// 내보내기가 달라져 모든 칸을 맞춘다.
+    Replaced,
+    /// 내보내기는 그대로인데 생성 시각만 어긋나 있다. 허브에는 이 칸을 고치는 길이 없으므로 로컬 편집이 아니다.
+    Redated,
+    Unchanged,
+}
+
 /// 전에 옮긴 이슈를 새 내보내기에 맞춘다. 추적기에서 끝난 일도 담아야 하므로 상태 전이 규칙을 거치지 않는다.
 /// 부모는 비워 두고 모두 맞춘 뒤에 잇는다. 부모와 자식이 뒤바뀌어도 도중에 순환이 생기지 않는다.
 fn sync_issue(tx: &Connection, old: &Issue, new: &ImportIssue) -> HubResult<()> {
     required("title", &new.title)?;
     tx.execute(
-        "UPDATE issues SET title=?2,goal=?3,status=?4,priority=?5,assignee=?6,spec_id=?7,parent_id=NULL,updated_at=?8 WHERE id=?1",
+        "UPDATE issues SET title=?2,goal=?3,status=?4,priority=?5,assignee=?6,spec_id=?7,parent_id=NULL,updated_at=?8,
+         created_at=coalesce(?9,created_at) WHERE id=?1",
         params![
             old.id, new.title, new.goal, new.status, new.priority, new.assignee, new.spec_id,
-            timestamp(new.updated_at.as_deref())?
+            timestamp(new.updated_at.as_deref())?, new.created_at
         ],
     )?;
     if old.status != new.status {
@@ -265,7 +372,25 @@ fn stored(tx: &Connection, kind: &str) -> HubResult<Vec<Event>> {
 }
 
 /// 이슈와 댓글 `id` 로 찾는 표.
-type Comments = HashMap<(IssueId, String), Value>;
+type Comments<T> = HashMap<(IssueId, String), T>;
+
+/// 저장된 댓글의 최신판.
+struct Saved {
+    payload: Value,
+    /// 이벤트의 글과 원본의 본문이 같다. 다르면 댓글이 수정된 것이 아니라 기록이 손상된 것이다.
+    intact: bool,
+}
+
+/// 옮긴 이슈들의 댓글을 한 번에 읽는다. 수정된 댓글은 뒤에 온 판이 남는다.
+fn saved_comments(tx: &Connection, issues: &HashSet<IssueId>) -> HubResult<Comments<Saved>> {
+    let events = stored(tx, COMMENT)?.into_iter().filter_map(|e| Some((e.issue_id.filter(|id| issues.contains(id))?, e)));
+    Ok(events
+        .map(|(issue, e)| {
+            let intact = e.summary == field_or_empty(&e.payload, "body");
+            ((issue, field_or_empty(&e.payload, "id").into()), Saved { payload: e.payload, intact })
+        })
+        .collect())
+}
 
 fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) -> HubResult<Value> {
     let issues = export
@@ -273,9 +398,10 @@ fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) ->
         .or_else(|| export["issues"].as_array())
         .ok_or_else(|| HubError::invalid("invalid export: issues array is required"))?;
     check_owner(tx, forced, None)?;
+    let issues: Vec<Entry> = issues.iter().map(Entry::read).collect::<HubResult<_>>()?;
     let mut mismatches: Vec<String> = Vec::new();
 
-    let projects = projects(export, issues)?;
+    let projects = projects(export, &issues)?;
     let known = stored(tx, PROJECT)?;
     let mut specs = Vec::new();
     let (mut projects_imported, mut projects_updated) = (0, 0);
@@ -315,7 +441,7 @@ fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) ->
                     }
                     let spec = spec(tx, id)?;
                     compare(&mut mismatches, &what, &[("title", json!(name), json!(spec.title))]);
-                    if p["description"].is_string() {
+                    if Given::of(p, "description") != Given::Missing {
                         compare(&mut mismatches, &what, &[("northStar", json!(north_star(p, name)), json!(spec.north_star))]);
                     }
                     id
@@ -332,8 +458,8 @@ fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) ->
     let mut seen = HashSet::new();
     let mut targets = Vec::new();
     let (mut issues_imported, mut issues_updated) = (0, 0);
-    for i in issues {
-        let key = field(i, "identifier")?;
+    for i in &issues {
+        let key = &i.key;
         if !seen.insert(key) {
             return Err(HubError::invalid(format!("invalid export: {key} appears twice")));
         }
@@ -341,61 +467,76 @@ fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) ->
             Some(id) => Some(id),
             None => project_of(&projects, i)?.map(|at| specs[at]),
         };
-        if spec_id.is_none() && filled(i, "projectId").is_some() {
+        if spec_id.is_none() && i.project_id.is_some() {
             return Err(HubError::invalid(format!("invalid export: the project of {key} is missing")));
         }
-        let owned = |k: &str| i[k].as_str().map(String::from);
-        let named = assignee(i);
         let mut new = ImportIssue {
             external_ref: external_ref(key),
-            title: field(i, "title")?.into(),
-            goal: owned("description").unwrap_or_default(),
-            status: status(&i["state"]),
-            priority: priority(&i["priority"]),
-            assignee: named.clone().unwrap_or_default(),
+            title: field(i.raw, "title")?.into(),
+            goal: field_or_empty(i.raw, "description").into(),
+            status: status(&i.raw["state"]),
+            priority: priority(&i.raw["priority"]),
+            assignee: i.assignee.or_keep(""),
             spec_id,
-            created_at: owned("createdAt"),
-            updated_at: owned("updatedAt"),
+            created_at: i.created_at.clone(),
+            updated_at: i.updated_at.clone(),
         };
         let (issue, created) = import_issue(tx, &new)?;
         // 표에 자리가 없는 라벨 같은 값도 잃지 않는다. 댓글은 따로 남긴다.
-        let mut raw = i.clone();
+        let mut raw = i.raw.clone();
         raw.as_object_mut().map(|fields| fields.remove("comments"));
-        let changed = created || last.get(&issue.id).is_none_or(|e| e.payload != raw || e.spec_id != spec_id);
-        if changed {
-            if created {
-                issues_imported += 1;
-            } else {
+        let sync = if created {
+            Sync::Created
+        } else if last.get(&issue.id).is_none_or(|e| e.payload != raw || e.spec_id != spec_id) {
+            Sync::Replaced
+        } else if new.created_at.as_ref().is_some_and(|time| *time != issue.created_at) {
+            Sync::Redated
+        } else {
+            Sync::Unchanged
+        };
+        match sync {
+            Sync::Created => issues_imported += 1,
+            Sync::Replaced => {
                 issues_updated += 1;
-                new.assignee = named.unwrap_or_else(|| issue.assignee.clone());
+                new.assignee = i.assignee.or_keep(&issue.assignee);
                 sync_issue(tx, &issue, &new)?;
             }
+            Sync::Redated => {
+                issues_updated += 1;
+                tx.execute("UPDATE issues SET created_at=?2 WHERE id=?1", params![issue.id, new.created_at])?;
+            }
+            Sync::Unchanged => {}
+        }
+        if sync != Sync::Unchanged {
             log(tx, Some(issue.id), spec_id, AGENT, ISSUE, &new.title, raw)?;
         }
-        targets.push((i, key, issue.id, new, changed));
+        targets.push((i, issue.id, new, sync));
     }
 
+    let imported: HashSet<IssueId> = targets.iter().map(|(_, id, _, _)| *id).collect();
+    let before = saved_comments(tx, &imported)?;
     let (mut comments_seen, mut comments_imported) = (0, 0);
     let mut expected = Comments::new();
-    for (i, key, id, new, changed) in &targets {
-        let parent = match i["parentIdentifier"].as_str() {
+    for (i, id, new, sync) in &targets {
+        let key = &i.key;
+        let parent = match &i.parent {
             None => None,
             Some(p) => {
                 let missing = || HubError::invalid(format!("invalid export: {p}, the parent of {key}, is missing"));
                 Some(issue_by_ref(tx, &external_ref(p))?.ok_or_else(missing)?.id)
             }
         };
-        if *changed && parent.is_some() {
+        if matches!(sync, Sync::Created | Sync::Replaced) && parent.is_some() {
             set_parent(tx, *id, parent)?;
         }
         if verify {
             let now = issue(tx, *id)?;
             // 위에서 고른 명세를 믿지 않고, 외부 ID 에 이어진 명세와 견준다.
-            let own = match filled(i, "projectId").filter(|_| forced.is_none()) {
-                Some(id) => mapped(tx, &ProjectKey::Id(id.into()))?,
+            let own = match i.project_id.as_ref().filter(|_| forced.is_none()) {
+                Some(id) => mapped(tx, &ProjectKey::Id(id.clone()))?,
                 None => new.spec_id,
             };
-            let fields = [
+            let mut fields = vec![
                 ("title", json!(new.title), json!(now.title)),
                 ("goal", json!(new.goal), json!(now.goal)),
                 ("status", json!(new.status), json!(now.status)),
@@ -403,36 +544,54 @@ fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) ->
                 ("specId", json!(own), json!(now.spec_id)),
                 ("parentId", json!(parent), json!(now.parent_id)),
             ];
+            // 생략한 칸은 견줄 원본이 없다. `updatedAt` 은 허브에서 고쳐도 바뀌므로 견주지 않는다.
+            if i.assignee != Given::Missing {
+                fields.push(("assignee", json!(i.assignee.or_keep("")), json!(now.assignee)));
+            }
+            if let Some(time) = &i.created_at {
+                fields.push(("createdAt", json!(time), json!(now.created_at)));
+            }
             compare(&mut mismatches, &format!("issue {key}"), &fields);
         }
-        for c in array(i, "comments")? {
+        for c in array(i.raw, "comments")? {
             comments_seen += 1;
             let payload = comment(c)?;
-            let event = NewEvent {
-                agent: actor_of(c).into(),
-                kind: COMMENT.into(),
-                summary: field_or_empty(c, "body").into(),
-                issue_id: Some(*id),
-                spec_id: new.spec_id,
-                payload: payload.clone(),
-                created_at: c["createdAt"].as_str().map(String::from),
-            };
-            comments_imported += usize::from(insert_event_once(tx, &event)?.is_some());
-            if verify && expected.insert((*id, field(&payload, "id")?.into()), payload).is_some() {
-                mismatches.push(format!("duplicate comment on {key}"));
+            let created_at = time(c, "createdAt", &format!("comment on {key}"))?;
+            let slot = (*id, field(&payload, "id")?.to_owned());
+            if expected.contains_key(&slot) {
+                // 한 내보내기에 같은 ID 가 둘이면 첫 댓글만 쓴다. 둘 다 쓰면 부를 때마다 서로를 고친 판이 쌓인다.
+                if verify {
+                    mismatches.push(format!("duplicate comment on {key}"));
+                }
+                continue;
             }
+            let write = match before.get(&slot) {
+                None => true,
+                Some(saved) if saved.payload == payload => false,
+                // 검증은 손상된 기록을 새 판으로 덮지 않고 아래에서 알린다.
+                Some(saved) => saved.intact || !verify,
+            };
+            if write {
+                let event = NewEvent {
+                    agent: actor_of(c).into(),
+                    kind: COMMENT.into(),
+                    summary: field_or_empty(c, "body").into(),
+                    issue_id: Some(*id),
+                    spec_id: new.spec_id,
+                    payload: payload.clone(),
+                    created_at,
+                };
+                insert_event(tx, &event)?;
+                comments_imported += 1;
+            }
+            expected.insert(slot, payload);
         }
     }
     if verify {
-        let imported: HashSet<IssueId> = targets.iter().map(|(_, _, id, _, _)| *id).collect();
-        let mut actual = Comments::new();
-        for event in stored(tx, COMMENT)? {
-            if let Some(id) = event.issue_id.filter(|id| imported.contains(id)) {
-                actual.insert((id, field_or_empty(&event.payload, "id").into()), event.payload);
-            }
-        }
+        let actual = saved_comments(tx, &imported)?;
         let extra = actual.keys().filter(|key| !expected.contains_key(key)).map(|(id, c)| format!("unexpected comment {c} on {id}"));
-        let wrong = expected.iter().filter(|(key, want)| actual.get(key) != Some(want)).map(|((id, c), _)| format!("comment {c} on {id}"));
+        let wrong = expected.iter().filter(|(key, want)| actual.get(key).map(|saved| &saved.payload) != Some(want));
+        let wrong = wrong.map(|((id, c), _)| format!("comment {c} on {id}"));
         let mut differences: Vec<String> = extra.chain(wrong).collect();
         differences.sort();
         mismatches.extend(differences);

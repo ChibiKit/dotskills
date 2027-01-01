@@ -4,34 +4,34 @@ use dotskills::hub::intel::SimilarSpec;
 use dotskills::hub::server::{self, Port, ServerConfig};
 use rusqlite::Connection;
 use serde_json::{json, Value};
-fn run_cli(args: &[String]) -> Output {
+pub(super) fn run_cli(args: &[String]) -> Output {
     cli::run_cli_with_serve(args, |_| unreachable!("serve"))
 }
-struct Hub(tempfile::TempDir);
+pub(super) struct Hub(pub(super) tempfile::TempDir);
 impl Hub {
-    fn init() -> Self {
+    pub(super) fn init() -> Self {
         let h = Self(tempfile::tempdir().unwrap());
         h.ok("init");
         h
     }
-    fn args(&self, s: &str) -> Vec<String> {
+    pub(super) fn args(&self, s: &str) -> Vec<String> {
         let mut a = vec!["--root".into(), self.0.path().to_str().unwrap().into()];
         a.extend(s.split_whitespace().map(str::to_owned));
         a
     }
-    fn ok(&self, s: &str) -> Value {
+    pub(super) fn ok(&self, s: &str) -> Value {
         let v =
             run_cli(&self.args(&format!("{s} --json"))).unwrap_or_else(|e| panic!("{s}: {e}"));
         serde_json::from_str(&v).unwrap()
     }
-    fn err(&self, s: &str, code: &str) -> Value {
+    pub(super) fn err(&self, s: &str, code: &str) -> Value {
         let v: Value =
             serde_json::from_str(&run_cli(&self.args(&format!("{s} --json"))).unwrap_err())
                 .unwrap();
         assert_eq!(v["code"], code, "{s}: {v}");
         v
     }
-    fn db(&self) -> Connection {
+    pub(super) fn db(&self) -> Connection {
         Connection::open(self.0.path().join(".dotskills/hub.sqlite")).unwrap()
     }
 }
@@ -457,13 +457,13 @@ fn checkpoint_is_an_event_that_the_next_brief_restores() {
 
 impl Hub {
     /// 빈칸이 든 값도 그대로 넘긴다.
-    fn call(&self, words: &[&str]) -> Result<Value, Value> {
+    pub(super) fn call(&self, words: &[&str]) -> Result<Value, Value> {
         let mut args = self.args("--json");
         args.extend(words.iter().map(|w| (*w).to_owned()));
         let parse = |s: String| serde_json::from_str(&s).unwrap();
         run_cli(&args).map(parse).map_err(parse)
     }
-    fn import(&self, export: &Value, verify: bool) -> Result<Value, Value> {
+    pub(super) fn import(&self, export: &Value, verify: bool) -> Result<Value, Value> {
         let file = self.0.path().join("linear.json");
         std::fs::write(&file, export.to_string()).unwrap();
         let mut words = vec!["import-linear", "--file", file.to_str().unwrap()];
@@ -471,7 +471,7 @@ impl Hub {
         self.call(&words)
     }
 }
-fn differences(refused: Result<Value, Value>) -> String {
+pub(super) fn differences(refused: Result<Value, Value>) -> String {
     let report = refused.unwrap_err()["report"].clone();
     assert_eq!(report["verifyOk"], false);
     report["mismatches"].to_string()

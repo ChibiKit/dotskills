@@ -72,12 +72,40 @@ impl HubStore {
 pub(super) fn latest(conn: &Connection, id: IssueId) -> HubResult<Option<Value>> {
     let sql = "SELECT * FROM events WHERE issue_id=?1 AND kind=?2 ORDER BY seq DESC LIMIT 1";
     let found = conn.query_row(sql, rusqlite::params![id, KIND], event_row).optional()?;
-    // `hub event --kind checkpoint` 로 손수 남긴 기록은 객체가 아닐 수 있다.
-    Ok(found.map(|event| match event.payload {
-        Value::Object(mut payload) => {
-            payload.insert("createdAt".into(), json!(event.created_at));
-            payload.into()
-        }
-        other => json!({ "note": event.summary, "payload": other, "createdAt": event.created_at }),
+    Ok(found.map(|event| {
+        let mut restored = match (Note::of(&event.payload), event.payload) {
+            (Note::Written, payload) => payload,
+            (Note::Blank, mut payload) => {
+                payload["note"] = json!(event.summary);
+                payload
+            }
+            (Note::Unreadable, payload) => json!({ "note": event.summary, "payload": payload }),
+        };
+        restored["createdAt"] = json!(event.created_at);
+        restored
     }))
+}
+
+/// 체크포인트의 메모. `hub event --kind checkpoint` 로 손수 남긴 기록은 메모 대신 이벤트의 글만 있을 수 있다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Note {
+    /// 적어 둔 메모. `hub checkpoint` 가 남긴 것이면 비어 있어도 비었다는 뜻이다.
+    Written,
+    /// 손수 남긴 객체에 메모가 없다. 이벤트의 글로 채운다.
+    Blank,
+    /// 객체가 아니거나 메모가 글이 아니다. 원본을 통째로 남긴다.
+    Unreadable,
+}
+
+impl Note {
+    fn of(payload: &Value) -> Self {
+        let Some(fields) = payload.as_object() else { return Self::Unreadable };
+        // 손으로는 적지 않는 지시의 해시가 명령이 남긴 기록을 가른다.
+        let by_command = fields.contains_key("briefHash");
+        match fields.get("note") {
+            Some(Value::String(note)) if by_command || !note.trim().is_empty() => Self::Written,
+            None | Some(Value::Null | Value::String(_)) => Self::Blank,
+            Some(Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => Self::Unreadable,
+        }
+    }
 }

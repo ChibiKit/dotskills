@@ -202,6 +202,33 @@ impl Brief {
         }
     }
 
+    /// 머리에 적힌 예산을 바꾼다.
+    fn set_budget(&mut self, budget: Budget) {
+        self.doc.insert("budget_mode".into(), json!(budget.mode()));
+        self.doc.insert("budget_tokens".into(), json!(budget.tokens()));
+        self.doc.insert("context_window".into(), json!(budget.window()));
+        self.doc.insert("budget_ratio".into(), json!(budget.ratio()));
+    }
+
+    /// 지금 남은 내용을 그대로 담는 가장 작은 예산. 예산이 커지면 그 숫자도 길어지므로 다시 적어 보고 잰다.
+    /// 숫자 하나에 글자가 하나씩 느는 만큼보다 예산이 빨리 늘어 반드시 멈추고, 그보다 큰 예산도 모두 통과한다.
+    #[must_use]
+    fn minimum(&self, budget: Budget) -> usize {
+        let mut tried = Self { doc: self.doc.clone(), hash: self.hash.clone(), format: self.format, estimate: self.estimate, dropped: Vec::new() };
+        let mut tokens = self.estimate;
+        loop {
+            let needed = budget.retries(tokens).map(|budget| {
+                tried.set_budget(budget);
+                tried.measure();
+                tried.estimate
+            });
+            match needed.max() {
+                Some(needed) if needed > tokens => tokens = needed,
+                _ => return tokens,
+            }
+        }
+    }
+
     /// 추정치 자신의 글자 수까지 들어가도록 값이 멈출 때까지 다시 잰다.
     fn measure(&mut self) {
         loop {
@@ -325,10 +352,6 @@ fn compile(conn: &Connection, id: IssueId, budget: Budget, strict: bool, format:
     doc.extend([
         ("brief_hash".into(), json!(hash)),
         ("authority".into(), json!(AUTHORITY)),
-        ("budget_mode".into(), json!(budget.mode())),
-        ("budget_tokens".into(), json!(budget.tokens())),
-        ("context_window".into(), json!(budget.window())),
-        ("budget_ratio".into(), json!(budget.ratio())),
         ("estimated_tokens".into(), json!(0)),
         ("truncated".into(), json!(false)),
         ("dropped_sections".into(), json!([])),
@@ -341,20 +364,26 @@ fn compile(conn: &Connection, id: IssueId, budget: Budget, strict: bool, format:
         doc.insert(CHECKPOINT.into(), checkpoint);
     }
     let mut brief = Brief { doc, hash, format, estimate: 0, dropped: Vec::new() };
+    brief.set_budget(budget);
     brief.measure();
     let Some(limit) = budget.tokens() else {
         EXTRAS.iter().for_each(|section| brief.drop_section(section));
         return Ok(brief);
     };
+    // 덜어 낸 목록도 자리를 차지하므로 다 덜어 낸 것이 언제나 가장 작지는 않다.
+    let mut minimum = usize::MAX;
     for section in EXTRAS.iter().chain(CONTEXT) {
         if brief.estimate <= limit {
             return Ok(brief);
+        }
+        if strict {
+            minimum = minimum.min(brief.minimum(budget));
         }
         brief.drop_section(section);
     }
     if brief.estimate > limit {
         if strict {
-            return Err(HubError::BudgetTooSmall { minimum_tokens: brief.estimate, brief_hash: brief.hash });
+            return Err(HubError::BudgetTooSmall { minimum_tokens: minimum.min(brief.minimum(budget)), brief_hash: brief.hash });
         }
         brief.doc.insert("truncated".into(), json!(true));
         brief.measure();
