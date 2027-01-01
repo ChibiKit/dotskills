@@ -1,5 +1,5 @@
 // Spec studio: list on the left, a typed block editor in the middle, linked issues on the right.
-import { label, number, tr, trn } from "./i18n.js";
+import { fold, label, number, tr, trn } from "./i18n.js";
 import { clashText, comparison, revisionNote } from "./messages.js";
 
 const KINDS = [
@@ -58,7 +58,7 @@ export function createSpecsView(root, ctx) {
   root.append(
     h("aside.sidebar", null,
       h("div.sidebar-head", null,
-        h("input.search", { type: "search", placeholder: tr("specs.search"), "aria-label": tr("specs.search"), oninput: (event) => { filter = event.target.value.toLowerCase(); renderList(); } }),
+        h("input.search", { type: "search", placeholder: tr("specs.search"), "aria-label": tr("specs.search"), oninput: (event) => { filter = fold(event.target.value); renderList(); } }),
         h("button.btn.btn-icon", { type: "button", "aria-label": tr("action.newSpec"), onclick: () => newSpec() }, "+")),
       listEl),
     h("div.editor-wrap", null, staleBar, editor),
@@ -67,7 +67,7 @@ export function createSpecsView(root, ctx) {
   /* ---------- List and loading ---------- */
 
   function renderList() {
-    const shown = specs.filter((spec) => `${spec.title} ${spec.id}`.toLowerCase().includes(filter));
+    const shown = specs.filter((spec) => fold(`${spec.title} ${spec.id}`).includes(filter));
     ctx.redraw(listEl, [shown, specs.length, detail?.spec.id], () => drawList(shown));
   }
 
@@ -655,7 +655,7 @@ export function createSpecsView(root, ctx) {
         revisions.length
           ? h("ol.revisions", null, revisions.map((revision) => h("li", { "data-version": revision.version },
             h("div.revision-head", null, h("strong", null, `v${revision.version}`), h("span", null, revision.author), ctx.timeEl(revision.createdAt)),
-            revision.note && h("p", null, revisionNote(revision.note, revision.version)),
+            revision.note && h("p", null, revisionNote(revision)),
             h("details", null, h("summary", null, tr("history.blocks")), renderSnapshot(revision.snapshot)))))
           : ctx.empty(tr("history.empty"), tr("history.emptyHint")),
       ],

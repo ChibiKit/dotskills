@@ -1,5 +1,5 @@
 // Artifacts: a filterable gallery on the left and an isolated preview on the right.
-import { label, number, tr } from "./i18n.js";
+import { fold, label, number, tr } from "./i18n.js";
 
 const VIEWPORTS = [
   { name: "desktop", width: 1280 },
@@ -96,7 +96,7 @@ export function createArtifactsView(root, ctx) {
   root.append(
     h("div.gallery-pane", null,
       h("div.gallery-bar", null,
-        h("input.search", { type: "search", placeholder: tr("artifacts.search"), "aria-label": tr("artifacts.search"), oninput: (event) => { search = event.target.value.toLowerCase(); renderGallery(); } }),
+        h("input.search", { type: "search", placeholder: tr("artifacts.search"), "aria-label": tr("artifacts.search"), oninput: (event) => { search = fold(event.target.value); renderGallery(); } }),
         h("button.btn.btn-primary", { type: "button", onclick: () => attempt(upload) }, tr("artifacts.upload")),
         h("div.segmented", { role: "group", "aria-label": tr("artifacts.type") }, typeButtons),
         h("div.gallery-selects", null, issueFilter, specFilter)),
@@ -131,7 +131,7 @@ export function createArtifactsView(root, ctx) {
     const shown = artifacts.filter((artifact) => (type === "all" || typeOf(artifact) === type)
       && (!issueFilter.value || artifact.issueId === issueFilter.value)
       && (!specFilter.value || artifact.specId === specFilter.value)
-      && artifact.title.toLowerCase().includes(search));
+      && fold(artifact.title).includes(search));
     ctx.redraw(gallery, [shown, artifacts.length, openId], () => drawGallery(shown));
   }
 

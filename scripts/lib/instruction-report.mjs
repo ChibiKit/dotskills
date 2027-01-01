@@ -73,16 +73,26 @@ export function describeReport({ hosts, findings }) {
   const advice = { auto: ({ savedBytes: saved }) => `정리 가능 ${change(saved)}`, select: ({ savedBytes: saved }) => `골라서 정리 ${change(saved)}`, manual: () => "수동 안내", blocked: () => "마커부터 고치기" };
   const lines = [row("호스트", "파일", "직접", "유효", "한도", "dotskills", "외부", "수동", "상태")];
   for (const host of hosts) {
-    lines.push(row(host.host, host.files.length, size(host.directBytes), size(host.effectiveBytes), host.limitBytes ? `${Math.round(host.directBytes / host.limitBytes * 100)}%` : "-",
+    lines.push(row(host.host, host.files.length, size(host.directBytes), size(host.effectiveBytes), host.limitBytes ? `${Math.round(host.effectiveBytes / host.limitBytes * 100)}%` : "-",
       `${host.blocks}/${BLOCKS.length}${host.repeated > 1 ? ` (x${host.repeated})` : ""}`, host.foreign, host.manual, host.status));
   }
   lines.push("", findings.length ? "추천 (아무것도 바꾸지 않았습니다)" : "고칠 것이 없습니다.");
   for (const finding of findings.slice(0, SHOWN)) {
-    lines.push(clip(`${pad(finding.id, 4)}${pad(finding.status, 5)}${pad(finding.hosts.join(","), 10)} ${pad(finding.message, 54)}  ${advice[finding.fix](finding)}`, WIDTH));
+    lines.push(clip(`${pad(finding.id, 4)}${pad(finding.status, 5)}${pad(`${pad(finding.hosts.join(","), 10)} ${finding.message}`, 65)}  ${advice[finding.fix](finding)}`, WIDTH));
   }
   const auto = findings.find((finding) => ["auto", "select"].includes(finding.fix)), rest = findings.length - SHOWN;
   if (findings.length) lines.push(`${rest > 0 ? `외 ${rest}건   ` : ""}자세히: --json${auto ? `   정리 미리 보기: dotskills instructions --only ${auto.id}` : ""}`);
   return lines;
+}
+
+/** 고치는 구간마다 한 줄. 여러 항목이 같은 구간을 고치면 ID 를 함께 적어, 줄의 합이 실제로 줄어드는 양과 같다. */
+function editRows(findings) {
+  const rows = new Map();
+  for (const finding of findings) for (const [segment, next] of finding.edits) rows.set(segment, { next, by: [...rows.get(segment)?.by ?? [], finding] });
+  return [...rows].map(([segment, { next, by }]) => {
+    const last = segment.line + segment.raw.replace(/\r?\n$/, "").split("\n").length - 1, join = (key) => by.map((finding) => finding[key]).join(",");
+    return `  ${pad(join("id"), 3)} ${next ? "교체" : "제거"}  L${segment.line}-${last}  ${change(byteLength(segment.raw) - byteLength(next))}  ${join("rule")}`;
+  });
 }
 
 /** 계획의 파일별 요약. */
@@ -92,10 +102,7 @@ export function describePlan(plan, { findings }, { home }) {
   if (!plan.files.length) return more.length ? more : ["정리할 수 있는 항목이 없습니다."];
   const lines = plan.files.flatMap(({ file, before, after, ids }) => [
     `${showPath(file, home)}  ${size(before.bytes.length)} → ${size(byteLength(after))} (${change(before.bytes.length - byteLength(after))})`,
-    ...findings.filter((finding) => ids.includes(finding.id)).flatMap((finding) => finding.edits.map(([segment, next]) => {
-      const last = segment.line + segment.raw.replace(/\r?\n$/, "").split("\n").length - 1;
-      return `  ${pad(finding.id, 4)}${next ? "교체" : "제거"}  L${segment.line}-${last}  ${change(byteLength(segment.raw) - byteLength(next))}  ${finding.rule}`;
-    })),
+    ...editRows(findings.filter((finding) => ids.includes(finding.id))),
   ]);
   return [...lines, ...more, "", `계획 해시: ${plan.hash}`];
 }

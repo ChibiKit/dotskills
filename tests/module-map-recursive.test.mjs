@@ -33,6 +33,22 @@ test("recursive reports all nested drift, legacy check stays root-only", t => {
   assert.match(check("--recursive").stdout, /missing link from root/);
 });
 
+test("without git, files are visited in code-unit order on every filesystem", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "map-order-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // NTFS 는 대소문자를 섞고, ext4 는 해시 순서로 준다. U+10000 은 UTF-16 으로 U+FFE6 보다 앞이다.
+  for (const dir of ["a", "B", "_c", "\u{10000}", "\uffe6"]) {
+    fs.mkdirSync(path.join(root, dir));
+    fs.writeFileSync(path.join(root, dir, "x.js"), "// X");
+    fs.writeFileSync(path.join(root, dir, "MODULE_MAP.md"), "### `.`\n- 파일: `x.js`");
+  }
+  fs.writeFileSync(path.join(root, "MODULE_MAP.md"), ["a", "B", "_c", "\u{10000}", "\uffe6"].map(dir => `[${dir}](${dir}/MODULE_MAP.md)`).join("\n"));
+  const result = spawnSync(process.execPath,
+    ["plugins/modular-build/scripts/module-map.mjs", "check", "--recursive", "--root", root], { encoding: "utf8" });
+  const order = [...result.stdout.matchAll(/^지도: (\S*?)[\\/]?MODULE_MAP\.md/gm)].map(found => found[1]);
+  assert.deepEqual(order, ["B", "", "_c", "a", "\u{10000}", "\uffe6"], result.stdout + result.stderr);
+});
+
 test("shared intent fixtures", async () => {
   const { intent } = await import("../plugins/modular-build/scripts/recursive.mjs");
   const cases = JSON.parse(fs.readFileSync(new URL("./map-intents.json", import.meta.url)));

@@ -422,6 +422,7 @@ export default {
   "error.already_resolved": "この矛盾はすでに解決済みです",
   "error.still_contradicts": "新しい文章もルールと矛盾しています",
   "error.STALE_BRIEF": "ブリーフが古くなっています",
+  "error.settings_changed": "別のウィンドウで設定が変更されました",
   "error.budget_too_small": "トークン予算が小さすぎます",
   "error.verify_failed": "検証に失敗しました",
   "error.invalid_path": "パスが正しくありません",
@@ -467,6 +468,7 @@ export default {
   "guardrails.file": "保存先: {path}",
   "guardrails.save": "ガードレールを保存",
   "guardrails.saved": "ガードレールを保存しました",
+  "guardrails.merged": "編集中に別のウィンドウで設定が変更されました。編集内容を新しい設定に加えたので、確認してからもう一度保存してください",
   "guardrailsMode.off": "オフ",
   "guardrailsMode.rust-only": "Rust のみ",
   "guardrailsMode.auto": "自動(既定)",
@@ -476,4 +478,7 @@ export default {
   "guardrailsHint.auto": "「Rust のみ」と同じです。Python の実行もブロックする場合は、プロジェクトファイルのないフォルダーでの実行も対象になります。",
   "guardrailsHint.always": "Python プロジェクトを含め、どこでもブロックします。",
   "errorDetail.guardrails_unreadable": "{path} は正しい JSON ではありません。修正するまで、フックはすべての場所で Python をブロックします。ファイルを修正または削除してから、もう一度お試しください",
+  "errorDetail.guardrails_too_many_paths": "保存できるパスは {maxPaths} 件までですが、{count} 件になります。不要なパスを先に削除してください",
+  "errorDetail.guardrails_path_too_long": "パスは {maxChars} 文字までですが、このパスは {count} 文字です",
+  "errorDetail.guardrails_path_control": "パスに改行やタブなどの制御文字は使えません",
 };

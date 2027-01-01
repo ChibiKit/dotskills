@@ -1,5 +1,5 @@
 //! 비슷한 명세 찾기, 규칙 충돌 판정, 명세 개정과 승인. 모두 오프라인이고 같은 입력에 같은 답을 낸다.
-use super::lexicon::{related, words, Lexicon, Statement};
+use super::lexicon::{related, title_phrase, words, Lexicon, Statement};
 use super::settings::Settings;
 use super::sql::*;
 use super::store::*;
@@ -153,7 +153,7 @@ impl HubStore {
             for draft in &new.nodes {
                 add_draft(tx, spec.id, draft, &new.created_by)?;
             }
-            snapshot(tx, &spec, &new.created_by, "proposed")?;
+            snapshot(tx, &spec, &new.created_by, Note::Text("proposed"))?;
             let action = if clashes { ProposeAction::ConflictDetected } else { ProposeAction::Created };
             let payload = json!({ "action": action });
             log(tx, None, Some(spec.id), &new.created_by, "spec.proposed", &spec.title, payload)?;
@@ -198,7 +198,7 @@ impl HubStore {
             if edited && spec.status == SpecStatus::Approved && !open.is_empty() {
                 spec.status = SpecStatus::Review;
             }
-            save_version(tx, &mut spec, &patch.author, &patch.note)?;
+            save_version(tx, &mut spec, &patch.author, Note::Text(&patch.note))?;
             let kind = if approving { "spec.approved" } else { "spec.updated" };
             let payload = json!({ "version": spec.version, "status": spec.status });
             log(tx, None, Some(id), &patch.author, kind, &spec.title, payload)?;
@@ -284,7 +284,7 @@ pub(super) fn revise(tx: &Connection, id: SpecId, change: &ReviseSpec) -> HubRes
     if spec.status == SpecStatus::Approved && !open_rule_conflicts(tx, id)?.is_empty() {
         spec.status = SpecStatus::Review;
     }
-    let revision = save_version(tx, &mut spec, &change.author, &change.note)?;
+    let revision = save_version(tx, &mut spec, &change.author, Note::Text(&change.note))?;
     let payload = json!({ "version": spec.version, "note": change.note });
     log(tx, None, Some(id), &change.author, "spec.revised", &spec.title, payload)?;
     Ok(ReviseSpecResult { spec, revision, conflicts })
@@ -331,7 +331,7 @@ pub(super) enum Bump {
 
 /// 노드를 하나씩 고쳐도 개정과 같은 길을 지난다. 규칙 충돌을 다시 찾고, `bump` 에 따라 새 판으로 남긴다.
 /// 충돌이 생기면 승인을 거두므로 에이전트는 앞서 승인된 판을 계속 본다.
-pub(super) fn node_edited(tx: &Connection, node: &Node, agent: &str, change: &str, bump: Bump) -> HubResult<()> {
+pub(super) fn node_edited(tx: &Connection, node: &Node, agent: &str, change: NodeChange, bump: Bump) -> HubResult<()> {
     let Some(id) = node.spec_id else { return Ok(()) };
     let mut spec = spec(tx, id)?;
     detect_conflicts(tx, &spec, agent)?;
@@ -340,7 +340,7 @@ pub(super) fn node_edited(tx: &Connection, node: &Node, agent: &str, change: &st
         spec.status = SpecStatus::Review;
     }
     if approved || bump == Bump::Always {
-        save_version(tx, &mut spec, agent, &format!("{} {change}", node.id))?;
+        save_version(tx, &mut spec, agent, Note::Node(NodeEdited { node_id: node.id, change }))?;
     }
     Ok(())
 }
@@ -370,7 +370,7 @@ fn save_text(tx: &Connection, spec: &Spec) -> HubResult<()> {
     Ok(())
 }
 
-fn save_version(tx: &Connection, spec: &mut Spec, author: &str, note: &str) -> HubResult<SpecRevision> {
+fn save_version(tx: &Connection, spec: &mut Spec, author: &str, note: Note<'_>) -> HubResult<SpecRevision> {
     spec.version += 1;
     spec.updated_at = timestamp(None)?;
     tx.execute(
@@ -521,33 +521,39 @@ fn same_text(a: &str, b: &str) -> bool {
     if one.is_empty() && other.is_empty() { a.trim() == b.trim() } else { one == other }
 }
 
-/// 제목과 본문이 모두 같은 명세. 핵심어가 하나도 없어 색인으로 찾을 수 없는 글도 잡는다.
-fn identical(conn: &Connection, title: &str, north_star: &str) -> HubResult<Vec<SpecId>> {
-    let specs = all(conn, "SELECT * FROM specs WHERE status<>'archived' ORDER BY rowid", [], spec_row)?;
-    Ok(specs.into_iter().filter(|s| same_text(&s.title, title) && same_text(&s.north_star, north_star)).map(|s| s.id).collect())
-}
-
-/// 글이 똑같은 명세와, 검색이 고른 후보 가운데 핵심어가 실제로 겹치는 명세.
+/// 글이나 제목이 같은 명세, 검색이 고른 명세, 나머지 명세 순으로 견주어 말이 실제로 겹치는 것.
+///
+/// 색인은 순위에만 쓴다. 질의보다 짧은 기존 제목(`모바일결제` 안의 `결제`), 나누면 사라지는 말(`お知らせ`), 분해형(NFD)으로 저장한 글은 색인으로 찾지 못하므로
+/// 나머지 명세도 모두 견준다. 그래서 이미 있는 파일의 색인을 다시 만들지 않아도 된다.
+/// shortcut: 명세의 수만큼 견준다. 수천 건에서 제안이 느려지면 정규화한 글과 짧은 낱말의 색인을 스키마 3 으로 더한다.
 fn similar(conn: &Connection, title: &str, north_star: &str) -> HubResult<Vec<SimilarSpec>> {
     let limits = Settings::of(conn);
     let lexicon = Lexicon::new(&limits);
     let wanted = lexicon.keywords(&format!("{title} {north_star}"));
-    let same = identical(conn, title, north_star)?;
-    let mut order = same.clone();
-    if !wanted.is_empty() {
-        let found = candidates(conn, &wanted, &lexicon.cjk_runs(&format!("{title} {north_star}")))?;
-        order.extend(found.into_iter().filter(|id| !same.contains(id)));
-    }
+    let mut left: Vec<Spec> = all(conn, "SELECT * FROM specs WHERE status<>'archived' ORDER BY rowid", [], spec_row)?;
+    let ranked = if wanted.is_empty() { Vec::new() } else { candidates(conn, &wanted, &lexicon.cjk_runs(&format!("{title} {north_star}")))? };
+    let place = |spec: &Spec| match (same_text(&spec.title, title), same_text(&spec.north_star, north_star)) {
+        (true, true) => (0, 0),
+        (true, false) => (1, 0),
+        (false, _) => ranked.iter().position(|id| *id == spec.id).map_or((3, 0), |at| (2, at)),
+    };
+    // 안정 정렬이라 자리가 같으면 만든 순이다.
+    left.sort_by_cached_key(place);
     let mut out = Vec::new();
-    for id in order {
-        let found = spec(conn, id)?;
+    for found in left {
+        let id = found.id;
         let have = lexicon.keywords(&format!("{} {}", found.title, found.north_star));
-        let same_title = same.contains(&id) || words(&found.title) == words(title);
-        let Some(score) = lexicon.similarity(&wanted, &have).or(same_title.then_some(1.0)) else { continue };
+        let phrase = title_phrase(title, &found.title);
+        // 핵심어가 없는 글은 제목만 같아서는 중복이 아니다.
+        let same_title = (same_text(&found.title, title) && (!wanted.is_empty() || same_text(&found.north_star, north_star))).then_some(1.0);
+        let Some(score) = lexicon.similarity(&wanted, &have).or(same_title).or(phrase.as_ref().map(|(_, share)| *share)) else { continue };
         let pick = |from: &BTreeSet<String>, other: &BTreeSet<String>, both: bool| -> Vec<String> {
             from.iter().filter(|w| other.iter().any(|o| related(w, o)) == both).cloned().collect()
         };
-        let (shared, only_proposed, only_existing) = (pick(&wanted, &have, true), pick(&wanted, &have, false), pick(&have, &wanted, false));
+        let (mut shared, only_proposed, only_existing) = (pick(&wanted, &have, true), pick(&wanted, &have, false), pick(&have, &wanted, false));
+        if let Some((phrase, _)) = phrase.filter(|_| shared.is_empty()) {
+            shared.push(phrase);
+        }
         let text = |words: &[String]| if words.is_empty() { "-".to_owned() } else { words.join(", ") };
         let diff_summary = format!(
             "shared: {}; only in proposal: {}; only in {id}: {}",

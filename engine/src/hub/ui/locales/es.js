@@ -422,6 +422,7 @@ export default {
   "error.already_resolved": "Este conflicto ya está resuelto",
   "error.still_contradicts": "El nuevo texto sigue incumpliendo la regla",
   "error.STALE_BRIEF": "El resumen está desactualizado",
+  "error.settings_changed": "La configuración cambió en otra ventana",
   "error.budget_too_small": "El presupuesto de tokens es demasiado pequeño",
   "error.verify_failed": "La verificación falló",
   "error.invalid_path": "La ruta no es válida",
@@ -467,6 +468,7 @@ export default {
   "guardrails.file": "Guardado en {path}",
   "guardrails.save": "Guardar protecciones",
   "guardrails.saved": "Protecciones guardadas",
+  "guardrails.merged": "La configuración cambió en otra ventana mientras la editabas. Tus cambios se añadieron a la nueva configuración. Revísalos y guarda de nuevo",
   "guardrailsMode.off": "Desactivado",
   "guardrailsMode.rust-only": "Solo Rust",
   "guardrailsMode.auto": "Automático (predeterminado)",
@@ -476,4 +478,7 @@ export default {
   "guardrailsHint.auto": "Igual que Solo Rust. Si también se bloquea la ejecución de Python, incluye las carpetas sin archivo de proyecto.",
   "guardrailsHint.always": "Bloquea en todas partes, incluidos los proyectos de Python.",
   "errorDetail.guardrails_unreadable": "{path} no es un JSON válido. Hasta que se corrija, el hook bloquea Python en todas partes. Corrige o elimina el archivo y vuelve a intentarlo",
+  "errorDetail.guardrails_too_many_paths": "Se pueden guardar {maxPaths} rutas como máximo y habría {count}. Elimina antes las que ya no necesites",
+  "errorDetail.guardrails_path_too_long": "Una ruta puede tener {maxChars} caracteres como máximo y esta tiene {count}",
+  "errorDetail.guardrails_path_control": "Una ruta no puede contener saltos de línea, tabulaciones ni otros caracteres de control",
 };

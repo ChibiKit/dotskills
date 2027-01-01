@@ -14,7 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { writesGuardrails } from "./guardrails-command.mjs";
+import { withoutQuotedText, writesGuardrails } from "./guardrails-command.mjs";
 import { changesPolicyEnv, isPolicyTarget, nativePath, patchTargets, resolveTarget, shellTargets } from "./policy-targets.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -174,7 +174,15 @@ export function detectShellPythonViolation(command) {
   for (const { file, remove } of shellTargets(cmd, process.cwd())) {
     if (!remove && isPythonSourcePath(file)) return { kind: "shell-write", target: file };
   }
-  return inlinePython(cmd);
+  return firstHit(withoutQuotedText(cmd), inlinePython);
+}
+
+function firstHit(texts, find) {
+  for (const text of texts) {
+    const hit = find(text);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 function inlinePython(cmd) {
@@ -324,6 +332,16 @@ function shellCwd(command, cwd, dotHome) {
   }
 }
 
+/** 셸 도구가 실제로 시작하는 폴더. 도구마다 이름이 다른 작업 폴더 입력이 있으면 세션 폴더를 기준으로 푼다. */
+export function toolCwd(payload) {
+  const session = nativePath(typeof payload.cwd === "string" && payload.cwd.trim()
+    ? payload.cwd
+    : (payload.location?.directory || process.cwd()));
+  const input = payload.toolCall?.args ?? payload.tool_input ?? payload.input;
+  const own = [input?.workdir, input?.Cwd, input?.cwd].find(dir => typeof dir === "string" && dir.trim());
+  return own ? path.resolve(session, nativePath(own.trim())) : session;
+}
+
 /**
  * 도구 호출(Claude/Codex snake_case, Antigravity toolCall camelCase, OpenCode)을 검사한다.
  * @returns {{ deny: boolean, reason?: string }}
@@ -374,15 +392,16 @@ export function checkPythonPolicy(payload, opts = {}) {
     const cmd = String(input.command ?? input.cmd ?? input.CommandLine ?? "");
     if (changesPolicyEnv(cmd)) return protectedReason("훅 환경변수 변경 금지");
     if (writesGuardrails(input.command ?? input.cmd ?? input.CommandLine, toolLower)) return protectedReason("허브를 통한 py-allow.json 변경 금지");
-    const cwd = shellCwd(cmd, sessionCwd, dotHome);
+    const cwd = shellCwd(cmd, toolCwd(payload), dotHome);
     const blocked = checkTargets(shellTargets(cmd, cwd), cwd);
     if (blocked) return blocked;
-    const hit = inlinePython(cmd);
+    const texts = withoutQuotedText(cmd, toolLower);
+    const hit = firstHit(texts, inlinePython);
     if (hit && shouldEnforcePyGuard(cwd, cfg) && !isPathAllowed(cwd, cfg.allowPaths, sessionCwd)) {
       return { deny: true, reason: buildPyBanReason(hit.target, hit.kind) };
     }
     if (cfg.blockPythonExec) {
-      const execHit = detectPythonExecution(cmd, { cwd, allowPaths: cfg.allowPaths, allowModules: cfg.allowModules, blocks: dir => shouldBlockExec(dir, cfg) });
+      const execHit = firstHit(texts, text => detectPythonExecution(text, { cwd, allowPaths: cfg.allowPaths, allowModules: cfg.allowModules, blocks: dir => shouldBlockExec(dir, cfg) }));
       if (execHit) {
         return { deny: true, reason: buildPyBanReason(execHit.target, execHit.kind) };
       }

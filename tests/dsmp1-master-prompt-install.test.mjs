@@ -7,7 +7,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -18,21 +17,20 @@ import {
   removeCommonBlocks,
   removeHeadingSection,
 } from "../scripts/lib/master-prompt-install.mjs";
+import { BLOCKS } from "../scripts/lib/host-instructions.mjs";
+import { createTempDir } from "../scripts/lib/tmp-cleanup.mjs";
 import { findHardcoding } from "../plugins/verify-harness/scripts/hardcode-check.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const TMP = process.env.DOTSKILLS_TEST_TMP || os.tmpdir();
 const SKILL_SRC = path.join(ROOT, "skills", "master-prompt", "SKILL.md");
 const PROTOCOL = path.join(ROOT, "skills", "master-prompt", "references", "protocol.md");
 const BEGIN = "<!-- BEGIN dotskills-master-principles -->";
 const END = "<!-- END dotskills-master-principles -->";
 
-const freshHome = name => {
-  const home = path.join(TMP, `mp-home-${name}-${process.pid}`);
-  fs.rmSync(home, { recursive: true, force: true });
-  fs.mkdirSync(home, { recursive: true });
-  return home;
-};
+/** 시험이 끝나면 지워지는 빈 홈. */
+const freshHome = name => createTempDir(`mp-home-${name}-`);
+/** 지금 배포하는 블록의 본문에서 제목을 뺀 것. */
+const shipped = id => BLOCKS.find(block => block.id === id).body("claude").split("\n").slice(1).join("\n");
 
 // 1층 글로벌 지시문 파일(임시 HOME 기준).
 const globalFiles = home => ({
@@ -240,12 +238,10 @@ test("기억 블록 작성자 이름이 호스트별로 치환된다", () => {
 test("흡수: 손 복붙 비마커 섹션이 있으면 마커 블록으로 흡수돼 중복이 안 생긴다", () => {
   const legacy = [
     "# 하드코딩 금지 상시 규칙 (최상위 — 예외 없음)",
-    "",
-    "- 옛 손 복붙 내용",
+    shipped("dotskills-security"),
     "",
     "# 기억·업무일지 공통 규칙 (Claude Code · Codex · Antigravity · OpenCode)",
-    "",
-    "- 옛 손 복붙 기억 내용",
+    shipped("dotskills-memory"),
     "",
     "# 사용자 고유 섹션",
     "",
@@ -255,7 +251,7 @@ test("흡수: 손 복붙 비마커 섹션이 있으면 마커 블록으로 흡�
   const out = upsertCommonBlocks(upsertPrinciplesBlock(legacy), "claude");
   assert.doesNotMatch(out, /# 하드코딩 금지 상시 규칙/, "옛 하드코딩 헤딩이 남았다");
   assert.doesNotMatch(out, /# 기억·업무일지 공통 규칙/, "옛 기억 헤딩이 남았다");
-  assert.doesNotMatch(out, /옛 손 복붙/, "옛 본문이 남았다");
+  assert.equal(out.split("YYYY-MM-DD.md").length, 2, "옛 본문이 남았다");
   assert.ok(out.includes(SEC_BEGIN) && out.includes(MEM_BEGIN), "마커 블록이 없다");
   assert.match(out, /# 사용자 고유 섹션[\s\S]*보존되어야 한다/, "사용자 고유 섹션이 사라졌다");
 });
@@ -370,7 +366,6 @@ test("removeHeadingSection: 하위 헤딩(## )은 다음 섹션으로 보고 삼
 test("한국어 '출력 상시 규칙'(상세 humanize 지침)·codemap 은 흡수하지 않고 보존한다", () => {
   const codex = [
     "# 한국어 답변 상시 규칙 (무조건 적용 — 예외 없음)",
-    "짧은 중복 규칙",
     "## codemap 탐색 원칙",
     "codemap 먼저 쓴다",
     "# 한국어 출력 상시 규칙 (무조건 적용 — 예외 없음)",
@@ -396,9 +391,8 @@ test("F1-upsert: END 가 빠진 블록 뒤에 온전한 블록이 있으면 사�
 test("F1-remove: removeCommonBlocks 도 같은 모양을 거절한다", () => {
   const text = `${SEC_BEGIN}\n옛 본문\n${USER}${SEC_BEGIN}\n본문\n${SEC_END}\n`;
   assert.throws(() => removeCommonBlocks(text), broken("unclosed-begin", 1));
-  // 남의 블록만 손상됐으면 우리 블록은 안전하게 뺄 수 있다.
-  const other = `${USER}<!-- END other -->\n`;
-  assert.equal(removeCommonBlocks(`${SEC_BEGIN}\n본문\n${SEC_END}\n\n${other}`), other);
+  // 남의 블록이 손상됐을 때도 우리 블록이 그 안의 예시인지 알 수 없으므로 넣을 때와 똑같이 멈춘다.
+  assert.throws(() => removeCommonBlocks(`${SEC_BEGIN}\n본문\n${SEC_END}\n\n${USER}<!-- END other -->\n`), broken("unmatched-end", 7));
 });
 
 test("F1-principles: upsertPrinciplesBlock 도 같은 모양을 거절한다", () => {

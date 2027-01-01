@@ -4,7 +4,7 @@
  *   node cli-guard.mjs <keep|remove> <실행 파일> [인자…]     표준 입출력은 CLI 가 그대로 쓰고, jev 와는 IPC 로 잇는다
  *
  * jev 가 직접 끝내면 호출자가 그동안 함께 기다린다(윈도우의 taskkill 은 몇 초씩 걸린다). 기다리지 않고 나가면 윈도우가 CLI 만 먼저 끝내서 그 자식을 찾을 수 없다.
- * IPC: "stop" 이면 끝내기 시작한다. 연결이 끊기면 jev 가 작업 폴더까지 다 쓴 것이다. remove 면 그때까지 남아 작업 폴더를 지우고, keep 이면 CLI 를 끝낸 즉시 나간다.
+ * IPC: "stop" 이면 끝내기 시작하고, CLI 를 끝냈으면 "ended" 로 알린다. 연결이 끊기면 jev 가 작업 폴더까지 다 쓴 것이다. remove 면 그때까지 남아 작업 폴더를 지우고, keep 이면 CLI 를 끝낸 즉시 나간다.
  */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -60,6 +60,7 @@ async function stop() {
   await Promise.race([exited, sleep(1000)]);
   // keep 이면 더 할 일이 없다. 오래 사는 호출자는 연결을 끊지 않으므로 기다리면 그동안 계속 남는다.
   if (cwdMode === "remove") {
+    if (process.connected) process.send("ended", () => {}); // jev 는 이것을 보고 같은 폴더에서 세션 정리를 시작한다
     await released;
     try { fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 5 }); } catch { /* 임시 폴더라 정리기가 나중에 지운다 */ }
   }

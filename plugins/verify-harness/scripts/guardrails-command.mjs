@@ -52,32 +52,38 @@ const unquote = word => word.replace(/["']/g, "");
 /** 경로·확장자·대입(`X=`, `alias.x=!`)을 뗀 실행 파일 이름. */
 const programName = word => unquote(word).replace(/^`|`$/g, "").replace(/^[\s\S]*[\\/=!]/, "").replace(/\.(?:exe|cmd)$/i, "");
 
-/** 명령 하나. `quiet` 는 인자를 글로만 다루는 명령, `runs` 는 받은 글을 실행하는 명령이다. */
+/** 검색 명령이 인자로 받은 프로그램을 실행하는 옵션(`rg --pre`, `git grep -O`). */
+const LAUNCHES = /^(?:--pre(?:=|$)|-O|--open-files-in-pager)/;
+
+/** 명령 하나. `quiet` 는 인자를 글로만 다루는 명령이고 그 글은 `textAt` 번째 낱말부터다. `runs` 는 받은 글을 실행하는 명령이다. */
 function describe(words) {
   const start = words.findIndex(word => !/^\w+=/.test(word));
   const names = words.map((word, at) => at !== start && /\s/.test(word) ? "" : programName(word));
   let quiet = QUIET.test(names[start] ?? "");
+  let textAt = start;
   if (/^git$/i.test(names[start] ?? "")) {
     const sub = words.findIndex((word, at) => at > start && !word.startsWith("-") && !/^-[cC]$/.test(words[at - 1]));
     quiet = sub > 0 && QUIET_GIT.test(words[sub]) && !CLIENT.test(words.slice(start, sub).join(" "));
+    textAt = sub;
   }
   const at = names.findIndex(name => INTERPRETER.test(name));
   const rest = at < 0 ? [] : words.slice(at + 1).map(unquote);
   const input = rest.findIndex(word => word.startsWith("<")); // 뒤는 표준 입력이다
   const runs = names.some(name => SHELL.test(name) || /^git$/i.test(name))
     || at >= 0 && (rest.some(word => INLINE.test(word)) || rest.slice(0, input < 0 ? undefined : input).every(word => word.startsWith("-")));
-  return { words, text: words.join(" "), quiet, runs: runs && !quiet, client: !quiet && names.some(name => CLIENT_NAME.test(name)) };
+  return { words, text: words.join(" "), quiet, textAt, runs: runs && !quiet, client: !quiet && names.some(name => CLIENT_NAME.test(name)) };
 }
 
 function parse(command, { lexer }) {
   const pipelines = [[[]]];
-  for (const [, end, next, word, stray] of command.matchAll(lexer)) {
+  for (const { index, 1: end, 2: next, 3: word, 4: stray } of command.matchAll(lexer)) {
     if (stray) return null;
     if (end) pipelines.push([[]]);
     else if (next) pipelines.at(-1).push([]);
-    else if (word) pipelines.at(-1).at(-1).push(word);
+    else if (word) pipelines.at(-1).at(-1).push({ word, index });
   }
-  return pipelines.map(pipeline => pipeline.filter(words => words.length).map(describe));
+  return pipelines.map(pipeline => pipeline.filter(tokens => tokens.length)
+    .map(tokens => ({ ...describe(tokens.map(({ word }) => word)), starts: tokens.map(({ index }) => index) })));
 }
 
 /** `> 파일` 로 쓴 글을 같은 명령의 다른 곳에서 쓰는지. */
@@ -86,6 +92,32 @@ function reused({ words }, others) {
   if (at < 0) return false;
   const file = unquote(words[at].replace(/^\d?>>?/, "") || words[at + 1] || "").split(/[\\/]/).pop();
   return Boolean(file) && !/^(?:null|nul|\$null)$/i.test(file) && others.some(other => other.text.includes(file));
+}
+
+/** 글로만 다루는 명령이어도 그 글이 실행하는 명령으로 넘어가는지. */
+const feeds = (one, pipeline, all) => pipeline.some(other => other.runs || other.client) || reused(one, all.filter(other => other !== one && !other.quiet));
+
+/**
+ * 명령에서 글로만 쓰이는 인자(검색어·커밋 글·출력할 글)를 같은 길이의 빈칸으로 지운다. 구문을 읽지 못하면 그대로 둔다.
+ * 셸을 모르면 두 문법으로 읽은 결과를 모두 준다.
+ */
+export function withoutQuotedText(command, tool) {
+  const code = dropMessages(command);
+  return shellsOf(tool).map(shell => {
+    const pipelines = parse(code, shell);
+    if (!pipelines) return code;
+    const all = pipelines.flat();
+    let out = code;
+    for (const pipeline of pipelines) {
+      for (const one of pipeline) {
+        if (!one.quiet || one.words.some(word => shell.expands(word) || LAUNCHES.test(unquote(word)))) continue;
+        if (feeds(one, pipeline, all) || pipeline.some(other => other.words.some(word => /^(?:xargs|parallel)$/i.test(programName(word))))) continue;
+        const from = one.starts[one.textAt], to = one.starts.at(-1) + one.words.at(-1).length;
+        out = out.slice(0, from) + " ".repeat(to - from) + out.slice(to);
+      }
+    }
+    return out;
+  });
 }
 
 function callsApi(command, shell) {
@@ -97,7 +129,7 @@ function callsApi(command, shell) {
   for (const pipeline of pipelines) {
     for (const one of pipeline) {
       // 글로만 다루는 명령도 그 글이 실행하는 명령으로 넘어가거나, 글 안에서 명령을 실행하면 빼지 않는다.
-      const fed = one.quiet && (pipeline.some(other => other.runs || other.client) || reused(one, all.filter(other => other !== one && !other.quiet)));
+      const fed = one.quiet && feeds(one, pipeline, all);
       const expanded = one.words.filter(shell.expands);
       if (one.quiet && !fed && !expanded.length) continue;
       if (one.runs && one.text.includes("<<") && CLIENT.test(command)) return true; // 본문을 코드로 받는다
@@ -109,11 +141,12 @@ function callsApi(command, shell) {
   return live && targets(text);
 }
 
+const shellsOf = tool => tool === "bash" ? [BASH] : tool === "powershell" ? [POWERSHELL] : [BASH, POWERSHELL];
+
 /** `tool` 로 셸을 안다. 모르는 도구면 두 문법 가운데 하나라도 걸리면 막는다. */
 export function writesGuardrails(input, tool) {
   const command = Array.isArray(input) ? input.map(word => /[\s"';&|]/.test(word) ? `'${String(word).replaceAll("'", "")}'` : word).join(" ") : String(input ?? "");
   if (!targets(command)) return false;
   const code = dropMessages(command);
-  const shells = tool === "bash" ? [BASH] : tool === "powershell" ? [POWERSHELL] : [BASH, POWERSHELL];
-  return shells.some(shell => callsApi(code, shell));
+  return shellsOf(tool).some(shell => callsApi(code, shell));
 }

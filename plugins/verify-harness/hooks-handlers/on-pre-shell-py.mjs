@@ -31,13 +31,13 @@ export async function handle(inp) {
   const isAgy = Boolean(inp.toolCall && typeof inp.toolCall === "object");
   if (!SHELLS.includes(String(isAgy ? inp.toolCall.name : (inp.tool_name ?? inp.tool ?? "")).trim().toLowerCase())) return null;
 
-  const { checkPythonPolicy } = await import("../scripts/py-guard.mjs");
+  const { checkPythonPolicy, toolCwd } = await import("../scripts/py-guard.mjs");
   let res = checkPythonPolicy(inp);
   const args = inp.toolCall?.args ?? inp.tool_input ?? inp.input;
   const write = literalWrite(args?.command ?? args?.cmd ?? args?.CommandLine);
   if (!res?.deny && write) {
     const [file_path, content] = write;
-    res = checkPythonPolicy({ cwd: inp.cwd, location: inp.location, tool_name: "Write", tool_input: { file_path } });
+    res = checkPythonPolicy({ cwd: toolCwd(inp), tool_name: "Write", tool_input: { file_path } });
     if (!res?.deny) {
       const { findHardcoding } = await import("../scripts/hardcode-check.mjs");
       const hits = findHardcoding(file_path, content);

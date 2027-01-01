@@ -95,7 +95,7 @@ main:focus, .drawer:focus { outline: none; }
 .btn-quiet { height: 26px; padding: 0 8px; border-color: transparent; background: transparent; color: var(--ink-2); }
 .btn-icon.btn-quiet { width: 28px; height: 28px; padding: 0; }
 
-.segmented { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--sunken); }
+.segmented { display: inline-flex; flex-wrap: wrap; max-width: 100%; padding: 2px; border-radius: 8px; background: var(--sunken); }
 .segmented button { height: 28px; padding: 0 10px; border: 0; border-radius: var(--r); background: transparent; color: var(--ink-2); white-space: nowrap; cursor: pointer; }
 .segmented button:hover:not(:disabled) { color: var(--ink); }
 .segmented button:disabled { opacity: 0.55; cursor: not-allowed; }
@@ -337,7 +337,6 @@ summary { padding: 10px 0; font-weight: 550; cursor: pointer; }
 .preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .preview-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .preview-head h2 { flex: 1; min-width: 160px; font-size: 15px; overflow-wrap: anywhere; }
-.preview-head .segmented { flex-wrap: wrap; max-width: 100%; }
 .preview-body { flex: 1; min-height: 0; margin: 16px; overflow: auto; }
 .preview-body[data-type="page"] { overflow: hidden; }
 .preview-body[data-type="image"] { display: grid; place-items: center; }
@@ -417,7 +416,7 @@ kbd { padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 5px
   body { overflow: visible; }
   .topbar { gap: 8px 16px; padding: 8px 12px; }
   .topbar-actions { flex-wrap: wrap; margin-left: 0; padding: 0; }
-  .tabs { order: 3; width: 100%; }
+  .tabs { flex-wrap: wrap; order: 3; width: 100%; }
   .tab { min-height: 0; padding-bottom: 6px; }
   .view, #view-specs, #view-board, #view-artifacts { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; }
   #view-specs .rail { grid-column: auto; max-height: none; border-left: 0; }

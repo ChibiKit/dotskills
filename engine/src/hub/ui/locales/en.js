@@ -422,6 +422,7 @@ export default {
   "error.already_resolved": "This conflict is already resolved",
   "error.still_contradicts": "The new text still breaks the rule",
   "error.STALE_BRIEF": "The brief is out of date",
+  "error.settings_changed": "The settings changed in another window",
   "error.budget_too_small": "The token budget is too small",
   "error.verify_failed": "Verification failed",
   "error.invalid_path": "The path is not valid",
@@ -467,6 +468,7 @@ export default {
   "guardrails.file": "Stored in {path}",
   "guardrails.save": "Save guardrails",
   "guardrails.saved": "Guardrails saved",
+  "guardrails.merged": "These settings changed in another window while you were editing. Your edits were added to the new settings. Check them, then save again",
   "guardrailsMode.off": "Off",
   "guardrailsMode.rust-only": "Rust only",
   "guardrailsMode.auto": "Auto (default)",
@@ -476,4 +478,7 @@ export default {
   "guardrailsHint.auto": "Same as Rust only. If running Python is blocked too, that also covers folders with no project file.",
   "guardrailsHint.always": "Block everywhere, including Python projects.",
   "errorDetail.guardrails_unreadable": "{path} is not valid JSON. Until it is fixed, the hook blocks Python everywhere. Fix or delete the file, then try again",
+  "errorDetail.guardrails_too_many_paths": "At most {maxPaths} paths can be saved, and this would make {count}. Remove paths you no longer need first",
+  "errorDetail.guardrails_path_too_long": "A path can have at most {maxChars} characters, and this one has {count}",
+  "errorDetail.guardrails_path_control": "A path cannot contain line breaks, tabs or other control characters",
 };

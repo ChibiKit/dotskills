@@ -230,7 +230,7 @@ test("링크를 따라가 계정별 사본에 닿는 파일은 계획에 들지 
   assert.equal(buildPlan(state).hash, null);
   // Orca 가 관리하는 폴더는 CODEX_HOME 으로 가리키지 않아도 막는다.
   const managed = at("AppData", "Roaming", "orca", "codex-accounts", "one", "home");
-  fs.rmdirSync(at(".codex")); fs.mkdirSync(path.dirname(managed), { recursive: true }); fs.renameSync(account, managed);
+  fs.unlinkSync(at(".codex")); fs.mkdirSync(path.dirname(managed), { recursive: true }); fs.renameSync(account, managed);
   fs.symlinkSync(managed, at(".codex"), "junction");
   assert.ok(inspectInstructions({ home, env: box.env }).findings.every((item) => item.fix === "manual"));
 }));
@@ -320,7 +320,8 @@ test("제거는 두 호스트가 함께 쓰는 파일을 한 번만 고치고, �
 
 test("CLI 를 따로 실행하는 사이 링크가 내용이 같은 다른 파일을 가리키면 적용도 복원도 하지 않는다", () => sandbox((box) => {
   const { at, dot, home, tryCli } = box, { file, codex, id, hash } = planned(box);
-  const point = (name) => { fs.rmdirSync(at(".codex")); fs.symlinkSync(at(name), at(".codex"), "junction"); };
+  // 폴더가 아니라 링크를 지운다. rmdir 은 윈도우의 정션만 지운다.
+  const point = (name) => { fs.unlinkSync(at(".codex")); fs.symlinkSync(at(name), at(".codex"), "junction"); };
   fs.renameSync(at(".codex"), at("one")); fs.cpSync(at("one"), at("two"), { recursive: true });
   fs.symlinkSync(at("two"), at(".codex"), "junction");
   const late = tryCli("instructions", "--apply", "--only", id, "--plan", hash);

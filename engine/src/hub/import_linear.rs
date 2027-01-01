@@ -319,7 +319,7 @@ fn project(tx: &Connection, key: &ProjectKey, p: &Value, known: &[Event], used: 
         None => {
             let new = NewSpec { title: name.into(), north_star: north_star(p, name).into(), created_by: AGENT.into() };
             let spec = insert_spec(tx, &new)?;
-            snapshot(tx, &spec, AGENT, "imported")?;
+            snapshot(tx, &spec, AGENT, Note::Text("imported"))?;
             (spec.id, Change::Created)
         }
     };

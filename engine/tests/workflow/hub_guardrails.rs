@@ -71,6 +71,13 @@ impl Server {
     }
 }
 
+/// 내용에서 정해지는 `version` 을 뺀 값.
+fn without_version(mut view: Value) -> Value {
+    let version = view.as_object_mut().unwrap().remove("version").unwrap();
+    assert_eq!(version.as_str().unwrap().len(), 64);
+    view
+}
+
 fn body(mode: &str) -> Value {
     json!({ "mode": mode, "blockPythonExec": true, "allowPaths": ["apps/example-app"] })
 }
@@ -86,12 +93,12 @@ fn the_page_can_load_its_script() {
 fn a_missing_file_shows_the_defaults_and_is_not_created_by_reading() {
     let server = Server::new();
     let path = server.file().display().to_string();
-    assert_eq!(server.get(), json!({ "mode": "auto", "blockPythonExec": false, "allowPaths": [], "configPath": path, "exists": false }));
+    assert_eq!(without_version(server.get()), json!({ "mode": "auto", "blockPythonExec": false, "allowPaths": [], "configPath": path, "exists": false }));
     assert!(!server.file().exists());
 
     let (status, reply) = server.put(&body("rust-only"));
     assert_eq!(status, 200, "{reply}");
-    assert_eq!(reply["data"], json!({ "mode": "rust-only", "blockPythonExec": true, "allowPaths": ["apps/example-app"], "configPath": path, "exists": true }));
+    assert_eq!(without_version(reply["data"].clone()), json!({ "mode": "rust-only", "blockPythonExec": true, "allowPaths": ["apps/example-app"], "configPath": path, "exists": true }));
     assert_eq!((server.get(), server.saved()), (reply["data"].clone(), body("rust-only")));
 }
 
@@ -115,8 +122,9 @@ fn saving_keeps_every_field_it_does_not_know() {
         expected["scope"] = json!(mode);
         assert_eq!(server.saved(), expected);
     }
-    let names: Vec<_> = fs::read_dir(server.file().parent().unwrap()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
-    assert_eq!(names, ["py-allow.json"], "임시 파일이 남지 않는다");
+    let mut names: Vec<_> = fs::read_dir(server.file().parent().unwrap()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    names.sort();
+    assert_eq!(names, ["py-allow.json", "py-allow.json.lock"], "임시 파일이 남지 않는다");
 }
 
 /// 모르는 칸은 값을 해석하지 않고 적힌 글자 그대로 남긴다. 숫자를 f64 로 읽으면 자리가 깨진다.
@@ -179,6 +187,103 @@ fn invalid_input_is_refused_and_changes_nothing() {
         assert!(head.contains("Allow: GET, HEAD, PUT"), "{method}: {head}");
     }
     assert_eq!(server.saved(), json!({ "mode": "off" }));
+}
+
+/// 구조체의 칸을 순서대로 적은 배열은 이름을 확인할 수 없다. 칸을 두 번 적은 것도 받지 않는다.
+#[test]
+fn only_an_object_with_each_field_once_is_saved() {
+    let server = Server::new();
+    server.write(r#"{"mode":"rust-only","blockPythonExec":true,"allowPaths":["apps/alfa"]}"#);
+    let before = fs::read(server.file()).unwrap();
+    for text in [
+        r#"["auto",false,["apps/client"]]"#,
+        r#"["auto",false,["apps/client"],null]"#,
+        r#"{"mode":"auto","mode":"off","blockPythonExec":false,"allowPaths":[]}"#,
+        r#"{"mode":"auto","blockPythonExec":false,"allowPaths":[],"baseVersion":1}"#,
+        "null",
+        r#""auto""#,
+    ] {
+        let (status, reply) = server.send("PUT", &server.token(), text);
+        assert_eq!((status, &reply["error"]["code"]), (400, &json!("bad_request")), "{text}");
+        assert_eq!(fs::read(server.file()).unwrap(), before, "{text}");
+    }
+}
+
+#[test]
+fn a_refused_limit_says_which_one_and_how_far() {
+    let server = Server::new();
+    let put = |paths: Value| server.put(&json!({ "mode": "auto", "blockPythonExec": false, "allowPaths": paths }));
+    let paths = |n: usize| json!((0..n).map(|i| format!("apps/p{i}")).collect::<Vec<_>>());
+    // 상한은 글자 수다. UTF-16 으로는 1,024 를 넘고 바이트로는 4,096 이다.
+    assert_eq!(put(json!(["📁".repeat(1024)])).0, 200);
+    assert_eq!(put(paths(200)).0, 200);
+    for (paths, expected) in [
+        (paths(201), json!({ "reason": "guardrails_too_many_paths", "maxPaths": 200, "count": 201 })),
+        (json!(["📁".repeat(1025)]), json!({ "reason": "guardrails_path_too_long", "maxChars": 1024, "count": 1025 })),
+        (json!(["a\tb"]), json!({ "reason": "guardrails_path_control" })),
+    ] {
+        let (status, reply) = put(paths);
+        assert_eq!(status, 400);
+        for (key, value) in expected.as_object().unwrap() {
+            assert_eq!(&reply["error"][key], value, "{key}");
+        }
+    }
+    assert_eq!(server.saved()["allowPaths"].as_array().unwrap().len(), 200);
+}
+
+/// 두 창이 같은 값을 읽은 뒤 차례로 저장한다.
+#[test]
+fn a_save_over_settings_it_has_not_seen_is_refused() {
+    let server = Server::new();
+    let with = |mode: &str, paths: &[&str], base: &Value| json!({ "mode": mode, "blockPythonExec": false, "allowPaths": paths, "baseVersion": base });
+    let seen = server.get()["version"].clone();
+    let (status, first) = server.put(&with("auto", &["apps/today"], &seen));
+    assert_eq!((status, &first["data"]["version"]), (200, &server.get()["version"]));
+    assert_ne!(first["data"]["version"], seen);
+
+    let (status, reply) = server.put(&with("rust-only", &[], &seen));
+    assert_eq!((status, &reply["error"]["code"]), (409, &json!("settings_changed")), "{reply}");
+    assert_eq!((&server.saved()["mode"], &server.saved()["allowPaths"]), (&json!("auto"), &json!(["apps/today"])));
+
+    // 화면이 다루지 않는 칸만 바뀌었으면 충돌이 아니다. 기준을 밝히지 않은 요청은 예전처럼 저장한다.
+    let mut file = server.saved();
+    file["allowModules"] = json!(["pip"]);
+    server.write(&file.to_string());
+    assert_eq!(server.put(&with("rust-only", &["apps/today"], &first["data"]["version"])).0, 200);
+    assert_eq!(server.saved()["allowModules"], json!(["pip"]));
+    assert_eq!(server.put(&with("off", &[], &Value::Null)).0, 200);
+}
+
+/// 다른 허브 프로세스처럼 이 프로세스의 잠금을 모르는 쪽이 파일을 계속 바꾼다.
+#[test]
+fn the_reply_is_what_this_request_saved() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (server, done) = (Server::new(), AtomicBool::new(false));
+    assert_eq!(server.put(&body("auto")).0, 200);
+    let wrong = std::thread::scope(|scope| {
+        for writer in 0..2 {
+            let (server, done) = (&server, &done);
+            scope.spawn(move || {
+                let temp = server.dir.path().join(format!("other-{writer}"));
+                while !done.load(Ordering::Relaxed) {
+                    fs::write(&temp, r#"{"mode":"off","blockPythonExec":false,"allowPaths":["other"]}"#).unwrap();
+                    // 윈도우에서는 서버가 읽는 동안 바꿀 수 없다.
+                    let _ = fs::rename(&temp, server.file());
+                }
+            });
+        }
+        let mut wrong = Vec::new();
+        for n in 0..150 {
+            let path = format!("apps/p{n}");
+            let (status, reply) = server.put(&json!({ "mode": "always", "blockPythonExec": true, "allowPaths": [path] }));
+            if status == 200 && (&reply["data"]["mode"], &reply["data"]["allowPaths"]) != (&json!("always"), &json!([path])) {
+                wrong.push(reply);
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        wrong
+    });
+    assert!(wrong.is_empty(), "{} {:?}", wrong.len(), wrong.first());
 }
 
 #[test]

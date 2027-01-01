@@ -8,12 +8,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathKey, writeJsonAtomic } from "../dotskills-config.mjs";
+import { uniqueDirs } from "./codex-homes.mjs";
 import { writeTextAtomic } from "./hook-files.mjs";
 import { backupBytes, BrokenMarkerError, fileGuard, hasHash, instructionSources, instructionStateDir, joinSegments, parseInstructionSegments, readInstructionFile, sha256, stateId } from "./host-instructions.mjs";
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
 const stale = (why) => fail("PLAN_STALE", `PLAN_STALE: ${why}. 아무것도 쓰지 않았습니다. 미리 보기를 다시 실행하십시오`);
-const writableFiles = (sources) => sources.filter((source) => source.writable).map((source) => source.file);
+/** 고칠 수 있는 파일들. 두 호스트가 같은 파일을 쓰면 한 번만 센다. */
+const writableFiles = (sources) => uniqueDirs(sources.filter((source) => source.writable).map((source) => source.file));
 
 /**
  * @param only 고를 ID 들. null 이면 dotskills 블록의 정리(fix 가 auto)만. 사용자가 쓴 절은 골라야만 들어간다

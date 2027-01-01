@@ -16,6 +16,7 @@ pub mod guardrails;
 pub mod import_linear;
 pub mod intel;
 mod lexicon;
+mod nfc;
 pub mod replay;
 pub mod reply;
 pub mod request;

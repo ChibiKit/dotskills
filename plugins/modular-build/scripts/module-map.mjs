@@ -145,6 +145,8 @@ function* walk(dir, onError = reportReadError) {
     onError(path.relative(ROOT, dir) || ".", error);
     return;
   }
+  // 파일시스템마다 나열 순서가 다르다. 엔진의 scan.rs 와 같은 순서(UTF-16 코드 단위)로 맞춘다.
+  entries.sort((a, b) => (a.name < b.name ? -1 : 1));
   for (const e of entries) {
     const abs = path.join(dir, e.name);
     const rel = path.relative(ROOT, abs).split(path.sep).join("/");

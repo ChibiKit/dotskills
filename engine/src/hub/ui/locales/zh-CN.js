@@ -422,6 +422,7 @@ export default {
   "error.already_resolved": "此冲突已解决",
   "error.still_contradicts": "新内容仍然违反规则",
   "error.STALE_BRIEF": "简报已过期",
+  "error.settings_changed": "设置已在其他窗口中更改",
   "error.budget_too_small": "token 预算过小",
   "error.verify_failed": "验证失败",
   "error.invalid_path": "路径无效",
@@ -467,6 +468,7 @@ export default {
   "guardrails.file": "保存位置：{path}",
   "guardrails.save": "保存防护规则",
   "guardrails.saved": "防护规则已保存",
+  "guardrails.merged": "编辑期间，设置已在其他窗口中更改。您的修改已合并到新设置中，请确认后再次保存",
   "guardrailsMode.off": "关闭",
   "guardrailsMode.rust-only": "仅 Rust",
   "guardrailsMode.auto": "自动（默认）",
@@ -476,4 +478,7 @@ export default {
   "guardrailsHint.auto": "与“仅 Rust”相同。如果同时阻止运行 Python，没有项目文件的文件夹也不能运行。",
   "guardrailsHint.always": "在所有位置阻止，包括 Python 项目。",
   "errorDetail.guardrails_unreadable": "{path} 不是有效的 JSON。修复之前，钩子会在所有位置阻止 Python。请修复或删除该文件，然后重试",
+  "errorDetail.guardrails_too_many_paths": "最多可保存 {maxPaths} 个路径，现在将有 {count} 个。请先删除不需要的路径",
+  "errorDetail.guardrails_path_too_long": "路径最多 {maxChars} 个字符，此路径有 {count} 个",
+  "errorDetail.guardrails_path_control": "路径不能包含换行符、制表符等控制字符",
 };

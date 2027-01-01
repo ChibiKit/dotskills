@@ -125,6 +125,26 @@ fn kept_rule_is_not_asked_again_until_the_text_changes() {
     assert_eq!(approve(&mut store, id).unwrap_err().code(), "open_rule_conflict");
 }
 
+/// 서버가 남긴 메모는 종류와 노드를 따로 적는다. 사람이 같은 글을 적어도 그 표시는 없다.
+#[test]
+fn only_the_servers_own_note_names_the_node_it_changed() {
+    let (_dir, mut store) = hub();
+    let id = propose(&mut store, "결제", "빠르게", json!([])).spec.unwrap().id;
+    let _ = store.revise_spec(id, &serde_json::from_value(json!({ "note": "NODE-1 updated", "northStar": "최근 이력" })).unwrap()).unwrap();
+    approve(&mut store, id).unwrap();
+    let node = store.add_node(&serde_json::from_value(json!({ "kind": "Goal", "title": "이력", "body": "", "specId": id })).unwrap()).unwrap().id;
+    let patch = serde_json::from_value(json!({ "title": "이력 보기" })).unwrap();
+    store.update_node(node, &patch, "lead").unwrap();
+    store.delete_node(node, "lead").unwrap();
+
+    let seen: Vec<_> = store.list_revisions(id).unwrap().iter().map(|r| json!([r.note, r.node_edited])).collect();
+    let server = |change: &str| json!([format!("{node} {change}"), { "nodeId": node, "change": change }]);
+    assert_eq!(seen[1], json!(["NODE-1 updated", null]));
+    assert_eq!(seen[3..], [server("added"), server("updated"), server("deleted")]);
+    let last = store.list_revisions(id).unwrap().pop().unwrap();
+    assert_eq!(last.snapshot.as_object().unwrap().keys().collect::<Vec<_>>(), ["nodes", "spec"], "기록의 꼴은 그대로다");
+}
+
 #[test]
 fn node_added_after_the_proposal_is_checked_at_approval() {
     let (_dir, mut store) = hub();

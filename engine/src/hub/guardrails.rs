@@ -7,7 +7,8 @@ use super::{
     server::{bad, not_found, ApiError, ApiResult, ErrorKind},
 };
 use serde::{de::IgnoredAny, Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs, io,
@@ -19,7 +20,7 @@ use std::{
 const FILE: &str = "py-allow.json";
 const MAX_PATHS: usize = 200;
 const MAX_PATH_CHARS: usize = 1024;
-/// 읽고 고쳐 쓰는 동안 다른 요청이 끼어들지 못하게 한다.
+/// 읽고 고쳐 쓰는 동안 이 프로세스의 다른 요청이 끼어들지 못하게 한다. 다른 프로세스는 `exclusive` 가 막는다.
 static WRITING: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,8 +93,27 @@ fn next_token<'a>(rest: &mut &'a str) -> serde_json::Result<Option<&'a str>> {
 }
 
 /// 화면이 보내는 값. 세 칸을 모두 적어야 하고 모르는 칸은 받지 않는다.
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Save {
+    mode: Mode,
+    block_python_exec: bool,
+    allow_paths: Vec<String>,
+    /// 어느 값을 보고 고쳤는지(`version`). 없으면 견주지 않고 바꾼다.
+    #[serde(default)]
+    base_version: Option<String>,
+}
+
+impl Save {
+    /// 구조체는 이름 없이 순서대로 적은 배열로도 읽히므로 객체인지 먼저 본다.
+    fn read(request: &Request) -> ApiResult<Self> {
+        request.json::<Map<String, Value>>()?;
+        request.json()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Guardrails {
     mode: Mode,
     block_python_exec: bool,
@@ -114,19 +134,35 @@ impl Guardrails {
     }
 
     fn checked(mut self) -> ApiResult<Self> {
-        if self.allow_paths.len() > MAX_PATHS {
-            return Err(bad(format!("allowPaths must not have more than {MAX_PATHS} entries")));
+        let count = self.allow_paths.len();
+        if count > MAX_PATHS {
+            return Err(bad(format!("allowPaths must not have more than {MAX_PATHS} entries"))
+                .with("reason", "guardrails_too_many_paths")
+                .with("maxPaths", MAX_PATHS)
+                .with("count", count));
         }
         for path in &mut self.allow_paths {
             if path.chars().any(char::is_control) {
-                return Err(bad("allowPaths must not contain control characters"));
+                return Err(bad("allowPaths must not contain control characters").with("reason", "guardrails_path_control"));
             }
             *path = path.trim().to_owned();
-            if path.is_empty() || path.chars().count() > MAX_PATH_CHARS {
-                return Err(bad(format!("each allowPaths entry must have 1 to {MAX_PATH_CHARS} characters")));
+            let chars = path.chars().count();
+            if path.is_empty() {
+                return Err(bad("an allowPaths entry must not be empty"));
+            }
+            if chars > MAX_PATH_CHARS {
+                return Err(bad(format!("each allowPaths entry must have at most {MAX_PATH_CHARS} characters"))
+                    .with("reason", "guardrails_path_too_long")
+                    .with("maxChars", MAX_PATH_CHARS)
+                    .with("count", chars));
             }
         }
         Ok(self)
+    }
+
+    /// 화면이 고치는 세 값만 견준다. 다른 칸이 바뀐 것은 저장할 때 그대로 남으므로 충돌이 아니다.
+    fn version(&self) -> String {
+        format!("{:x}", Sha256::digest(json!(self).to_string()))
     }
 
     /// 여기서 다루지 않는 칸(`allowModules`, 사람이 적은 메모 등)은 그대로 둔다.
@@ -186,27 +222,45 @@ impl GuardrailsFile {
     fn view(&self) -> ApiResult<Response> {
         let file = self.load()?;
         let exists = file.is_some();
-        let mut view = json!(file.map(|(settings, _)| settings).unwrap_or_default());
+        self.show(&file.map(|(settings, _)| settings).unwrap_or_default(), exists)
+    }
+
+    fn show(&self, settings: &Guardrails, exists: bool) -> ApiResult<Response> {
+        let mut view = json!(settings);
+        view["version"] = json!(settings.version());
         view["configPath"] = json!(self.path()?.display().to_string());
         view["exists"] = json!(exists);
         Response::ok(view)
     }
 
-    fn save(&self, input: Guardrails) -> ApiResult<Response> {
-        let input = input.checked()?;
+    fn save(&self, Save { mode, block_python_exec, allow_paths, base_version }: Save) -> ApiResult<Response> {
+        let input = Guardrails { mode, block_python_exec, allow_paths }.checked()?;
         let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-        let (_, mut file) = self.load()?.unwrap_or_default();
+        let _others = exclusive(self.path()?)?;
+        let (now, mut file) = self.load()?.unwrap_or_default();
+        if base_version.is_some_and(|seen| seen != now.version()) {
+            return Err(ApiError::new(ErrorKind::SettingsChanged, "the settings changed after they were read; read them again before saving"));
+        }
         input.merge_into(&mut file)?;
         replace(self.path()?, file.to_text().as_bytes())?;
-        self.view()
+        // 다시 읽으면 그사이 다른 쪽이 저장한 값을 이 요청의 답으로 줄 수 있다.
+        self.show(&input, true)
     }
+}
+
+/// 같은 설정을 쓰는 다른 허브(프로젝트마다 하나씩 뜬다)와 차례를 지킨다. 돌려준 파일을 닫으면 풀린다.
+/// 설정 파일은 이름을 바꿔치기하므로 잠글 수 없어 곁의 빈 파일을 잠그고, 지우면 두 쪽이 다른 파일을 잠글 수 있어 남겨 둔다.
+fn exclusive(path: &Path) -> io::Result<fs::File> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let file = fs::File::options().create(true).truncate(false).write(true).open(path.with_extension("json.lock"))?;
+    file.lock()?;
+    Ok(file)
 }
 
 /// 같은 폴더의 임시 파일에 다 쓴 뒤 이름을 바꾼다. 훅은 옛 내용이나 새 내용만 보고 반쯤 쓴 파일은 보지 않는다.
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
     let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     let write = || {
         let mut out = fs::File::create(&temp)?;
@@ -224,7 +278,7 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 pub(super) fn route(file: &GuardrailsFile, request: &Request) -> ApiResult<Response> {
     match request.method {
         Method::Get => file.view(),
-        Method::Put => file.save(request.json()?),
+        Method::Put => file.save(Save::read(request)?),
         Method::Post | Method::Patch | Method::Delete | Method::Unknown => Err(not_found("route", "/api/guardrails")),
     }
 }

@@ -32,6 +32,14 @@ fn carries(name: &str) -> bool {
     re!(r"^(?:stringify|inspect|entries|values|fromEntries|from|assign|freeze|structuredClone|String|Map|concat|btoa|map|flatMap|reduce|dict|list|sorted|set|tuple|reversed|enumerate|str|repr|format|pformat|dumps|join|b64encode)$").is_match(name)
 }
 
+/// 여러 값을 개수·자리·이름·참거짓으로 바꾸는 멤버.
+fn counts(member: &str) -> bool {
+    matches!(member, "length" | "size" | "some" | "every" | "includes" | "has" | "keys" | "indexOf" | "lastIndexOf" | "findIndex" | "findLastIndex" | "__len__")
+}
+fn is_callback(token: &str) -> bool {
+    matches!(token, "=>" | "function")
+}
+
 /// 코드를 조각으로 나눈다. 문자열은 앞에 `"` 를 붙여 적고, 글 안에 끼운 식은 괄호로 편다. `a['b']` 는 `a.b` 로 적는다.
 fn tokenize(source: &str, python: bool) -> Vec<String> {
     let (js, mut out) = (!python, Vec::<String>::new());
@@ -194,9 +202,10 @@ impl Code {
                 (One, "toString" | "valueOf" | "trim" | "strip" | "split" | "encode" | "decode" | "concat" | "upper" | "lower" | "toUpperCase" | "toLowerCase") => One,
                 (Nothing | One | Mapping, _) => Nothing,
                 (Values, _) if index => if self.at(at + 1) == "0" && self.at(at + 2) == "]" { Nothing } else { Values },
-                (Values, "length" | "size" | "some" | "every" | "includes" | "has") => Nothing,
+                (Values, _) if counts(member) => Nothing,
                 // 콜백이 무엇을 내는지는 그 안에서 따로 본다.
-                (Values, "map" | "flatMap" | "forEach" | "reduce") if (at + 3..end).any(|at| self.at(at) == "=>") => Nothing,
+                (Values, "map" | "flatMap" | "forEach" | "reduce") if (at + 3..end).any(|at| is_callback(self.at(at))) => Nothing,
+                (Values, "map") if self.at(at + 3) == "Boolean" && self.at(at + 4) == ")" => Nothing,
                 (Values, _) => Values,
             };
             at = end;
@@ -215,6 +224,10 @@ impl Code {
         if !self.python {
             let next = self.until(end, to, &["?", ",", ";", ":", ")", "]", "}", "=>"]);
             return next < to && self.at(next) == "?";
+        }
+        let listed = (0..start).rev().map(|at| self.at(at)).take_while(|token| is_word(token) || *token == ",");
+        if listed.into_iter().any(|token| token == "lambda") {
+            return true;
         }
         let mut at = start;
         while at > from {
@@ -258,7 +271,7 @@ impl Code {
             let called = bracket == "(" && callable(callee);
             // 파이썬에서 객체를 그대로 받으면 이름만 도는 함수가 있다.
             let iterates = names && matches!(callee, "list" | "sorted" | "set" | "tuple" | "reversed" | "enumerate" | "join" | "map");
-            if (bracket == "[" && is_target(callee)) || (called && (!carries(callee) || iterates)) {
+            if (bracket == "[" && is_target(callee)) || (called && (!carries(callee) || iterates || self.converts(open, start))) {
                 return Nothing;
             }
             let whole = if called { matches!(callee, "dict" | "assign" | "freeze" | "structuredClone") } else { bracket == "(" || (bracket == "{" && matches!(before, "..." | "**")) };
@@ -266,6 +279,62 @@ impl Code {
             (kind, end) = self.follow(if kind == Mapping && !whole { Values } else { kind }, self.after(open), to);
         }
         Nothing
+    }
+
+    /// open 의 함수가 start 의 값들을 콜백에 넘기거나 길이·이름으로만 바꾸는지. 콜백이 무엇을 내는지는 그 안에서 따로 본다.
+    fn converts(&self, open: usize, start: usize) -> bool {
+        let (callee, end) = (self.back(open, 1), self.pair[open].unwrap_or(open));
+        let lambda = self.python && self.at(open + 1) == "lambda";
+        let comma = self.until(if lambda { self.until(open + 1, end, &[":"]) + 1 } else { open + 1 }, end, &[","]);
+        if !self.python {
+            return callee == "from" && start < comma && (comma..end).any(|at| is_callback(self.at(at)));
+        }
+        let first = || self.tokens.get(open + 1..comma).unwrap_or_default().concat();
+        // 길이·자료형·참거짓이나 짝의 이름만 남기는 함수.
+        let measures = || matches!(first().as_str(), "len" | "type" | "bool" | "itemgetter(0)" | "operator.itemgetter(0)");
+        start > comma && ((lambda && matches!(callee, "map" | "reduce")) || (callee == "map" && measures()))
+    }
+
+    /// from 부터 to 앞까지에 값이 그대로 쓰인 자리가 있는지. 모르는 함수에 넘긴 것도 센다.
+    fn uses(&self, from: usize, to: usize) -> bool {
+        (from..to).any(|at| {
+            let (kind, end) = self.follow(self.mapping(at), at + 1, to);
+            kind != Nothing && !self.tested(self.begin(at), end, from, to)
+        })
+    }
+
+    /// at 에서 시작하는 콜백이 환경변수 값을 받으면 그 매개변수(from 부터 to 앞까지)의 이름을 적는다. body 는 본문의 첫 자리다.
+    fn callback(&mut self, at: usize, (from, to): (usize, usize), body: usize) {
+        let Some(open) = self.parent[at].filter(|&open| open > 0 && self.at(open) == "(") else { return };
+        let (end, reduces) = (self.pair[open].unwrap_or(open), self.back(open, 1) == "reduce");
+        let (next, mut last) = (self.until(body, end, &[","]), 0);
+        let source = if self.python {
+            if !matches!(self.back(open, 1), "map" | "reduce") {
+                return;
+            }
+            last = if reduces { self.until(next + 1, end, &[","]) } else { end };
+            next + 1..last
+        } else if open < 3 || self.back(open, 2) != "." {
+            return;
+        } else if self.back(open, 1) == "from" {
+            open + 1..self.until(open + 1, end, &[","])
+        } else {
+            self.begin(open)..open - 2
+        };
+        if self.leak(source.start, source.end) != Values {
+            return;
+        }
+        if !reduces {
+            return self.receives(from, to);
+        }
+        // 모으는 변수는 첫 값 없이 시작하거나 본문이 값을 그대로 쓸 때만 값을 담는다.
+        let comma = self.until(from, to, &[","]);
+        if comma < to {
+            self.receives(comma + 1, self.until(comma + 1, to, &[","]));
+        }
+        if (if self.python { last } else { next }) >= end || self.uses(body, next) {
+            self.receives(from, comma);
+        }
     }
 
     /// from 부터 to 앞까지 적은 변수 가운데 값을 받는 것. 환경변수 짝을 받는 `[k, v]` 는 뒤의 것이고 `[k]` 에는 없다.
@@ -314,9 +383,17 @@ impl Code {
             }
             "=>" => {
                 let from = if before == ")" { self.pair[at - 1].unwrap_or(at - 1) } else { at - 1 };
-                let call = self.parent[from].filter(|&open| open > 2 && self.at(open) == "(" && self.back(open, 2) == ".");
-                if call.is_some_and(|open| self.leak(self.begin(open), open - 2) == Values) {
-                    self.receives(from, at);
+                let params = if from < at - 1 { (from + 1, at - 1) } else { (from, at) };
+                self.callback(from, params, at + 1);
+            }
+            "lambda" if self.python => {
+                let to = self.until(at + 1, size, &[":", ";"]);
+                self.callback(at, (at + 1, to), to + 1);
+            }
+            "function" if !self.python => {
+                let open = self.until(at + 1, size, &["(", ";"]);
+                if let Some(to) = self.pair.get(open).copied().flatten() {
+                    self.callback(at, (open + 1, to), to + 1);
                 }
             }
             _ => {}

@@ -36,7 +36,7 @@ const BODY_KEYS = {
   "POST revise": "title northStar note author addNodes updateNodes", "PATCH node": "title body priority checked baseVersion", "POST resolve": "action note amendedText", "POST generate": "",
   "POST issue": "title goal specId parentId priority assignee owns reads needs fails verifyCmd", "PATCH issue": "title goal status priority assignee owns reads needs fails verifyCmd briefHash",
   "POST claims": "agent patterns mode", "DELETE claims": "agent", "POST constraints": "title body createdBy", "POST artifact": "issueId specId title mimeType contentBase64 createdBy",
-  "PUT guardrails": "mode blockPythonExec allowPaths",
+  "PUT guardrails": "mode blockPythonExec allowPaths baseVersion",
   "POST stamps": "stage commitSha testCmd testSummary reviewerModel authorModel artifactSha256 verdict notes briefHash",
 };
 
@@ -85,7 +85,7 @@ export function createHub() {
     db.artifacts.push(row);
     return row;
   };
-  const addRevision = (spec, author, note, ago = 0) => { const row = { id: id("REV"), specId: spec.id, version: spec.version, author, note, createdAt: now(ago),
+  const addRevision = (spec, author, note, ago = 0, nodeEdited = null) => { const row = { id: id("REV"), specId: spec.id, version: spec.version, author, note, nodeEdited, createdAt: now(ago),
     snapshot: JSON.stringify({ nodes: db.nodes.filter((node) => node.specId === spec.id).map(({ id: key, kind, title }) => ({ id: key, kind, title })) }) }; db.revisions.push(row); return row; };
 
   const issueView = (issue) => ({ ...issue, claims: db.claims.filter((row) => row.issueId === issue.id), stamps: db.stamps.filter((row) => row.issueId === issue.id),
@@ -98,9 +98,11 @@ export function createHub() {
   const provesR2 = (row) => evidence("R2Pass")(row) && row.reviewerModel && row.reviewerModel.toLowerCase() !== (row.authorModel ?? "").toLowerCase();
   const lacksProof = (stamps, to) => (to === "R2Pass" && !stamps.some(provesR2) && "needs_r2_pass") || (to === "Done" && !stamps.some((row) => provesR2(row) || evidence("DoneProof")(row)) && "needs_done_proof");
   /** 승인된 기획서와 판을 밝힌 편집은 블록 하나만 바뀌어도 새 판이 된다. */
-  const nodeEdited = ({ id: nodeId, specId }, change, versioned = false) => { if (specId && (versioned || find("specs", specId).status === "approved")) saveVersion(specId, "human", `${nodeId} ${change}`); };
+  const nodeEdited = ({ id: nodeId, specId }, change, versioned = false) => { if (specId && (versioned || find("specs", specId).status === "approved")) saveVersion(specId, "human", `${nodeId} ${change}`, { nodeId, change }); };
   /** 서버처럼 기획서가 바뀔 때마다 판을 하나 남긴다. */
-  const saveVersion = (specId, author, note) => { const spec = find("specs", specId); spec.version += 1; return addRevision(spec, author, note); };
+  const saveVersion = (specId, author, note, nodeEdited) => { const spec = find("specs", specId); spec.version += 1; return addRevision(spec, author, note, 0, nodeEdited); };
+  /** 서버처럼 화면이 고치는 세 값에서 정해진다. */
+  const guardrailsView = () => { const { mode, blockPythonExec, allowPaths } = db.guardrails; return { ...db.guardrails, version: crypto.createHash("sha256").update(JSON.stringify([mode, blockPythonExec, allowPaths])).digest("hex") }; };
   const checkVersion = (specId, seen) => {
     const { version } = find("specs", specId);
     if (seen !== undefined && seen !== version) throw new Refusal(409, "STALE_BRIEF", `the spec is now at version ${version}; read it again before saving`, { currentVersion: version });
@@ -242,8 +244,13 @@ export function createHub() {
       const compact = [`ISSUE ${issue.id} ${issue.status} ${issue.priority}`, `GOAL ${issue.goal}`, `OWNS ${issue.owns.join(" ")}`, `READS ${issue.reads.join(" ")}`, `NEEDS ${issue.needs.join(" ")}`, ...issue.fails.map((text) => `FAIL ${text}`), `VERIFY ${issue.verifyCmd}`].join("\n");
       return { issueId: key, briefHash: hashOf(issue), ...budget, tokenCount: 318, authority: "HUB-OVER-SUMMARY", compact, structured: { id: issue.id, owns: issue.owns } };
     }],
-    ["GET", /^\/api\/guardrails$/, () => db.guardrails],
-    ["PUT", /^\/api\/guardrails$/, (_, body) => Object.assign(db.guardrails, body, { exists: true }), "PUT guardrails"],
+    ["GET", /^\/api\/guardrails$/, guardrailsView],
+    ["PUT", /^\/api\/guardrails$/, (_, { baseVersion, ...body }) => {
+      if (body.allowPaths.length > 200) throw new Refusal(400, "bad_request", "allowPaths must not have more than 200 entries", { reason: "guardrails_too_many_paths", maxPaths: 200, count: body.allowPaths.length });
+      if (baseVersion !== undefined && baseVersion !== guardrailsView().version) throw new Refusal(409, "settings_changed", "the settings changed after they were read; read them again before saving");
+      Object.assign(db.guardrails, body, { exists: true });
+      return guardrailsView();
+    }, "PUT guardrails"],
     ["GET", /^\/api\/artifacts$/, () => db.artifacts.map(publicArtifact)],
     ["POST", /^\/api\/artifacts$/, (_, { contentBase64, ...body }) => {
       if (!MIMES.includes(body.mimeType)) throw new Refusal(422, "unsupported_mime", `${body.mimeType} is not allowed.`);

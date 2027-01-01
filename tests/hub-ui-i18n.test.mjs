@@ -236,7 +236,8 @@ test("서버의 말: 이벤트·충돌·오류·개정 메모를 여덟 언어�
     await setLocale(code);
     const shown = [...events.map((event) => say(eventText(event))), ...errors.map((error) => say(errorDetail(error))),
       say(clashText(clash, "raw")), say(comparison({ specId: "SPEC-1", shared: ["a"], onlyProposed: ["b"], onlyExisting: ["c"] })),
-      ...["created", "proposed", "NODE-3 updated"].map((note) => say(revisionNote(note, 1)))];
+      ...["created", "proposed"].map((note) => say(revisionNote({ note, version: 1, nodeEdited: null }))),
+      ...["added", "updated", "deleted"].map((change) => say(revisionNote({ note: `NODE-3 ${change}`, version: 2, nodeEdited: { nodeId: "NODE-3", change } })))];
     for (const text of shown) assert.ok(text && !/\{\w+\}|undefined|server cannot/.test(text), `${code}: ${text}`);
     if (code !== "en") for (const text of shown) assert.doesNotMatch(text.replaceAll(/R2Pass|DoneProof/g, ""), BOILERPLATE, code);
   }
@@ -250,7 +251,9 @@ test("서버의 말: 이벤트·충돌·오류·개정 메모를 여덟 언어�
   assert.equal(say(errorDetail({ code: "db_error", message: "disk full" })), "disk full");
   assert.equal(say(errorDetail({ code: "invalid_path", reason: "path_absolute", message: "old server" })), "old server", "값이 빠지면 서버의 말을 쓴다");
   assert.equal(errorDetail({ code: "busy", message: "database is locked" }), undefined);
-  assert.equal(say(revisionNote("created by me", 1)), "created by me");
+  assert.equal(say(revisionNote({ note: "created by me", version: 1, nodeEdited: null })), "created by me");
+  assert.equal(say(errorDetail({ code: "bad_request", reason: "guardrails_too_many_paths", maxPaths: 200, count: 201, message: "old" })), "경로는 200개까지 저장할 수 있는데 201개가 됩니다. 필요 없는 경로를 먼저 지우세요");
+  assert.equal(errorDetail({ code: "bad_request", message: "invalid JSON body" }), undefined);
   assert.equal(say(comparison({ diffSummary: "by hand" })), "by hand");
 });
 
@@ -259,8 +262,17 @@ test("개정 메모: 사람의 글은 서버의 말과 같아도 옮기지 않�
   const say = (message) => (typeof message === "function" ? message() : message);
   // 서버가 스스로 적는 "created"·"proposed" 는 첫 버전뿐이다. 사람의 메모는 버전을 올리며 남는다.
   for (const note of ["proposed", "created"]) {
-    assert.notEqual(say(revisionNote(note, 1)), note);
-    assert.equal(say(revisionNote(note, 2)), note);
+    assert.notEqual(say(revisionNote({ note, version: 1, nodeEdited: null })), note);
+    assert.equal(say(revisionNote({ note, version: 2, nodeEdited: null })), note);
+  }
+  // 블록을 고쳐 남긴 메모는 서버가 표시한 것만 옮긴다.
+  for (const code of others) {
+    await setLocale(code);
+    for (const change of ["added", "updated", "deleted"]) {
+      const note = `NODE-1 ${change}`;
+      for (const nodeEdited of [null, undefined]) assert.equal(say(revisionNote({ note, version: 2, nodeEdited })), note, code);
+      assert.equal(say(revisionNote({ note, version: 2, nodeEdited: { nodeId: "NODE-1", change } })), t(`revisionNote.${change}`, { id: "NODE-1" }), code);
+    }
   }
 });
 

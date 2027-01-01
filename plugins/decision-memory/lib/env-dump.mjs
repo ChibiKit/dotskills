@@ -277,6 +277,11 @@ const KEYWORD = /^(?:return|in|of|and|or|not|else|yield|await|case|is)$/;
 const CARRIES = /^(?:stringify|inspect|entries|values|fromEntries|from|assign|freeze|structuredClone|String|Map|concat|btoa|map|flatMap|reduce|dict|list|sorted|set|tuple|reversed|enumerate|str|repr|format|pformat|dumps|join|b64encode)$/;
 /** 파이썬에서 객체를 그대로 받으면 이름만 도는 함수. */
 const ITERATES = /^(?:list|sorted|set|tuple|reversed|enumerate|join|map)$/;
+/** 여러 값을 개수·자리·이름·참거짓으로 바꾸는 멤버. */
+const COUNTS = /^(?:length|size|some|every|includes|has|keys|indexOf|lastIndexOf|findIndex|findLastIndex|__len__)$/;
+/** 파이썬 map 에 그대로 넘기면 길이·자료형·참거짓이나 짝의 이름만 남기는 함수. */
+const MEASURES = /^(?:len|type|bool|(?:operator\.)?itemgetter\(0\))$/;
+const isCallback = token => token === '=>' || token === 'function';
 /** 값 하나를 거의 그대로 돌려주는 메서드. 나머지(length·slice·startsWith 등)의 결과는 값 그대로가 아니다. */
 const SAME_TEXT = /^(?:toString|valueOf|trim|strip|split|encode|decode|concat|upper|lower|toUpperCase|toLowerCase)$/;
 const OPENS = /^[([{]$/, CLOSES = /^[)\]}]$/;
@@ -373,8 +378,9 @@ class Code {
         else if (!/^(?:toObject|copy)$/.test(member)) kind = python && /^(?:items|values)$/.test(member) ? VALUES : NOTHING;
       } else if (kind === ONE) kind = SAME_TEXT.test(member) ? ONE : NOTHING;
       // 콜백이 무엇을 내는지는 그 안에서 따로 본다.
-      else if (index ? tokens[at + 1] === '0' && tokens[at + 2] === ']' : /^(?:length|size|some|every|includes|has)$/.test(member)
-        || (/^(?:map|flatMap|forEach|reduce)$/.test(member) && tokens.slice(at + 3, end).includes('=>'))) kind = NOTHING;
+      else if (index ? tokens[at + 1] === '0' && tokens[at + 2] === ']' : COUNTS.test(member)
+        || (/^(?:map|flatMap|forEach|reduce)$/.test(member) && tokens.slice(at + 3, end).some(isCallback))
+        || (member === 'map' && tokens[at + 3] === 'Boolean' && tokens[at + 4] === ')')) kind = NOTHING;
       at = end;
     }
     return [kind, at];
@@ -385,6 +391,7 @@ class Code {
     const { tokens, python, pair } = this;
     if (start > from && /^(?:!|not|typeof|[=!]==?|if|elif|while|in|is|of)$/.test(tokens[start - 1])) return true;
     if (end < to && /^(?:&&|[=!]==?|=>|is|not|and|in|of|instanceof)$/.test(tokens[end])) return true;
+    if (python) for (let at = start - 1; at >= 0 && (isWord(tokens[at]) || tokens[at] === ','); at--) if (tokens[at] === 'lambda') return true;
     if (!python) { const next = this.until(end, to, /^(?:[?,;:)\]}]|=>)$/); return next < to && tokens[next] === '?'; }
     for (let at = start - 1; at >= from; at--) {
       if (CLOSES.test(tokens[at])) at = pair[at] ?? at;
@@ -419,12 +426,49 @@ class Code {
       const bracket = tokens[open], callee = open > 0 && bracket !== '{' ? tokens[open - 1] : undefined;
       if (bracket === '[' && isTarget(callee)) return NOTHING;
       const called = bracket === '(' && callable(callee);
-      if (called && (!CARRIES.test(callee) || (names && ITERATES.test(callee)))) return NOTHING;
+      if (called && (!CARRIES.test(callee) || (names && ITERATES.test(callee)) || this.converts(open, start))) return NOTHING;
       const whole = called ? /^(?:dict|assign|freeze|structuredClone)$/.test(callee) : bracket === '(' || (bracket === '{' && /^(?:\.\.\.|\*\*)$/.test(before));
       start = this.begin(open);
       [kind, end] = this.follow(kind === MAPPING && !whole ? VALUES : kind, this.after(open), to);
     }
     return NOTHING;
+  }
+
+  /** open 의 함수가 start 의 값들을 콜백에 넘기거나 길이·이름으로만 바꾸는지. 콜백이 무엇을 내는지는 그 안에서 따로 본다. */
+  converts(open, start) {
+    const { tokens, pair, python } = this, callee = tokens[open - 1], end = pair[open], lambda = python && tokens[open + 1] === 'lambda';
+    const comma = this.until(lambda ? this.until(open + 1, end, /^:$/) + 1 : open + 1, end, /^,$/);
+    if (!python) return callee === 'from' && start < comma && tokens.slice(comma, end).some(isCallback);
+    return start > comma && ((lambda && /^(?:map|reduce)$/.test(callee)) || (callee === 'map' && MEASURES.test(tokens.slice(open + 1, comma).join(''))));
+  }
+
+  /** from 부터 to 앞까지에 값이 그대로 쓰인 자리가 있는지. 모르는 함수에 넘긴 것도 센다. */
+  uses(from, to) {
+    for (let at = from; at < to; at++) {
+      const [kind, end] = this.follow(this.mapping(at), at + 1, to);
+      if (kind && !this.tested(this.begin(at), end, from, to)) return true;
+    }
+    return false;
+  }
+
+  /** at 에서 시작하는 콜백이 환경변수 값을 받으면 그 매개변수(from 부터 to 앞까지)의 이름을 적는다. body 는 본문의 첫 자리다. */
+  callback(at, from, to, body) {
+    const { tokens, parent, pair, python } = this, open = parent[at];
+    if (open < 1 || tokens[open] !== '(') return;
+    const method = tokens[open - 1], end = pair[open], next = this.until(body, end, /^,$/);
+    let source, last = next;
+    if (python) {
+      if (!/^(?:map|reduce)$/.test(method)) return;
+      last = method === 'map' ? end : this.until(next + 1, end, /^,$/);
+      source = [next + 1, last];
+    } else if (open < 3 || tokens[open - 2] !== '.') return;
+    else source = method === 'from' ? [open + 1, this.until(open + 1, end, /^,$/)] : [this.begin(open), open - 2];
+    if (this.leak(...source) !== VALUES) return;
+    if (method !== 'reduce') { this.receives(from, to); return; }
+    // 모으는 변수는 첫 값 없이 시작하거나 본문이 값을 그대로 쓸 때만 값을 담는다.
+    const comma = this.until(from, to, /^,$/);
+    if (comma < to) this.receives(comma + 1, this.until(comma + 1, to, /^,$/));
+    if (last >= end || this.uses(body, next)) this.receives(from, comma);
   }
 
   /** from 부터 to 앞까지 적은 변수 가운데 값을 받는 것. 환경변수 짝을 받는 `[k, v]` 는 뒤의 것이고 `[k]` 에는 없다. */
@@ -437,7 +481,7 @@ class Code {
 
   /** at 의 대입·반복·콜백이 환경변수를 변수에 담으면 그 이름을 적는다. */
   remember(at) {
-    const { tokens, parent, pair, names, python } = this, token = tokens[at], before = tokens[at - 1];
+    const { tokens, pair, names, python } = this, token = tokens[at], before = tokens[at - 1];
     if (token === '=' || token === '+=') {
       const end = this.until(at + 1, tokens.length, /^[,;)\]}]$/), kind = this.leak(at + 1, end);
       if (isWord(before) && !(at > 1 && tokens[at - 2] === '.')) { if (kind) names.set(before, kind); else if (token === '=' && end > at + 1) names.delete(before); }
@@ -450,8 +494,11 @@ class Code {
       while (from >= 0 && !/^(?:for|in|of|if|;)$/.test(tokens[from])) from--;
       if (from >= 0 && tokens[from] === 'for' && this.leak(at + 1, this.until(at + 1, tokens.length, /^(?:[:;)\]}]|if|for|else)$/)) === VALUES) this.receives(from + 1, at);
     } else if (token === '=>') {
-      const from = before === ')' ? pair[at - 1] ?? at - 1 : at - 1, open = parent[from];
-      if (open > 2 && tokens[open] === '(' && tokens[open - 2] === '.' && this.leak(this.begin(open), open - 2) === VALUES) this.receives(from, at);
+      const from = before === ')' ? pair[at - 1] ?? at - 1 : at - 1;
+      if (from < at - 1) this.callback(from, from + 1, at - 1, at + 1); else this.callback(from, from, at, at + 1);
+    } else if (python ? token === 'lambda' : token === 'function') {
+      const from = python ? at + 1 : this.until(at + 1, tokens.length, /^[(;]$/) + 1, to = python ? this.until(from, tokens.length, /^[:;]$/) : pair[from - 1];
+      if (to !== undefined) this.callback(at, from, to, to + 1);
     }
   }
 

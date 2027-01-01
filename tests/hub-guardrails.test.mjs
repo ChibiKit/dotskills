@@ -79,7 +79,9 @@ scenario("열기·고치기·저장", async ({ hub, page, sent, clean }) => {
   await page.see(".toast", "Guardrails saved");
   await closed(page);
   const expected = { mode: "always", blockPythonExec: true, allowPaths: ["apps/example-app", XSS, "not/added/yet"] };
-  assert.deepEqual(sent("PUT", API).body, expected, "Add 를 누르지 않은 글도 저장한다");
+  const { baseVersion, ...body } = sent("PUT", API).body;
+  assert.deepEqual(body, expected, "Add 를 누르지 않은 글도 저장한다");
+  assert.match(baseVersion, /^[0-9a-f]{64}$/, "무엇을 보고 고쳤는지 밝힌다");
 
   await open(page);
   assert.deepEqual(await form(page), expected, "다시 열면 저장한 값");
@@ -140,7 +142,64 @@ scenario("저장하는 동안에는 아무 칸도 고칠 수 없다", async ({ h
   }
   await page.see(".toast", "Guardrails saved");
   await closed(page);
-  assert.deepEqual(sent("PUT", API).body, edited);
+  const { baseVersion, ...body } = sent("PUT", API).body;
+  assert.deepEqual(body, edited);
+});
+
+scenario("서버와 같은 단위로 경로의 상한을 보고, 넘으면 글을 남긴 채 까닭을 알린다", async ({ hub, page, sent }) => {
+  const save = () => page.click("dialog button", "Save guardrails");
+  const fits = `apps/${"📁".repeat(1000)}/export`; // 1,012자. UTF-16 으로는 2,012 단위다.
+  await open(page);
+  await page.fill("#guard-path", "📁".repeat(1025));
+  await page.click("dialog .guard-add button", "Add");
+  await page.see("dialog .form-error", "at most 1,024 characters, and this one has 1,025");
+  assert.equal(await page.evaluate(() => [...document.querySelector("#guard-path").value].length), 1025, "자르지 않는다");
+  await save();
+  await page.see("dialog .form-error", "at most 1,024 characters");
+  assert.equal(hub.requests.length, 0);
+  await page.fill("#guard-path", fits);
+  await save();
+  await closed(page);
+  assert.deepEqual(hub.db.guardrails.allowPaths, [fits]);
+
+  hub.db.guardrails.allowPaths = Array.from({ length: 200 }, (_, n) => `apps/p${n}`);
+  for (const code of ["ko", "en"]) {
+    await page.evaluate((value) => { const el = document.querySelector("#hub-lang-select"); el.value = value; el.dispatchEvent(new Event("change")); }, code);
+    await page.see("#guardrails", dictionaries[code]["guardrails.open"]);
+    await page.click("#guardrails");
+    await page.see("dialog h2", dictionaries[code]["guardrails.title"]);
+    await page.fill("#guard-path", "apps/one-more");
+    await page.click("dialog button", dictionaries[code]["guardrails.save"]);
+    await page.see("dialog .form-error", dictionaries[code]["errorDetail.guardrails_too_many_paths"].replace("{maxPaths}", "200").replace("{count}", "201"));
+    assert.equal(await page.evaluate(() => document.querySelector("#guard-path").value), "apps/one-more");
+    if (code === "en") break;
+    await page.key("Escape");
+    await closed(page);
+  }
+  await page.click("dialog .guard-paths li:nth-child(1) button", "Remove");
+  await save();
+  await closed(page);
+  assert.deepEqual([sent("PUT", API).body.allowPaths.length, hub.db.guardrails.allowPaths.at(-1)], [200, "apps/one-more"]);
+});
+
+scenario("다른 창이 먼저 저장했으면 알리고, 두 창의 수정을 모두 남긴다", async ({ hub, page, expectedRefusals }) => {
+  expectedRefusals.push(API);
+  Object.assign(hub.db.guardrails, { allowPaths: ["apps/a", "apps/b"] });
+  await open(page);
+  await page.click("dialog label.guard-mode", "Rust only");
+  await page.click("dialog .guard-paths li:nth-child(1) button", "Remove");
+  await page.fill("#guard-path", "apps/mine");
+  const elsewhere = { mode: "auto", blockPythonExec: true, allowPaths: ["apps/a", "apps/b", "apps/today"] };
+  Object.assign(hub.db.guardrails, elsewhere);
+  await page.click("dialog button", "Save guardrails");
+  await page.see("dialog .form-error", "changed in another window");
+  assert.deepEqual([hub.db.guardrails.mode, hub.db.guardrails.allowPaths], [elsewhere.mode, elsewhere.allowPaths], "보지 못한 수정을 덮어쓰지 않는다");
+  const merged = { mode: "rust-only", blockPythonExec: true, allowPaths: ["apps/b", "apps/today", "apps/mine"] };
+  assert.deepEqual(await form(page), merged);
+  await page.click("dialog button", "Save guardrails");
+  await page.see(".toast", "Guardrails saved");
+  await closed(page);
+  assert.deepEqual([hub.db.guardrails.mode, hub.db.guardrails.blockPythonExec, hub.db.guardrails.allowPaths], Object.values(merged));
 });
 
 scenario("여덟 언어와 좁은 화면에서 잘리지 않는다", async ({ hub, page, clean }) => {

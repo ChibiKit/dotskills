@@ -37,7 +37,8 @@ export { globalInstructionFiles };
 const SKILL_NAME = "master-prompt";
 
 // 손으로 복붙된 비마커 섹션 중 공통 블록들이 대체하는 것들의 정확한 헤딩.
-// 헤딩이 정확히 일치할 때만 흡수한다(사용자가 헤딩을 바꿨으면 보존).
+// 헤딩이 정확히 일치하고, 본문의 모든 줄이 우리가 배포한 줄일 때만 흡수한다. 한 줄이라도 다르면 사용자가 더한
+// 규칙일 수 있으므로 남기고, `dotskills doctor --instructions` 가 골라서 정리할 항목(legacy-section)으로 알린다.
 // "한국어 답변 상시 규칙"은 RULE.md(매 턴 주입)와 사실상 같은 짧은 중복이라 흡수한다.
 // "한국어 출력 상시 규칙"(번역투·AI 관용구 제거 등 상세 humanize 지침)과 codemap 탐색
 // 원칙은 RULE.md 에 없는 고유 내용이라 흡수하지 않고 보존한다.
@@ -89,31 +90,40 @@ export const upsertPrinciplesBlock = (content) => upsertOwned(content, BLOCKS[0]
  * 손으로 복붙된 비마커 섹션을 제거한다. 제목 줄이 글자까지 같을 때만 지운다(줄 끝의 스페이스·탭만 무시한다).
  * 섹션은 제목 줄부터 다음 제목(어느 레벨이든)이나 마커 직전까지다. 코드 울타리 안의 제목은 본문이다.
  */
-export function removeHeadingSection(content, heading) {
+export const removeHeadingSection = (content, heading) => removeSections(content, (segment) => hasHeading(segment, heading));
+
+const hasHeading = (segment, heading) => segment.kind === "manual" && segment.heading?.replace(/[ \t]+$/, "") === heading;
+function removeSections(content, matches) {
   const { bom, segments } = parseInstructionSegments(content);
-  const matches = (segment) => segment.kind === "manual" && segment.heading?.replace(/[ \t]+$/, "") === heading;
   return bom + segments.filter((segment) => !matches(segment)).map((segment) => segment.raw).join("");
 }
 
+const linesOf = (text) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+// 짐작 금지 절의 옛 본문. 등록되지 않은 훅을 있다고 적은 줄이라 블록으로 바꾼다.
+const RETIRED_LINES = ["- 짐작하려 하면 강제 훅이 짐작하는 사고를 즉시 멈추고 원인 파악으로 되돌린다."];
+const SHIPPED_LINES = new Set([...RETIRED_LINES, ...BLOCKS.flatMap(({ body }) => ALL_HOSTS.flatMap((host) => linesOf(body(host))))]);
+/** 예전에 손으로 붙인 공통 규칙의 절인지. */
+export const isLegacySection = (segment) => ABSORB_HEADINGS.some((heading) => hasHeading(segment, heading));
+/** 그 절을 지워도 잃는 줄이 없는지. */
+const isRedundant = (segment) => isLegacySection(segment) && linesOf(segment.raw.slice(segment.heading.length)).every((line) => SHIPPED_LINES.has(line));
+
 /**
  * 한 호스트 파일 내용에 보안·짐작 금지·기억 블록을 단일 원천에서 멱등 주입한다.
- *  - 먼저 손 복붙 비마커 섹션(ABSORB_HEADINGS)을 흡수한다.
- *    pruneHeadings 로 받은 프로젝트 전용 규칙도 흡수한다.
+ *  - 먼저 손 복붙 비마커 섹션(ABSORB_HEADINGS) 가운데 블록과 겹치기만 하는 것을 흡수한다.
+ *    사용자가 골라 적은 pruneHeadings 의 프로젝트 전용 규칙은 내용과 관계없이 흡수한다.
  *  - 그다음 공통 블록을 principles 블록 뒤(없으면 최상단)에 차례로 둔다.
  *  - censor_unlock 등 그 밖의 사용자 마커·섹션은 건드리지 않는다.
  */
 export function upsertCommonBlocks(content, host, { pruneHeadings = [] } = {}) {
-  let out = content;
-  for (const heading of [...ABSORB_HEADINGS, ...pruneHeadings]) out = removeHeadingSection(out, heading);
+  let out = removeSections(content, (segment) => isRedundant(segment) || pruneHeadings.some((heading) => hasHeading(segment, heading)));
   for (const [index, block] of BLOCKS.entries()) if (index) out = upsertOwned(out, block, host, BLOCKS[index - 1]);
   return out;
 }
 
-/** 이 모듈이 넣은 블록과 그 뒤의 빈 줄 하나만 뺀다. 우리 마커가 손상됐거나 겹쳤으면 BrokenMarkerError 를 던진다. */
+/** 이 모듈이 넣은 블록과 그 뒤의 빈 줄 하나만 뺀다. 넣을 때처럼 마커가 하나라도 손상됐으면 BrokenMarkerError 를 던진다. 우리 블록이 남의 블록 안의 예시일 수 있다. */
 export function removeCommonBlocks(content) {
-  const { bom, segments, issues } = parseInstructionSegments(content), ours = new Set(BLOCKS.map((block) => block.id));
-  const broken = issues.filter((issue) => ours.has(issue.marker) || ours.has(issue.actual));
-  if (broken.length) throw new BrokenMarkerError(broken);
+  const { bom, segments, issues } = parseInstructionSegments(content);
+  if (issues.length) throw new BrokenMarkerError(issues);
   return bom + segments.map((segment, index) => {
     if (segment.kind === "owned") return "";
     return segments[index - 1]?.kind === "owned" ? segment.raw.replace(/^\r?\n/, "") : segment.raw;
@@ -176,6 +186,8 @@ export function installMasterPrompt({
       }
       tier1.push({ host, file, written });
       if (written) notes.push(`${host} 핵심 원칙 블록 ${prev === "" ? "생성" : "갱신"}: ${file}`);
+      const legacy = parseInstructionSegments(next).segments.filter(isLegacySection).length;
+      if (legacy) notes.push(`${host}: 예전 공통 규칙의 절 ${legacy}곳은 직접 더한 내용이 있어 남겼습니다. 정리하려면 dotskills doctor --instructions 로 확인하십시오`);
       if (pruneProjectRules) {
         const near = pruneHeadings.filter(h => parseInstructionSegments(prev).segments.some(s => s.kind === "manual" && s.heading?.startsWith(`${h} (`)));
         if (near.length) notes.push(`${host}: projectRuleHeadings 의 제목 ${near.length}개는 파일의 제목과 정확히 같지 않아 남겼습니다. 괄호 설명까지 그대로 적으십시오`);

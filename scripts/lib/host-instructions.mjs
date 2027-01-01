@@ -11,6 +11,7 @@ import { pathKey } from "../dotskills-config.mjs";
 import { codexHomes, uniqueDirs } from "./codex-homes.mjs";
 import { grokHome } from "./hook-files.mjs";
 import { ALL_HOSTS } from "./machine.mjs";
+import { tomlValue } from "./toml-values.mjs";
 
 // ---- dotskills 가 넣는 블록 ------------------------------------------------
 // 절대어("예외 없음")는 보안·비밀·하드코딩 방지에만 둔다. 일반 규칙은 근거가 있으면
@@ -90,12 +91,16 @@ export const endMarker = (id) => `<!-- END ${id} -->`;
 export const renderBlock = (id, body, eol) => [beginMarker(id), body, endMarker(id)].join("\n").replace(/\r?\n/g, eol);
 
 // ---- 파서 ------------------------------------------------------------------
-const MARKER = /^[ \t]*<!-- (BEGIN|END) ([A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+)*) -->[ \t]*$/;
+// 스페이스 네 칸이나 탭으로 들여쓴 줄은 코드 예시거나 앞 문단의 글이다. 거기 적힌 마커와 제목은 본문이다.
+const MARKER = /^ {0,3}<!-- (BEGIN|END) ([A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+)*) -->[ \t]*$/;
 // CommonMark: 울타리 앞은 스페이스 0~3칸뿐이고, 닫는 줄 뒤에는 스페이스와 탭만 온다. NBSP 같은 다른 공백은 글자다.
 const FENCE = /^ {0,3}(`{3,}|~{3,})([^]*)$/;
 // 마커 규격에 맞지 않는 BEGIN 주석도 남의 블록일 수 있다. 앞 절에 붙여 함께 지우지 않도록 여기서 나눈다.
 // CommonMark 의 ATX 제목: 스페이스 0~3칸, # 1~6개, 그 뒤는 스페이스·탭이나 줄 끝.
-const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/, BEGIN_LIKE = /^[ \t]*<!-- BEGIN /;
+const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/, BEGIN_LIKE = /^ {0,3}<!-- BEGIN /;
+// Setext 제목: 바로 위 문단 전체가 제목이 된다. 목록·인용·주석 줄은 문단을 시작하지 않는다.
+// CommonMark 는 목록에 이어 쓴 줄을 목록으로 보지만, 여기서는 제목으로 나눈다. 덜 지우는 쪽이 안전하다.
+const UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/, NOT_PARAGRAPH = /^(?: {0,3}(?:[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|>|<!--)|[ \t]*$)/, INDENTED = /^(?: {4}| {0,3}\t)/;
 
 /** 글의 첫 줄바꿈. 없으면 빈 글. */
 export const firstEol = (raw) => /\r?\n/.exec(raw)?.[0] ?? "";
@@ -107,26 +112,30 @@ export const markerId = (line) => MARKER.exec(line)?.[2] ?? null;
  *
  * kind: owned(우리 블록) · retired(옛 우리 블록) · foreign(남의 블록) · manual(마커 밖의 글, 제목마다 하나) · broken(짝이 맞지 않는 마커)
  * issues 가 비어 있지 않으면 어디까지가 블록인지 알 수 없으므로 파일을 고치지 않는다.
- * 코드 울타리 안의 마커와 제목은 본문이다.
- * @returns {{bom:string, eol:string, segments:{kind:string, id?:string, heading?:string, line:number, raw:string, duplicate?:boolean, reason?:string}[],
- *            issues:{reason:"unclosed-begin"|"unmatched-end"|"mismatched-end"|"duplicate-marker", marker:string, line:number, actual?:string}[]}}
+ * 코드 울타리와 들여쓴 코드 안의 마커와 제목은 본문이다. heading 은 raw 의 맨 앞 그대로다(Setext 면 밑줄까지).
+ * prose 는 raw 에서 코드 울타리를 뺀 글이다. 예시로 적은 명령을 지시로 읽지 않도록 진단은 이것을 본다.
+ * shortcut: 들여쓴 코드는 prose 에 남는다. 목록 속의 글과 가리려면 목록 깊이를 알아야 한다. 오탐이 보이면 Markdown 파서를 쓴다.
+ * @returns {{bom:string, eol:string, segments:{kind:string, id?:string, heading?:string, line:number, raw:string, prose:string, duplicate?:boolean, reason?:string}[],
+ *            issues:{reason:"unclosed-begin"|"unmatched-end"|"mismatched-end"|"duplicate-marker", marker:string, line:number}[]}}
  */
 export function parseInstructionSegments(raw) {
   const bom = raw.startsWith("\uFEFF") ? "\uFEFF" : "", body = raw.slice(bom.length);
   const segments = [], issues = [];
-  let open = null, manual = null, fence = null, line = 0;
-  const broken = (reason, segment, extra = {}) => {
+  // paragraph 는 지금 조각에서 이어지고 있는 문단의 자리다. 밑줄이 오면 거기서부터 새 제목이다.
+  let open = null, manual = null, fence = null, paragraph = null, line = 0;
+  const broken = (reason, segment) => {
     segments.push({ kind: "broken", ...segment, reason });
-    issues.push({ reason, marker: segment.id, line: segment.line, ...extra });
+    issues.push({ reason, marker: segment.id, line: segment.line });
   };
   // 마지막 줄에 줄바꿈이 없어도, 줄 안에 \r 만 있어도 글자를 잃지 않게 \n 으로만 자른다.
   for (const lineRaw of body.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
     const text = lineRaw.replace(/\r?\n$/, ""), ticks = FENCE.exec(text);
     line += 1;
     let marker = null, isHeading = false, starts = false;
+    const isCode = Boolean(fence || (ticks && !(ticks[1][0] === "`" && ticks[2].includes("`")))), prose = isCode ? "" : lineRaw;
     if (fence) {
       if (ticks && ticks[1][0] === fence.char && ticks[1].length >= fence.length && /^[ \t]*$/.test(ticks[2])) fence = null;
-    } else if (ticks && !(ticks[1][0] === "`" && ticks[2].includes("`"))) {
+    } else if (isCode) {
       // ``` 뒤에 ` 가 또 있으면 울타리가 아니라 한 줄짜리 코드다.
       fence = { char: ticks[1][0], length: ticks[1].length };
     } else {
@@ -136,21 +145,32 @@ export function parseInstructionSegments(raw) {
     }
     if (marker?.[1] === "BEGIN") {
       if (open) broken("unclosed-begin", open);
-      manual = null;
-      open = { id: marker[2], line, raw: lineRaw };
+      manual = paragraph = null;
+      open = { id: marker[2], line, raw: lineRaw, prose };
     } else if (open) {
       open.raw += lineRaw;
+      open.prose += prose;
       if (!marker) continue;
       const { id } = open;
       if (marker[2] === id) segments.push({ kind: OWNED.has(id) ? "owned" : RETIRED.has(id) ? "retired" : "foreign", ...open });
-      else broken("mismatched-end", open, { actual: marker[2] });
+      else broken("mismatched-end", open);
       open = null;
     } else if (marker) {
-      manual = null;
-      broken("unmatched-end", { id: marker[2], line, raw: lineRaw });
+      manual = paragraph = null;
+      broken("unmatched-end", { id: marker[2], line, raw: lineRaw, prose });
     } else {
-      if (!manual || starts) segments.push(manual = { kind: "manual", line, raw: "", ...(isHeading && { heading: text }) });
+      if (!manual || starts) segments.push(manual = { kind: "manual", line, raw: "", prose: "", ...(isHeading && { heading: text }) });
+      const isUnderline = paragraph && !isCode && UNDERLINE.test(text);
+      if (isUnderline) {
+        const { raw: at, prose: from, line: first } = paragraph, title = { kind: "manual", line: first, raw: manual.raw.slice(at), prose: manual.prose.slice(from) };
+        if (at) { manual.raw = manual.raw.slice(0, at); manual.prose = manual.prose.slice(0, from); segments.push(title); } else segments[segments.length - 1] = title;
+        manual = title;
+        manual.heading = manual.raw + text;
+      }
+      if (isCode || starts || isUnderline || NOT_PARAGRAPH.test(text)) paragraph = null;
+      else if (!INDENTED.test(text)) paragraph ??= { raw: manual.raw.length, prose: manual.prose.length, line };
       manual.raw += lineRaw;
+      manual.prose += prose;
     }
   }
   if (open) broken("unclosed-begin", open);
@@ -259,20 +279,9 @@ export function instructionSources({ home, env }) {
   return sources.map((source) => ({ ...source, writable: source.role === "source" && isWritable(source.file) }));
 }
 
-/**
- * Grok 설정에서 Claude 지시 읽기를 껐는지([compat.claude] agents = false). 읽기만 하고 쓰지 않는다.
- * shortcut: 구역과 점 표기만 읽는다. 인라인 표({ agents = false })로 끈 사용자가 생기면 TOML 파서로 바꾼다.
- */
+/** Grok 설정에서 Claude 지시 읽기를 껐는지(compat.claude.agents = false). 읽기만 하고 쓰지 않는다. */
 function claudeCompatOff(file) {
-  let text, section = "";
-  try { text = fs.readFileSync(file, "utf8"); } catch { return false; }
-  for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
-    const header = /^\s*\[([^[\]]+)\]\s*(?:#.*)?$/.exec(line), pair = /^\s*([\w."' -]+?)\s*=\s*(\w+)\s*(?:#.*)?$/.exec(line);
-    if (header) section = `${header[1]}.`;
-    else if (/^\s*\[\[/.test(line)) section = "[].";
-    else if (pair && `${section}${pair[1]}`.replace(/["'\s]/g, "") === "compat.claude.agents") return pair[2] === "false";
-  }
-  return false;
+  try { return tomlValue(fs.readFileSync(file, "utf8"), ["compat", "claude", "agents"]) === "false"; } catch { return false; }
 }
 
 /**

@@ -135,6 +135,66 @@ test("blockPythonExec: 스크립트가 속한 프로젝트와 mode 로 판정하
   assert.equal(box.shell("python --version", "docker"), false);
 });
 
+test("도구가 받은 작업 폴더에서 실행 대상과 쓰기 대상을 푼다", (t) => {
+  const box = sandbox(t, MONOREPO, { blockPythonExec: true });
+  const app = "apps/example-app";
+  const calls = (command, dir) => ({
+    exec_command: { tool_name: "exec_command", tool_input: { cmd: command, workdir: dir } },
+    shell_command: { tool_name: "shell_command", tool_input: { command, workdir: dir } },
+    run_command: { toolCall: { name: "run_command", args: { CommandLine: command, Cwd: dir } } },
+    bash: { tool_name: "Bash", tool_input: { command, cwd: dir } },
+  });
+  for (const [session, python, rust] of [["docker", app, "src"], ["docker", box.at("docker", app), box.at("docker/src")], ["docker/" + app, ".", "../../src"]]) {
+    for (const command of ["python src/main.py", "python -c 'print(1)'", "echo ok > new.py", "touch new.py"]) {
+      for (const [dir, deny] of [[python, false], [rust, true]]) {
+        for (const [tool, payload] of Object.entries(calls(command, dir))) {
+          assert.equal(box.check({ cwd: box.at(session), ...payload }).deny, deny, `${tool}: ${session} → ${dir}: ${command}`);
+        }
+      }
+    }
+  }
+  // 작업 폴더 입력 뒤의 cd 는 그 폴더에서 이어 간다.
+  assert.equal(box.check({ cwd: box.at("docker"), ...calls("cd example-app && python src/main.py", "apps").exec_command }).deny, false);
+  assert.equal(box.check({ cwd: box.at("docker"), ...calls("cd ../.. && python src/main.py", app).exec_command }).deny, true);
+});
+
+test("검색어·출력할 글·커밋 글에 적힌 Python 명령은 실행이 아니다", (t) => {
+  const box = sandbox(t, MONOREPO, { blockPythonExec: true });
+  const quiet = [
+    `printf "%s" "python -c example"`,
+    `git grep -n "python -m" README.md`,
+    `echo "Use python -m pytest for this project"`,
+    `echo Use python -m pytest`,
+    `rg 'python -c' docs | head -5`,
+    `git log --oneline --grep "python -c"`,
+    `git commit -m "docs: explain python - <<EOF"`,
+    `git commit -F - <<'EOF'\npython -c 'x'\nEOF`,
+    `git status; echo "python tools/old.py"`,
+  ];
+  const live = [
+    `python -c 'print(1)'`,
+    `echo "start" && python -c 'print(1)'`,
+    `echo "$(python -c 'print(1)')"`,
+    `echo "python -c 'print(1)'" | sh`,
+    `echo "python -c 1" | xargs -I{} bash -c {}`,
+    `echo "python -c 1" > run.sh; sh run.sh`,
+    `bash -c "python -c 'print(1)'"`,
+    `rg --pre "python -c x" word`,
+    `git -c core.pager="python -c x" log`,
+    `echo "닫지 않은 따옴표; python -c 'print(1)'`,
+    `echo a | python - `,
+    `printf x; python - <<'EOF'\nprint(1)\nEOF`,
+  ];
+  for (const blockPythonExec of [false, true]) {
+    box.configure({ blockPythonExec });
+    for (const command of quiet) assert.equal(box.shell(command, "docker"), false, command);
+    for (const command of live) assert.equal(box.shell(command, "docker"), true, command);
+  }
+  const ps = (command) => box.check({ tool_name: "PowerShell", cwd: box.at("docker"), tool_input: { command } }).deny;
+  for (const command of [`Write-Output "python -c example"`, `Select-String -Pattern "python -m" README.md`]) assert.equal(ps(command), false, command);
+  for (const command of [`Write-Output (python -c "print(1)")`, `Write-Output "python -c 1" | iex`]) assert.equal(ps(command), true, command);
+});
+
 test("기존 설정 파일: 옛 이름과 모르는 값, 깨진 파일", (t) => {
   const box = sandbox(t, ["rust/Cargo.toml"]);
   const load = (value) => { box.configure(value); const { mode, blockPythonExec, allowPaths, allowModules, corrupt } = loadPyGuardConfig({ dotHome: box.dotHome }); return [mode, blockPythonExec, allowPaths, allowModules, corrupt]; };

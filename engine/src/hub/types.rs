@@ -451,6 +451,41 @@ fn segments_overlap(a: &str, b: &str) -> bool {
     ok[0][0]
 }
 
+/// 노드 하나에 한 일.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeChange {
+    Added,
+    Updated,
+    Deleted,
+}
+
+impl NodeChange {
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Updated => "updated",
+            Self::Deleted => "deleted",
+        }
+    }
+}
+
+/// 서버가 스스로 남긴 개정의 까닭. 사람의 메모에는 없어서, 화면은 이것이 있을 때만 메모를 번역한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeEdited {
+    pub node_id: NodeId,
+    pub change: NodeChange,
+}
+
+/// 개정에 남길 메모.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Note<'a> {
+    Text(&'a str),
+    Node(NodeEdited),
+}
+
 /// API 로 나가는 이름이 camelCase 인 도메인 모델.
 macro_rules! model {
     ($($(#[$meta:meta])* $name:ident { $($(#[$fmeta:meta])* $field:ident: $ty:ty),+ $(,)? })+) => {$(
@@ -480,6 +515,8 @@ model! {
         snapshot: Value,
         author: String,
         note: String,
+        /// 노드 하나를 고쳐 서버가 남긴 판에만 있다.
+        node_edited: Option<NodeEdited>,
         created_at: String,
     }
     Node {

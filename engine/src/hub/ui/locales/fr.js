@@ -422,6 +422,7 @@ export default {
   "error.already_resolved": "Ce conflit est déjà résolu",
   "error.still_contradicts": "Le nouveau texte enfreint toujours la règle",
   "error.STALE_BRIEF": "Le brief n’est plus à jour",
+  "error.settings_changed": "Les réglages ont changé dans une autre fenêtre",
   "error.budget_too_small": "Le budget de tokens est trop petit",
   "error.verify_failed": "La vérification a échoué",
   "error.invalid_path": "Le chemin n’est pas valide",
@@ -467,6 +468,7 @@ export default {
   "guardrails.file": "Enregistré dans {path}",
   "guardrails.save": "Enregistrer les garde-fous",
   "guardrails.saved": "Garde-fous enregistrés",
+  "guardrails.merged": "Les réglages ont changé dans une autre fenêtre pendant votre modification. Vos changements ont été ajoutés aux nouveaux réglages. Vérifiez-les, puis enregistrez à nouveau",
   "guardrailsMode.off": "Désactivé",
   "guardrailsMode.rust-only": "Rust uniquement",
   "guardrailsMode.auto": "Automatique (par défaut)",
@@ -476,4 +478,7 @@ export default {
   "guardrailsHint.auto": "Comme Rust uniquement. Si l’exécution de Python est aussi bloquée, cela concerne également les dossiers sans fichier de projet.",
   "guardrailsHint.always": "Bloque partout, y compris dans les projets Python.",
   "errorDetail.guardrails_unreadable": "{path} n’est pas un JSON valide. Tant qu’il n’est pas corrigé, le hook bloque Python partout. Corrigez ou supprimez le fichier, puis réessayez",
+  "errorDetail.guardrails_too_many_paths": "{maxPaths} chemins au maximum peuvent être enregistrés, et il y en aurait {count}. Retirez d’abord ceux dont vous n’avez plus besoin",
+  "errorDetail.guardrails_path_too_long": "Un chemin peut contenir {maxChars} caractères au maximum, et celui-ci en contient {count}",
+  "errorDetail.guardrails_path_control": "Un chemin ne peut pas contenir de saut de ligne, de tabulation ni d’autre caractère de contrôle",
 };

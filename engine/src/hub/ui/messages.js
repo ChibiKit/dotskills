@@ -58,18 +58,18 @@ export function eventText({ kind, summary, payload }) {
 }
 
 /**
- * A note is a person's own words, except for the few the server writes by itself. It writes `created` and
- * `proposed` only on a spec's first version; a person's note always comes with a later one.
+ * A note is a person's own words, even when they read like the server's. The server marks the notes it writes for a
+ * block with `nodeEdited`. It writes `created` and `proposed` only on a spec's first version; a person's note always
+ * comes with a later one.
  */
-export function revisionNote(note, version) {
-  const [, id, change] = /^(NODE-\d+) (added|updated|deleted)$/.exec(note) ?? [];
-  const name = change ?? (version === 1 && (note === "created" || note === "proposed") ? note : undefined);
-  return name ? label("revisionNote", name, { id }) : raw(note);
+export function revisionNote({ note, version, nodeEdited }) {
+  if (nodeEdited) return label("revisionNote", nodeEdited.change, { id: nodeEdited.nodeId });
+  return version === 1 && (note === "created" || note === "proposed") ? label("revisionNote", note) : raw(note);
 }
 
 /* ---------- Errors ---------- */
 
-/** The title of these errors already says everything the server's English sentence does. */
+/** The title of these errors already says everything the server's English sentence does, unless a `reason` comes with it. */
 const TITLE_ONLY = new Set([
   "bad_request", "csrf_invalid", "origin_forbidden", "host_forbidden", "method_not_allowed", "request_timeout", "length_required",
   "payload_too_large", "unsupported_mime", "headers_too_large", "busy", "already_resolved", "STALE_BRIEF", "verify_failed",
@@ -80,11 +80,12 @@ const ERROR_FIELDS = {
   field: (value) => label("field", value),
   conflictIds: (value) => value.join(", "),
   minimum_tokens: (value) => number(value), maxBytes: (value) => number(value),
+  maxPaths: (value) => number(value), maxChars: (value) => number(value), count: (value) => number(value),
 };
 
 /** What to say after the title of an error: a message, the server's own words, or nothing. */
 export function errorDetail({ code, reason, message, ...fields }) {
-  if (TITLE_ONLY.has(code)) return undefined;
+  if (TITLE_ONLY.has(code) && !reason) return undefined;
   if (code === "claim_conflict" && fields.conflict) return fileClash(fields.conflict);
   if (code === "cycle_detected" && fields.cycle) return fields.cycle.join(" → ");
   if (code === "not_found" && fields.id) return fields.id;

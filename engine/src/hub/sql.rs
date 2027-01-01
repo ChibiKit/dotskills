@@ -189,8 +189,15 @@ pub(super) fn insert_spec(tx: &Connection, new: &NewSpec) -> HubResult<Spec> {
 }
 
 /// 지금의 명세와 노드를 통째로 남긴다.
-pub(super) fn snapshot(tx: &Connection, spec: &Spec, author: &str, note: &str) -> HubResult<SpecRevision> {
-    let content = json!({ "spec": spec, "nodes": nodes_of_spec(tx, spec.id)? });
+pub(super) fn snapshot(tx: &Connection, spec: &Spec, author: &str, note: Note<'_>) -> HubResult<SpecRevision> {
+    let mut content = json!({ "spec": spec, "nodes": nodes_of_spec(tx, spec.id)? });
+    let note = match note {
+        Note::Text(text) => text.to_owned(),
+        Note::Node(edited) => {
+            content[NODE_EDITED] = json!(edited);
+            format!("{} {}", edited.node_id, edited.change.name())
+        }
+    };
     Ok(tx.query_row(
         "INSERT INTO spec_revisions(spec_id,version,snapshot_json,author,note,created_at)
          VALUES(?1,?2,?3,?4,?5,?6) RETURNING *",
@@ -455,7 +462,24 @@ macro_rules! row {
     };
 }
 row!(spec_row -> Spec { id, title, north_star, status, version, created_by, created_at, updated_at });
-row!(revision_row -> SpecRevision { id, spec_id, version, author, note, created_at; snapshot = "snapshot_json" });
+/// 개정 기록의 JSON 에서 `NodeEdited` 를 두는 칸. 표를 바꾸지 않아 옛 판도 같은 파일을 읽는다.
+const NODE_EDITED: &str = "nodeEdited";
+
+pub(super) fn revision_row(r: &Row<'_>) -> rusqlite::Result<SpecRevision> {
+    let mut snapshot: Value = from_text(r, "snapshot_json")?;
+    // 이 칸이 없던 때의 기록은 서버가 쓴 것인지 알 수 없어 적힌 글 그대로 보여 준다.
+    let node_edited = snapshot.as_object_mut().and_then(|all| all.remove(NODE_EDITED)).and_then(|found| serde_json::from_value(found).ok());
+    Ok(SpecRevision {
+        id: r.get("id")?,
+        spec_id: r.get("spec_id")?,
+        version: r.get("version")?,
+        snapshot,
+        author: r.get("author")?,
+        note: r.get("note")?,
+        node_edited,
+        created_at: r.get("created_at")?,
+    })
+}
 row!(node_row -> Node {
     id, spec_id, issue_id, kind, title, body, priority, checked, immutable, superseded, superseded_by, position, created_by, created_at, updated_at
 });

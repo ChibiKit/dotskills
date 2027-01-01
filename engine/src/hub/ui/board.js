@@ -1,5 +1,5 @@
 // Board & Live: Kanban or hierarchy on the left, the live agent feed on the right, issue details in a drawer.
-import { label, number, tr, trn } from "./i18n.js";
+import { fold, label, number, tr, trn } from "./i18n.js";
 import { eventText, stampVerdict } from "./messages.js";
 
 const COLUMNS = ["Todo", "InProgress", "R1Review", "R1Fix", "R2Pass", "Done"];
@@ -39,7 +39,7 @@ export function createBoardView(root, ctx) {
     h("div.board-main", null,
       h("div.board-bar", null,
         h("div.segmented", { role: "group", "aria-label": tr("board.layout") }, modeButtons),
-        h("input.search", { type: "search", placeholder: tr("board.filter"), "aria-label": tr("board.filterLabel"), oninput: (event) => { filter = event.target.value.toLowerCase(); render(); } }),
+        h("input.search", { type: "search", placeholder: tr("board.filter"), "aria-label": tr("board.filterLabel"), oninput: (event) => { filter = fold(event.target.value); render(); } }),
         counts),
       stage),
     h("aside.feed-panel", null, h("h2", null, tr("board.activity")), feed));
@@ -96,8 +96,8 @@ export function createBoardView(root, ctx) {
   }
 
   function visibleIssues() {
-    return issues.filter((issue) => [issue.id, issue.title, issue.assignee, ...(issue.owns ?? []), ...activeClaims(issue.claims).flatMap((claim) => [claim.agent, claim.pattern])]
-      .join(" ").toLowerCase().includes(filter));
+    return issues.filter((issue) => fold([issue.id, issue.title, issue.assignee, ...(issue.owns ?? []), ...activeClaims(issue.claims).flatMap((claim) => [claim.agent, claim.pattern])]
+      .join(" ")).includes(filter));
   }
 
   function render() {

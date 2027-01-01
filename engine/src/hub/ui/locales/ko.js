@@ -422,6 +422,7 @@ export default {
   "error.already_resolved": "이미 해결된 충돌입니다",
   "error.still_contradicts": "새 글도 규칙과 어긋납니다",
   "error.STALE_BRIEF": "브리프가 오래되었습니다",
+  "error.settings_changed": "다른 창에서 설정이 바뀌었습니다",
   "error.budget_too_small": "토큰 예산이 너무 작습니다",
   "error.verify_failed": "검증에 실패했습니다",
   "error.invalid_path": "경로가 올바르지 않습니다",
@@ -467,6 +468,7 @@ export default {
   "guardrails.file": "저장 위치: {path}",
   "guardrails.save": "가드레일 저장",
   "guardrails.saved": "가드레일을 저장했습니다",
+  "guardrails.merged": "고치는 동안 다른 창에서 설정이 바뀌었습니다. 고치던 내용을 새 설정에 더했으니 확인한 뒤 다시 저장하세요",
   "guardrailsMode.off": "끄기",
   "guardrailsMode.rust-only": "Rust 만",
   "guardrailsMode.auto": "자동(기본값)",
@@ -476,4 +478,7 @@ export default {
   "guardrailsHint.auto": "‘Rust 만’과 같습니다. Python 실행도 막도록 켜면 프로젝트 파일이 없는 폴더의 실행까지 막습니다.",
   "guardrailsHint.always": "Python 프로젝트를 포함해 어디서나 막습니다.",
   "errorDetail.guardrails_unreadable": "{path} 파일이 올바른 JSON 이 아닙니다. 고칠 때까지 훅은 모든 곳에서 Python 을 막습니다. 파일을 고치거나 지운 뒤 다시 시도하세요",
+  "errorDetail.guardrails_too_many_paths": "경로는 {maxPaths}개까지 저장할 수 있는데 {count}개가 됩니다. 필요 없는 경로를 먼저 지우세요",
+  "errorDetail.guardrails_path_too_long": "경로 하나는 {maxChars}자까지인데 이 경로는 {count}자입니다",
+  "errorDetail.guardrails_path_control": "경로에는 줄바꿈, 탭 같은 제어 문자를 쓸 수 없습니다",
 };

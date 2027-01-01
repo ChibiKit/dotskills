@@ -181,8 +181,10 @@ impl Checker {
             Ok(entries) => entries,
             Err(e) => return self.report(if dir.is_empty() { "." } else { dir }, &e),
         };
-        for entry in entries {
-            let name = entry.file_name().to_string_lossy().into_owned();
+        // Each filesystem lists in its own order; module-map.mjs sorts by UTF-16 code units too.
+        let mut entries: Vec<_> = entries.into_iter().map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry)).collect();
+        entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+        for (name, entry) in entries {
             let rel = if dir.is_empty() { name } else { format!("{dir}/{name}") };
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => {

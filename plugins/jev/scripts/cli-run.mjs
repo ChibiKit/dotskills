@@ -36,14 +36,15 @@ function releaseDir(dir) {
 
 /**
  * 시간 초과면 CLI 를 끊게 하고, 끝난 것을 보거나 killMs 가 지나면 돌아온다. 그때 남은 것은 cli-guard 가 마저 끊으므로 호출자는 기다리지 않고 나가도 된다.
+ * killBy 를 주면 답을 기다리는 상한은 그대로 두고, 끊기를 기다리는 것만 그 시각에 멈춘다.
  * temporaryCwd 면 cwd 는 이 호출만의 임시 폴더다. 다 쓴 뒤 releaseDir 로 지운다.
  * @returns {Promise<{code?: number, stdout: string, stderr: string, error?: string}>}
  */
-export function runProcess({ file, args }, { input = "", timeoutMs, killMs, cwd, env, temporaryCwd = false }) {
+export function runProcess({ file, args }, { input = "", timeoutMs, killMs, killBy = Infinity, cwd, env, temporaryCwd = false }) {
   return new Promise(resolve => {
     // killMs 가 있으면 띄우는 데 든 시간도 상한에 넣고, 끝낼 시각까지 남은 만큼만 끊고 기다린다.
     // 답을 받는 호출은 띄운 뒤부터 잰다. 바쁜 PC 에서는 띄우는 것도 오래 걸려, 그 시간까지 빼면 CLI 가 답하기 전에 끊긴다.
-    const t0 = Date.now(), graceMs = () => (killMs ? Math.max(0, t0 + timeoutMs + killMs - Date.now()) : KILL_GRACE_MS);
+    const t0 = Date.now(), graceMs = () => (killMs ? Math.max(0, t0 + timeoutMs + killMs - Date.now()) : Math.max(0, Math.min(KILL_GRACE_MS, killBy - Date.now())));
     // detached 여야 jev 가 어떻게 끝나든 cli-guard 가 남아 정리를 마친다.
     const guard = spawn(process.execPath, [GUARD, temporaryCwd ? "remove" : "keep", file, ...args], { cwd, env, windowsHide: true, detached: true, stdio: ["pipe", "pipe", "pipe", "ipc"] });
     const entry = { guard, cwd }, pipes = [guard.stdin, guard.stdout, guard.stderr];
@@ -68,6 +69,8 @@ export function runProcess({ file, args }, { input = "", timeoutMs, killMs, cwd,
     guard.stderr.setEncoding("utf8").on("data", c => { if (stderr.length < 4000) stderr += c; });
     guard.stdin.on("error", () => {});
     guard.on("error", e => { error ||= String(e.message || e); finish(); });
+    // remove 인 cli-guard 는 작업 폴더를 지우려고 연결이 끊길 때까지 남는다. 닫히기를 기다리면 서로 기다리게 된다.
+    guard.on("message", m => { if (m === "ended" && error) finish(); });
     guard.on("exit", () => running.delete(entry));
     guard.on("close", finish);
     guard.stdin.end(input);
@@ -90,7 +93,7 @@ export async function callCli({ name, model, launch }, { prompt, schema, timeout
     const reserve = adapter.cleanup ? Math.min(CLEANUP_MS, Math.floor(timeoutMs * CLEANUP_SHARE)) : 0;
     const { args, env } = adapter.call({ model, schema, dir, session });
     const options = { cwd: dir, env: childEnv(env), temporaryCwd: true };
-    const r = await runProcess({ file: launch.file, args: [...launch.args, ...args] }, { ...options, input: prompt, timeoutMs: timeoutMs - reserve });
+    const r = await runProcess({ file: launch.file, args: [...launch.args, ...args] }, { ...options, input: prompt, timeoutMs: timeoutMs - reserve, killBy: deadline - Math.floor(reserve / 2) });
     const cleanupWarning = adapter.cleanup && await cleanSession(name, { file: launch.file, args: [...launch.args, ...adapter.cleanup(session)] }, { ...options, deadline });
     const warning = cleanupWarning ? { cleanupWarning } : {};
     if (r.error) return { error: r.error, ...warning };

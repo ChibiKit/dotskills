@@ -71,6 +71,9 @@ export const label = (group, name, vars) => () => (Object.hasOwn(en, `${group}.$
 export const sayable = (group, name, vars) => Object.hasOwn(en, `${group}.${name}`)
   && [...en[`${group}.${name}`].matchAll(/\{(\w+)\}/g)].every(([, hole]) => vars[hole] !== undefined);
 
+/** Text for searching: letter case and composed or decomposed letters (a Mac may paste `가` as two) make no difference. */
+export const fold = (text) => text.normalize("NFC").toLowerCase();
+
 export const number = (value, options) => () => value.toLocaleString(current, options);
 
 /* ---------- Keeping the page in step ---------- */

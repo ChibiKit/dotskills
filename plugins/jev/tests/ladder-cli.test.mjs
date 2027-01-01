@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { runProcess } from "../scripts/cli-run.mjs";
+import { callCli, runProcess } from "../scripts/cli-run.mjs";
 
 const NAMES = ["claude", "codex", "gemini", "opencode", "grok"];
 const CLI_RUN = new URL("../scripts/cli-run.mjs", import.meta.url).href;
@@ -111,7 +111,7 @@ test("실패한 CLI 다음에 다른 CLI 가 답하고, --strict·강제는 첫 
 });
 
 test("시간 초과: 자식과 손자를 모두 끝낸 뒤 상한 안에서 강등한다", async t => {
-  const f = hanging(t, { clis: ["claude", "codex"], mode: { claude: "hang", codex: "hang" }, JEV_CLI_TIMEOUT_MS: "1500" }), t0 = Date.now(), r = await f.jev(noul);
+  const f = hanging(t, { clis: ["claude", "codex"], mode: { claude: "hang", codex: "hang" }, JEV_CLI_TIMEOUT_MS: "4000" }), t0 = Date.now(), r = await f.jev(noul);
   assert.ok(Date.now() - t0 < 12_000, `${Date.now() - t0}ms`);
   assert.equal(r.status, 0);
   assert.equal(r.json.degraded, true);
@@ -141,6 +141,23 @@ test("호출자가 계속 살아 있어도, 작업 폴더를 지울 일이 없�
   const r = await runProcess({ file: process.execPath, args: [FAKE, "--no-session-persistence"] }, { timeoutMs: 3000, killMs: 50, env: f.env });
   assert.match(r.error, /시간 초과/);
   await assertTreeGone(f.asked()[0]);
+});
+
+test("임시 폴더를 쓰는 호출도 CLI 가 끝나면 바로 돌아오고, 남겨 둔 몫으로 세션을 정리한다", async t => {
+  const f = hanging(t, { clis: ["grok"], mode: { grok: "hang" } });
+  for (const key of Object.keys(f.env).filter(k => k.startsWith("FAKE_CLI_"))) { process.env[key] = f.env[key]; t.after(() => { delete process.env[key]; }); }
+  // 끊는 데 걸린 시간을 부모가 끝까지 기다렸는지 본다. 끝난 CLI 를 두고 더 기다리면 KILL_GRACE_MS(3초)를 꽉 채운다.
+  const timeoutMs = 20_000, launch = { file: process.execPath, args: [FAKE] }, t0 = Date.now();
+  const r = await callCli({ name: "grok", model: "m", launch }, { prompt: "질문", timeoutMs }), ms = Date.now() - t0;
+  assert.match(r.error, /시간 초과 \(16000ms\)/);
+  assert.ok(ms <= timeoutMs, `${ms}ms`);
+  assert.ok(!("cleanupWarning" in r), r.cleanupWarning);
+  assert.ok(f.calls().some(c => c.cleanup), "세션 정리를 불렀다");
+  // 짧은 상한에서는 정리할 시간이 모자랄 수 있어도 상한은 지킨다.
+  const t1 = Date.now(), short = await callCli({ name: "grok", model: "m", launch }, { prompt: "질문", timeoutMs: 1500 });
+  assert.match(short.error, /시간 초과 \(1200ms\)/);
+  assert.ok(Date.now() - t1 < 1500 + 1000, `${Date.now() - t1}ms`);
+  for (const call of f.asked()) await assertTreeGone(call);
 });
 
 test("시험 도구: jev 가 상한 안에 끝나지 않으면 끝내고 실패한다", async t => {

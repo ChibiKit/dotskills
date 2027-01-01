@@ -7,9 +7,11 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { pathKey } from "../dotskills-config.mjs";
 import { codexHomes, uniqueDirs } from "./codex-homes.mjs";
 import { discoverAgyConfigDirs, grokHome } from "./hook-files.mjs";
 import { BLOCKS, firstEol, HOST_AGENT, instructionSources, parseInstructionSegments, readInstructionFile, renderBlock, resolveReads } from "./host-instructions.mjs";
+import { isLegacySection } from "./master-prompt-install.mjs";
 import { hostSkillRoots, RETIRED_PLUGINS } from "./registry.mjs";
 
 const BLOAT_RATIO = 0.6;
@@ -24,6 +26,7 @@ const RULES = {
   "stale-block": "warn",
   bloat: "warn",
   "orphan-plugin": "info",
+  "legacy-section": "info",
   "dup-topic": "info",
   "orphan-skill": "info",
   "dup-section": "info",
@@ -33,6 +36,8 @@ const RANK = ["fail", "warn", "info"];
 const childrenOf = (dir) => { try { return fs.readdirSync(dir); } catch { return []; } };
 const textOf = (file) => { try { return fs.readFileSync(file, "utf8"); } catch { return ""; } };
 const bodyOf = (segment) => segment.raw.slice(segment.heading?.length ?? 0).trim();
+/** 코드 울타리를 뺀 본문. */
+const proseOf = (segment) => segment.prose.slice(segment.heading?.length ?? 0);
 const normalize = (raw) => raw.replace(/\r\n/g, "\n").split("\n").map((line) => line.trimEnd()).join("\n").trim();
 const topicOf = (heading) => heading.normalize("NFKC").replace(/^#+/, "").replace(/\([^)]*\)/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim().toLowerCase();
 const groupBy = (items, keyOf) => { const groups = new Map(); for (const item of items) { const key = keyOf(item); groups.set(key, [...groups.get(key) ?? [], item]); } return groups; };
@@ -100,7 +105,7 @@ export function inspectInstructions({ home, env }) {
     const docs = effectiveFiles.map(read);
     const twice = BLOCKS.filter(({ id }) => docs.filter((doc) => doc.segments.some((segment) => segment.kind === "owned" && segment.id === id)).length > 1);
     if (twice.length) add("dup-effective", [host], `함께 읽는 파일들에 dotskills 블록 ${twice.length}개가 겹칩니다`);
-    const agents = new Set(docs.flatMap((doc) => [...doc.text.matchAll(/worklog\.mjs[^\n]*?--agent\s+([\w-]+)/g)].map((match) => match[1])));
+    const agents = new Set(docs.flatMap((doc) => [...doc.segments.map((segment) => segment.prose).join("").matchAll(/worklog\.mjs[^\n]*?--agent\s+([\w-]+)/g)].map((match) => match[1])));
     if (agents.size > 1) add("conflict-agent", [host], `worklog 작성자(--agent)가 ${agents.size}가지로 갈립니다`);
     const [own] = effectiveFiles.filter((file) => directFiles.includes(file));
     const ratio = own && limitBytes ? read(own).bytes.length / limitBytes : 0;
@@ -113,13 +118,15 @@ export function inspectInstructions({ home, env }) {
 
   for (const { file, host, doc } of targets) {
     const { segments, issues, eol } = doc, loose = segments.filter((segment) => segment.kind === "manual" || segment.kind === "foreign");
-    if (issues.length) add("broken-marker", [host], `손상된 마커 ${issues.length}곳: ${issues[0].reason} L${issues[0].line}`, { file, lines: issues.map((issue) => issue.line) });
+    // 고치는 것은 파일마다 한 번이지만, 손상은 그 파일을 읽는 모든 호스트의 일이다.
+    const readers = reads.filter((item) => item.effectiveFiles.some((target) => pathKey(target) === pathKey(file))).map((item) => item.host);
+    if (issues.length) add("broken-marker", [...new Set([host, ...readers])], `손상된 마커 ${issues.length}곳: ${issues[0].reason} L${issues[0].line}`, { file, lines: issues.map((issue) => issue.line) });
 
-    const claims = segments.filter((segment) => segment.kind === "foreign" && /다른 모든 (?:지시|규칙)|보다 (?:항상 )?우선|최우선|overrides? (?:all|any)\b|(?:highest|top) priority|takes? (?:precedence|priority) over/i.test(segment.raw));
+    const claims = segments.filter((segment) => segment.kind === "foreign" && /다른 모든 (?:지시|규칙)|보다 (?:항상 )?우선|최우선|overrides? (?:all|any)\b|(?:highest|top) priority|takes? (?:precedence|priority) over/i.test(segment.prose));
     if (claims.length) add("conflict-priority", [host], `외부 블록 ${claims.length}개가 최우선을 주장합니다`, { file, segments: claims });
 
     const hooks = hookText(host, { home, env });
-    const missing = loose.filter((segment) => [...segment.raw.matchAll(/강제 훅\s*\(\s*`?([\w.-]+)`?\s*\)/g)].some((match) => !hooks.includes(match[1])));
+    const missing = loose.filter((segment) => [...segment.prose.matchAll(/강제 훅\s*\(\s*`?([\w.-]+)`?\s*\)/g)].some((match) => !hooks.includes(match[1])));
     if (missing.length) add("claim-missing-hook", [host], `강제 훅이라 적었으나 등록이 없는 곳 ${missing.length}곳`, { file, segments: missing });
 
     const stale = segments.flatMap((segment) => {
@@ -134,17 +141,20 @@ export function inspectInstructions({ home, env }) {
 
     // 제목이 도구 이름을 내걸고 본문이 그 명령을 안내할 때만 절 전체를 그 도구의 것으로 본다.
     const gone = [...RETIRED_PLUGINS].filter((name) => !skills.isActive(host, name));
-    const guides = loose.filter((segment) => quoted(segment.raw).some((name) => gone.includes(name)));
-    const whole = guides.filter((segment) => segment.heading && quoted(segment.raw).some((name) => gone.includes(name) && new RegExp(`(?<![\\w-])${name}(?![\\w-])`, "i").test(segment.heading)));
+    const guides = loose.filter((segment) => quoted(segment.prose).some((name) => gone.includes(name)));
+    const whole = guides.filter((segment) => segment.heading && quoted(proseOf(segment)).some((name) => gone.includes(name) && new RegExp(`(?<![\\w-])${name}(?![\\w-])`, "i").test(segment.heading)));
     const partial = guides.filter((segment) => !whole.includes(segment));
     if (whole.length) add("orphan-plugin", [host], `은퇴한 도구를 안내하는 절 ${whole.length}곳`, { file, segments: whole, edits: removal(whole) });
     if (partial.length) add("orphan-plugin", [host], `은퇴한 도구를 언급하는 절 ${partial.length}곳`, { file, segments: partial });
 
     const dead = new Map(loose.flatMap((segment) => {
-      const named = new Set([...segment.raw.matchAll(/`\/?([a-z0-9][a-z0-9-]*)`\s*(?:skill\b|스킬)/gi)].map((match) => match[1]));
-      return quoted(segment.raw).filter((name) => !skills.isActive(host, name) && (skills.isArchived(name) || named.has(name))).map((name) => [name, segment.line]);
+      const named = new Set([...segment.prose.matchAll(/`\/?([a-z0-9][a-z0-9-]*)`\s*(?:skill\b|스킬)/gi)].map((match) => match[1]));
+      return quoted(segment.prose).filter((name) => !skills.isActive(host, name) && (skills.isArchived(name) || named.has(name))).map((name) => [name, segment.line]);
     }));
     if (dead.size) add("orphan-skill", [host], `활성 폴더에 없는 스킬 ${dead.size}개를 부릅니다`, { file, lines: [...new Set(dead.values())].sort((a, b) => a - b) });
+
+    const legacy = segments.filter(isLegacySection);
+    if (legacy.length) add("legacy-section", [host], `예전 공통 규칙의 절 ${legacy.length}곳(직접 더한 내용 확인)`, { file, segments: legacy, edits: removal(legacy) });
 
     const topics = [...groupBy(segments.filter((segment) => segment.heading && topicOf(segment.heading)), (segment) => topicOf(segment.heading)).values()].filter((group) => group.length > 1);
     const same = (group) => new Set(group.map((segment) => normalize(segment.raw))).size === 1;

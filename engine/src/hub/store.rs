@@ -295,7 +295,7 @@ impl HubStore {
     pub fn create_spec(&mut self, new: &NewSpec) -> HubResult<Spec> {
         self.write(|tx| {
             let spec = insert_spec(tx, new)?;
-            snapshot(tx, &spec, &spec.created_by, "created")?;
+            snapshot(tx, &spec, &spec.created_by, Note::Text("created"))?;
             log(tx, None, Some(spec.id), &spec.created_by, "spec.created", &spec.title, json!({}))?;
             Ok(spec)
         })
@@ -350,7 +350,7 @@ impl HubStore {
             let node = insert_node(tx, new)?;
             let kind = if node.kind == NodeKind::Constraint { "constraint.added" } else { node_event(&node) };
             log_node(tx, &node, &node.created_by, kind, "added")?;
-            intel::node_edited(tx, &node, &node.created_by, "added", Bump::IfApproved)?;
+            intel::node_edited(tx, &node, &node.created_by, NodeChange::Added, Bump::IfApproved)?;
             Ok(node)
         })
     }
@@ -391,7 +391,7 @@ impl HubStore {
             let node = patch_node(tx, node, patch)?;
             log_node(tx, &node, agent, node_event(&node), "updated")?;
             if patch.rewords() || bump == Bump::Always {
-                intel::node_edited(tx, &node, agent, "updated", bump)?;
+                intel::node_edited(tx, &node, agent, NodeChange::Updated, bump)?;
             }
             Ok(node)
         })
@@ -404,7 +404,7 @@ impl HubStore {
             ensure_owner_open(tx, node.issue_id)?;
             tx.execute("DELETE FROM nodes WHERE id=?1", [id])?;
             log_node(tx, &node, agent, node_event(&node), "deleted")?;
-            intel::node_edited(tx, &node, agent, "deleted", Bump::IfApproved)
+            intel::node_edited(tx, &node, agent, NodeChange::Deleted, Bump::IfApproved)
         })
     }
 

@@ -29,6 +29,13 @@ fn finds(old: (&str, &str), new: (&str, &str)) {
     assert!(found.score >= 0.5 && found.score <= 1.0, "{}", found.score);
 }
 
+/// `old` 만 있을 때 `new` 를 제안한 결과.
+fn proposed(old: (&str, &str), new: (&str, &str)) -> ProposeSpecResult {
+    let (_dir, mut store) = hub();
+    let _ = propose(&mut store, old.0, old.1, json!([]));
+    propose(&mut store, new.0, new.1, json!([]))
+}
+
 /// 색인에 `text` 를 품은 행의 수.
 fn indexed(db: &Connection, text: &str) -> i64 {
     db.query_row("SELECT count(*) FROM hub_fts_trigram WHERE hub_fts_trigram MATCH ?1", [format!("\"{text}\"")], |r| r.get(0)).unwrap()
@@ -87,6 +94,68 @@ fn two_character_words_are_found() {
     // 복합어 가운데의 두 글자는 앞부분 찾기도 세 글자 조각도 놓친다.
     finds(("모바일결제", "빠르게"), ("결제", "빠르게"));
     finds(("新規認証", "安全"), ("認証", "安全"));
+}
+
+/// 히라가나와 `要` 는 낱말을 잇는 글자이기도 해서, 나누기만 하면 이 말들은 사라진다.
+#[test]
+fn a_title_made_of_joining_characters_is_found() {
+    for (old, new, phrase) in [
+        (("お知らせ一覧", "通知"), ("お知らせ", "お知らせ"), "お知らせ"),
+        (("お知らせ", "一覧を表示"), ("お知らせ", "内容を更新"), "お知らせ"),
+        (("文档摘要管理", "系统"), ("摘要", "摘要"), "摘要"),
+        (("線上摘要匯出", "檔案"), ("摘要", "摘要"), "摘要"),
+    ] {
+        // 어느 쪽을 먼저 만들어도 같다.
+        for (old, new) in [(old, new), (new, old)] {
+            let result = proposed(old, new);
+            assert_eq!(result.action, ProposeAction::SimilarFound, "{old:?} / {new:?}");
+            assert!(result.similar[0].score > 0.0 && result.similar[0].score <= 1.0);
+            assert!(result.similar[0].shared.iter().any(|word| word == phrase), "{:?}", result.similar);
+        }
+    }
+    // 제목의 일부가 같은 것은 똑같은 제목보다 낮게 적는다.
+    assert!(proposed(("お知らせ一覧", "通知"), ("お知らせ", "内容を更新")).similar[0].score < 1.0);
+    // 조사뿐인 말과 관계없는 말은 나오지 않는다.
+    for (old, new) in [(("お知らせ一覧", "通知"), ("から", "内容を更新")), (("お知らせ", "一覧を表示"), ("ログイン", "内容を更新")), (("文档摘要管理", "系统"), ("支付", "付款"))] {
+        assert_eq!(proposed(old, new).action, ProposeAction::Created, "{old:?} / {new:?}");
+    }
+}
+
+#[test]
+fn a_short_title_is_found_from_a_longer_compound() {
+    for (one, other) in [(("결제", "결제를 한다"), ("모바일결제", "모바일결제를 한다")), (("認証", "認証"), ("新規認証機能", "新規認証機能"))] {
+        for (old, new) in [(one, other), (other, one)] {
+            assert_eq!(proposed(old, new).action, ProposeAction::SimilarFound, "{old:?} / {new:?}");
+        }
+    }
+}
+
+#[test]
+fn titles_of_different_symbols_are_different() {
+    assert_eq!(proposed(("📚", "도서 검색"), ("🚚", "도서 반납")).action, ProposeAction::Created);
+    let same = proposed(("📚", "도서 검색"), (" 📚 ", "창고 정리"));
+    assert_eq!((same.action, same.similar[0].score), (ProposeAction::SimilarFound, 1.0));
+}
+
+/// 같은 글을 완성형(NFC)과 분해형(NFD)으로 적은 것.
+#[test]
+fn composed_and_decomposed_text_are_the_same() {
+    let apart = "\u{1106}\u{1169}\u{1107}\u{1161}\u{110b}\u{1175}\u{11af}\u{1100}\u{1167}\u{11af}\u{110c}\u{1166}";
+    for (old, new) in [
+        (("모바일결제", "결제"), (apart, "\u{1100}\u{1167}\u{11af}\u{110c}\u{1166}")),
+        ((apart, "빠르게"), ("결제", "빠르게")),
+        (("がめん設計", "画面"), ("か\u{3099}めん設計", "画面")),
+        (("Año nuevo", "Ventas"), ("An\u{303}o nuevo", "Ventas")),
+    ] {
+        for (old, new) in [(old, new), (new, old)] {
+            assert_eq!(proposed(old, new).action, ProposeAction::SimilarFound, "{old:?} / {new:?}");
+        }
+    }
+    // 저장한 글은 적은 그대로다.
+    assert_eq!(proposed(("x", "y"), (apart, "z")).spec.unwrap().title, apart);
+    // 규칙 충돌도 표기가 달라 비켜 가지 못한다.
+    let (rule, wish) = ("네트워크 호출 금지", "\u{1102}\u{1166}\u{1110}\u{1173}\u{110b}\u{116f}\u{110f}\u{1173} 호출 허용");
+    assert_eq!(approval(rule, "제안", wish), (1, Err("open_rule_conflict")));
 }
 
 #[test]

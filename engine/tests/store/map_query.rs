@@ -155,6 +155,20 @@ fn check_agrees_with_the_js_checker() {
     drift(BOTH, &["odd.zzz"]);
     write(".modular-build.json", r#"{"ext": 3}"#);
     drift(BOTH, &["ext는 문자열 배열"]);
+
+    // 저장소 밖에서는 폴더를 직접 돈다. 파일시스템이 주는 순서와 관계없이 같은 순서로 적는다.
+    let plain = tempfile::tempdir().unwrap();
+    let dirs = ["a", "B", "_c", "\u{10000}", "\u{ffe6}"];
+    for dir in dirs {
+        let dir = plain.path().join(dir);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("x.js"), "// X").unwrap();
+        fs::write(dir.join("MODULE_MAP.md"), "### `.`\n- 파일: `x.js`").unwrap();
+    }
+    fs::write(plain.path().join("MODULE_MAP.md"), dirs.map(|dir| format!("[{dir}]({dir}/MODULE_MAP.md)")).join("\n")).unwrap();
+    let (_, text) = check(plain.path(), BOTH);
+    let order: Vec<&str> = text.lines().filter_map(|line| line.strip_prefix("지도: ")?.split_once("MODULE_MAP.md")).map(|(dir, _)| dir.trim_end_matches(['/', '\\'])).collect();
+    assert_eq!(order, ["B", "", "_c", "a", "\u{10000}", "\u{ffe6}"], "{text}");
 }
 
 #[test]

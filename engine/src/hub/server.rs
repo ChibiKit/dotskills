@@ -46,6 +46,8 @@ pub enum ErrorKind {
     PayloadTooLarge,
     UnsupportedMime,
     HeadersTooLarge,
+    /// 화면이 읽은 뒤에 설정 파일이 바뀌었다.
+    SettingsChanged,
     Internal,
     Busy,
 }
@@ -64,6 +66,7 @@ impl ErrorKind {
             Self::PayloadTooLarge => (413, "payload_too_large"),
             Self::UnsupportedMime => (422, "unsupported_mime"),
             Self::HeadersTooLarge => (431, "headers_too_large"),
+            Self::SettingsChanged => (409, "settings_changed"),
             Self::Internal => (500, "internal"),
             Self::Busy => (503, "busy"),
         }

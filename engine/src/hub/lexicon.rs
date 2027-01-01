@@ -3,6 +3,7 @@
 //! README 와 같은 여덟 언어를 안다. 영어·스페인어·프랑스어·독일어는 낱말 경계로, 한국어·일본어·중국어는 글자 그대로 찾는다.
 //! 다른 언어나 팀의 말은 `Settings` 의 `forbidWords`·`allowWords` 로 더한다.
 //! shortcut: 낱말만 견주므로 모순을 놓치거나 지나치게 알릴 수 있다. 뜻까지 가려야 하면 모델 판정을 더한다.
+use super::nfc::compose;
 use super::settings::{Ratio, Settings};
 use super::types::{Node, NodeKind};
 use regex::Regex;
@@ -113,11 +114,21 @@ fn is_ideograph(c: char) -> bool {
 }
 
 fn is_kana(c: char) -> bool {
-    matches!(c, '\u{3040}'..='\u{30ff}')
+    is_hiragana(c) || matches!(c, '\u{30a0}'..='\u{30ff}')
+}
+
+fn is_hiragana(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{309f}')
+}
+
+/// 견주기 전의 글. 조합 방식과 대소문자가 다른 것을 하나로 모은다.
+fn normal(text: &str) -> String {
+    compose(text).to_lowercase()
 }
 
 /// 사용자가 더한 말은 낱말이 통째로 맞을 때만 센다(`off` 는 `offline` 이 아니다).
 fn custom(words: &[String]) -> Option<Regex> {
+    let words: Vec<String> = words.iter().map(|word| compose(word).into_owned()).collect();
     let word = |w: &String| {
         let edge = |c: Option<char>| if c.is_some_and(|c| c.is_alphanumeric() && !is_cjk(c)) { r"\b" } else { "" };
         format!("{}{}{}", edge(w.chars().next()), regex::escape(w), edge(w.chars().last()))
@@ -150,7 +161,7 @@ impl Lexicon {
 
     /// 금지 신호가 하나라도 있으면 금지다(`추가 금지`, `must not allow`).
     fn polarity(&self, text: &str) -> Option<Polarity> {
-        let lower = text.to_lowercase();
+        let lower = normal(text);
         let known = BUILT_IN.neutral.replace_all(&lower, " ");
         let plain = BUILT_IN.double_negative.replace_all(&known, " ");
         let has = |built_in: &Regex, custom: &Option<Regex>| {
@@ -167,7 +178,7 @@ impl Lexicon {
 
     /// 방향을 나타내는 말과 흔한 낱말을 지운 글의 낱말. 조사가 붙은 그대로다.
     fn content_words(&self, text: &str) -> Vec<String> {
-        let mut plain = text.to_lowercase();
+        let mut plain = normal(text);
         let built_in = [&BUILT_IN.neutral, &BUILT_IN.double_negative, &BUILT_IN.forbid, &BUILT_IN.allow];
         for signal in built_in.into_iter().chain(&self.forbid).chain(&self.allow) {
             plain = signal.replace_all(&plain, " ").into_owned();
@@ -183,7 +194,12 @@ impl Lexicon {
 
     /// 비슷한 명세를 찾을 때의 핵심어.
     pub(super) fn keywords(&self, text: &str) -> BTreeSet<String> {
-        let pieces = self.stems(text).into_iter().flat_map(|w| segments(&w));
+        let pieces = self.stems(text).into_iter().flat_map(|w| {
+            let mut pieces = segments(&w);
+            pieces.retain(|piece| piece.chars().count() > 1);
+            // `お知らせ`·`摘要` 는 잇는 글자에서 나누면 남는 것이 없다. 그때는 나누지 않은 말이 핵심어다.
+            if pieces.is_empty() && is_phrase(&w) { vec![w] } else { pieces }
+        });
         distinct(pieces.filter(|w| w.chars().count() > 1).collect())
     }
 
@@ -265,7 +281,7 @@ impl Lexicon {
         let text = if body.trim().is_empty() { title.to_owned() } else { format!("{title}: {body}") };
         let title_words = self.rule_words(title);
         // 낱말의 자리를 소문자에서 찾으므로 나누는 것도 소문자에서 한다.
-        let lower = body.to_lowercase();
+        let lower = normal(body);
         let mut sentences = self.sentences(&lower);
         if sentences.is_empty() {
             sentences.push(title);
@@ -292,8 +308,27 @@ pub(super) struct Statement {
 }
 
 pub(super) fn words(text: &str) -> Vec<String> {
-    let lower = text.to_lowercase();
+    let lower = normal(text);
     lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_owned).collect()
+}
+
+/// 홀로 뜻이 있는 한글·한자·가나 말. 두 글자뿐인 히라가나는 거의 조사나 어미다.
+fn is_phrase(text: &str) -> bool {
+    let least = if text.chars().all(is_hiragana) { 3 } else { 2 };
+    text.chars().count() >= least && text.chars().all(is_cjk) && !STOP_WORDS.contains(&text)
+}
+
+/// 한 제목 전체가 다른 제목의 낱말 속에 그대로 있으면 그 말과, 긴 제목에서 차지하는 몫. 핵심어로 나누면서 잃은 말도 찾는다.
+/// 규칙 충돌은 승인을 막으므로 이 비교를 쓰지 않는다.
+pub(super) fn title_phrase(a: &str, b: &str) -> Option<(String, f64)> {
+    let (one, other) = (words(a), words(b));
+    let within = |short: &[String], long: &[String]| {
+        let (phrase, whole) = (short.concat(), long.concat());
+        let found = is_phrase(&phrase) && (phrase == whole || long.iter().any(|word| word.contains(&phrase)));
+        let share = phrase.chars().count() as f64 / whole.chars().count().max(1) as f64;
+        found.then_some((phrase, share))
+    };
+    within(&one, &other).or_else(|| within(&other, &one))
 }
 
 /// 띄어 쓰지 않는 중국어·일본어 글을 견줄 수 있게 나눈다. 한자는 두 글자씩, 가타카나는 이어진 만큼 묶고 히라가나는 버린다.

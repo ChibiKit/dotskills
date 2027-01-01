@@ -422,6 +422,7 @@ export default {
   "error.already_resolved": "Dieser Konflikt ist bereits gelöst",
   "error.still_contradicts": "Der neue Text verletzt die Regel weiterhin",
   "error.STALE_BRIEF": "Das Briefing ist veraltet",
+  "error.settings_changed": "Die Einstellungen wurden in einem anderen Fenster geändert",
   "error.budget_too_small": "Das Token-Budget ist zu klein",
   "error.verify_failed": "Die Prüfung ist fehlgeschlagen",
   "error.invalid_path": "Der Pfad ist ungültig",
@@ -467,6 +468,7 @@ export default {
   "guardrails.file": "Gespeichert in {path}",
   "guardrails.save": "Leitplanken speichern",
   "guardrails.saved": "Leitplanken gespeichert",
+  "guardrails.merged": "Die Einstellungen wurden während der Bearbeitung in einem anderen Fenster geändert. Deine Änderungen wurden in die neuen Einstellungen übernommen. Prüfe sie und speichere erneut",
   "guardrailsMode.off": "Aus",
   "guardrailsMode.rust-only": "Nur Rust",
   "guardrailsMode.auto": "Automatisch (Standard)",
@@ -476,4 +478,7 @@ export default {
   "guardrailsHint.auto": "Wie „Nur Rust“. Wird auch das Ausführen blockiert, gilt das zusätzlich für Ordner ohne Projektdatei.",
   "guardrailsHint.always": "Überall blockieren, auch in Python-Projekten.",
   "errorDetail.guardrails_unreadable": "{path} ist kein gültiges JSON. Bis das behoben ist, blockiert der Hook Python überall. Korrigiere oder lösche die Datei und versuche es erneut",
+  "errorDetail.guardrails_too_many_paths": "Höchstens {maxPaths} Pfade können gespeichert werden, es wären aber {count}. Entferne zuerst nicht mehr benötigte Pfade",
+  "errorDetail.guardrails_path_too_long": "Ein Pfad darf höchstens {maxChars} Zeichen haben, dieser hat {count}",
+  "errorDetail.guardrails_path_control": "Ein Pfad darf keine Zeilenumbrüche, Tabulatoren oder andere Steuerzeichen enthalten",
 };
