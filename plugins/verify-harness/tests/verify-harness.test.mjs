@@ -413,7 +413,7 @@ test("호스트별 쓰기와 셸 입력에 같은 정책을 적용한다", t => 
   assert.equal(check({ command: patch("*** Update File: src/key.js\n@@\n+++ " + token) }).permissionDecision, "deny");
   const moved = patch("*** Add File: note.md\n+ok\n*** Update File: old.txt\n*** Move to: src/key.py\n@@\n+" + token);
   assert.match(check({ command: moved.replaceAll("\n", "\r\n") }).permissionDecisionReason, /key\.py.*하드코딩/);
-  assert.equal(check({ patch: patch('*** Update File: settings.json\n@@\n+{"dir":"/Users/fictitious/work"}') }).permissionDecision, "deny");
+  assert.equal(check({ patch: patch('*** Update File: settings.json\n@@\n+{"dir":"/Users/someone/work"}') }).permissionDecision, "deny");
   const policy = patch("*** Update File: dot/py-allow.json\n@@\n+{}");
   for (const input of [{ command: policy }, policy]) {
     assert.match(check(input).permissionDecisionReason, /py-allow-protected/);
@@ -440,7 +440,7 @@ test("호스트별 쓰기와 셸 입력에 같은 정책을 적용한다", t => 
   ]) {
     for (const [file, content, expected] of [
       ["sample.js", token, true], ["sample.py", token, true],
-      ["settings.json", '{"dir":"/Users/fictitious/work"}', true],
+      ["settings.json", '{"dir":"/Users/someone/work"}', true],
       ["dot/py-allow.json", "{}", true], ["sample.js", "const key = process.env.KEY", false],
     ]) {
       const out = run(payload(file, content));
@@ -451,7 +451,7 @@ test("호스트별 쓰기와 셸 입력에 같은 정책을 적용한다", t => 
     ["Bash", { command: "echo '" + token + "' > sample.js" }, true],
     ["shell_command", { command: "cat > sample.js <<'EOF'\n" + token + "\nEOF" }, true],
     ["exec_command", { cmd: "printf '%s' '" + token + "' | tee sample.js" }, true],
-    ["PowerShell", { command: "Set-Content -Path settings.json -Value '{\"dir\":\"/Users/fictitious/work\"}'" }, true],
+    ["PowerShell", { command: "Set-Content -Path settings.json -Value '{\"dir\":\"/Users/someone/work\"}'" }, true],
     ["PowerShell", { command: "'" + token + "' | Out-File -FilePath sample.js" }, true],
     ["Bash", { command: "echo '{}' > dot/py-allow.json" }, true],
     ["Bash", { command: "echo 'const key = process.env.KEY' > sample.js" }, false],
