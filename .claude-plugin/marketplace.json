@@ -14,7 +14,7 @@
     },
     {
       "name": "project-journal",
-      "version": "1.2.5",
+      "version": "1.2.6",
       "source": "./plugins/project-journal",
       "description": "세션이 끊겨도 남는 프로젝트 기록. 흔적은 훅이 기계적으로 쌓고, 완료 항목은 이관되며, 기록이 뒤처지면 종료를 막는다."
     },
@@ -50,7 +50,7 @@
     },
     {
       "name": "context-mode",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "source": "./plugins/context-mode",
       "description": "대형 명령 출력·테스트 로그·웹 페치를 로컬 SQLite FTS5/BM25에 저장하고 요약만 컨텍스트에 반환하는 경량 컨텍스트 압축 훅."
     },

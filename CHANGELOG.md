@@ -3,6 +3,15 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
+## [1.46.1] - 2027-01-01
+
+### Fixed
+- The native CLI now forwards `guide`, `test-affected`, `eval-gate`, `hook-mode` and `--help` to the script handlers.
+- Regression tests enforce strict fail-closed behavior. If any file loads a module by a computed name, `test-affected` selects the full test suite.
+
+### Documentation
+- The READMEs in eight languages, two SVG diagrams and the Wiki now use one comparison throughout: without dotskills versus with dotskills. Field measurements appear alongside the results.
+
 ## [1.46.0] - 2027-01-01
 
 ### Added
