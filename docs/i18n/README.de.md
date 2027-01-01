@@ -297,7 +297,7 @@ Jeder Git-Worktree hat seine eigene Datenbank, sofern du weder `--root` noch `--
 
 Die Weboberfläche gibt es in English, 한국어, 日本語, 简体中文, 繁體中文, Español, Français und Deutsch. Sie folgt der Browsersprache und lässt sich in der oberen Leiste umstellen. Die Suche nach ähnlichen Spezifikationen nutzt zusätzlich einen FTS5-`trigram`-Index und findet so auch Komposita und Text ohne Leerzeichen auf Koreanisch, Japanisch und Chinesisch.
 
-> **Das Upgrade ist eine Einbahnstraße.** Wenn v2.0.1 `hub.sqlite` zum ersten Mal öffnet, hebt es das Schema von Version 1 auf 2 an und behält deine Daten. Danach verweigert v2.0.0 das Öffnen der Datei. Wenn du zurückwechseln können möchtest, kopiere vorher `.dotskills/hub.sqlite*`, während nichts den Hub benutzt.
+> **Das Upgrade ist eine Einbahnstraße.** Wenn v2.0.1 oder neuer `hub.sqlite` zum ersten Mal öffnet, hebt es das Schema von Version 1 auf 2 an und behält deine Daten. Danach verweigert v2.0.0 das Öffnen der Datei. Wenn du zurückwechseln können möchtest, kopiere vorher `.dotskills/hub.sqlite*`, während nichts den Hub benutzt.
 
 ### Befehle
 

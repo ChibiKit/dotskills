@@ -296,7 +296,7 @@ Cada worktree de Git tiene su propia base de datos salvo que indiques `--root` o
 
 La interfaz web está disponible en English, 한국어, 日本語, 简体中文, 繁體中文, Español, Français y Deutsch. Sigue el idioma del navegador y puedes cambiarlo en la barra superior. La búsqueda de especificaciones similares usa además un índice `trigram` de FTS5, así que encuentra palabras compuestas y texto sin espacios en coreano, japonés y chino.
 
-> **La actualización no tiene vuelta atrás.** La primera vez que v2.0.1 abre `hub.sqlite`, actualiza el esquema de la versión 1 a la 2 y conserva tus datos. A partir de entonces, v2.0.0 se niega a abrir el archivo. Si quieres poder volver atrás, copia antes `.dotskills/hub.sqlite*` mientras nada esté usando el hub.
+> **La actualización no tiene vuelta atrás.** La primera vez que v2.0.1 o una versión posterior abre `hub.sqlite`, actualiza el esquema de la versión 1 a la 2 y conserva tus datos. A partir de entonces, v2.0.0 se niega a abrir el archivo. Si quieres poder volver atrás, copia antes `.dotskills/hub.sqlite*` mientras nada esté usando el hub.
 
 ### Comandos
 

@@ -3,11 +3,100 @@
 Versions follow [Semantic Versioning](https://semver.org/). Notes for releases before 1.41.0 are on the
 [releases page](https://github.com/ChibiKit/dotskills/releases).
 
-## Unreleased
+## [2.0.2] - 2027-01-02
 
-- Preserve decimal budget ratios, active claims and complete Unicode characters in session briefs.
-- Ignore empty Git markers and align the Node.js requirement with SQLite FTS5 support.
-- Add help for `instructions` and `doctor`. Clarify native commands, selection previews, hub output, approved specs and artifact backups.
+**v2.0.2 is a bug-fix release for v2.0.1. It keeps your own text in instruction files, and keeps everyone's edits when several people or agents use the hub at once.** Commands and the hub `schema_version` stay the same. See Compatibility.
+
+It resolves the 73 observations recorded in a full re-check of v2.0.1. Some of them describe the same problem, so the list below is shorter.
+
+### Added
+- Show the usage of `dotskills instructions` and `dotskills doctor` with `--help` or `-h`. Both used to end with a usage error.
+- Accept an `Idempotency-Key` when you add a block, revise a spec or upload an artifact, as well as when you create an issue or a spec.
+- Send `baseNodes`, the `updatedAt` of each block you read, together with `baseVersion` when you revise or approve a spec or delete a block. The request is refused if a block has changed since. Callers that send no base work as before.
+- Send `baseVersion` with `PUT /api/guardrails`, using the `version` from `GET`. If the settings have changed since, the save is refused with `409` and `settings_changed`. Callers that leave it out work as before.
+
+### Changed
+- Require Node.js 22.16 or later in the 22.x line, or 24 or later, in `package.json`. The README already said so, but the package accepted versions whose SQLite cannot store decisions.
+- Keep a hand-written section from an older setup when it contains any line that dotskills did not ship. `install` used to replace it because of its heading alone. `doctor --instructions` lists such sections as `legacy-section`, so you can choose what to remove.
+- Keep the answers to `Idempotency-Key` in the hub database for 7 days instead of the latest 256 in memory.
+
+### Fixed
+
+**Instruction files**
+- Leave a file unchanged when any block marker in it is damaged, also when you uninstall. A dotskills block inside a damaged outer block could be removed together with your text.
+- Treat markers and headings in indented code as text. Accept markers with tabs or repeated spaces, and outer blocks with any name, such as `team:rules`.
+- Recognize headings underlined with `===` or `---`, so a cleanup stops before your next section.
+- Stop suggesting the removal of a whole section because only its heading names a retired tool, and stop reading commands inside fenced code as instructions.
+- Report a damaged shared file for every host that reads it.
+- Plan a file that two hosts share only once. Applying such a plan could fail with `PLAN_STALE`.
+- Count only the files a host really reads toward its size limit, and show a section that several findings remove only once.
+- Read the Grok CLI setting `compat.claude.agents` in every TOML form, including inline tables and quoted keys.
+
+**Editing specs and issues in the hub**
+- Save your text to the spec you typed it in. Opening another spec while `Save my text` was running could write the remaining fields to that other spec.
+- Send only the fields you edited, so saving no longer restores old values in the others.
+- Check what you were looking at before a spec is revised or approved or a block is deleted, and show newer text first.
+- Notice a draft block that was edited without a version, so a later save no longer replaces it silently.
+- Keep a draft discarded when you choose `Load latest`. It came back when the spec was opened again.
+- Keep line breaks in verification commands when you edit another field of an issue.
+- Lock a form while it is being saved, and open one dialog on a double click.
+- Create an item only once when a request is repeated after a server restart, or through another server that uses the same database.
+
+**Finding similar specs**
+- Find short titles and compounds in Korean, Japanese and Chinese, such as `お知らせ` and `摘要`, whichever spec was added first.
+- Treat composed and decomposed Unicode forms of the same text as equal.
+- Stop rating different titles made only of symbols as 100% similar.
+
+**Hub layout and language**
+- Wrap tabs and option buttons on narrow screens. Some were cut off in Spanish, French and German.
+- Translate only the revision notes that the hub wrote itself. Notes written by people stay as they are.
+
+**Linear import**
+- Keep local edits when an export only writes the same ID or time differently, or changes nothing but `updatedAt`.
+- Keep local edits, including a changed assignee, when one export has no assignee column.
+
+**Claims and session briefs**
+- Read `{a,b}` and `[a-z]` exactly in `--owns`, so a claim no longer covers other files.
+- Treat a name with a dot as a folder when the repository has such a folder, so overlapping claims are refused.
+- Use fractional budget ratios as written in the session hook, so it agrees with the command line.
+- Keep active claims when a long brief is shortened, and never cut an emoji in half.
+
+**Guardrails**
+- Keep changes made in another window. If the settings changed after you opened them, the page combines both edits and asks you to check them before you save again.
+- Return the settings that your own request saved, also when two hubs save at the same time.
+- Keep a path that is too long, and say why it or a list of more than 200 paths cannot be saved. Long paths used to be cut without a message.
+- Refuse settings sent as a JSON array without field names.
+- Judge a command by the folder the tool runs it in, so a Python project in a subfolder is no longer blocked.
+- Stop treating Python commands in search terms, commit messages and printed examples as commands to run.
+
+**Command line and hooks**
+- Allow one-line code that prints only the names, number or length of environment variables. The check that protects secret values refused some of these commands.
+- Return from `jev` as soon as the judging CLI has ended after a time limit. It could wait about 3 more seconds and skip the cleanup of the CLI session.
+- List files in the same order in the Node.js and Rust versions of `dotskills map check`, also in a folder without Git.
+- Skip a `.git` entry without a `HEAD`, such as an empty folder, and look for the repository further up. The Node.js and Rust hooks now agree on which project a folder belongs to.
+- List the missing commands in the main help, and show options that cannot be combined as alternatives.
+
+**Documentation**
+- Correct the README in all eight languages:
+  - Which commands need the Rust engine.
+  - How to get the hash for a selected cleanup.
+  - Which hub commands do not print JSON.
+  - When `brief_hash` changes.
+  - What the hooks check in a project without a hub.
+- Explain that a full hub backup needs both the database and the `.dotskills/hub-artifacts/` folder.
+- Correct the v2.0.1 note on Linear projects with conflicting names. The import is refused only for names read from issues when the project is missing from the project list.
+
+**Tests**
+- Remove links correctly on Linux, and delete the temporary home of the installation tests.
+- Delete the remaining temporary files, keep browser paths short, and make tests that depend on timing reliable on a busy computer.
+
+### Compatibility
+- v2.0.2 opens a v2.0.1 `hub.sqlite` without a schema upgrade. `schema_version` stays 2.
+- The first start adds one table for repeated requests. v2.0.1 ignores it, so you can go back.
+- v2.0.0 still cannot open a database that v2.0.1 or later has opened.
+- Saving guardrails creates an empty `py-allow.json.lock` beside the settings file. It stays there on purpose.
+
+Run `dotskills install` after updating. The hub needs the Rust engine.
 
 ## [2.0.1] - 2027-01-02
 

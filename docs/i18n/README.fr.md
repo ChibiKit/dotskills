@@ -298,7 +298,7 @@ Chaque worktree Git a sa propre base, sauf si vous précisez `--root` ou `--db`.
 
 L’interface web existe en English, 한국어, 日本語, 简体中文, 繁體中文, Español, Français et Deutsch. Elle suit la langue du navigateur, et vous pouvez la changer dans la barre supérieure. La recherche de spécifications similaires utilise aussi un index FTS5 `trigram` : elle retrouve les mots composés et le texte sans espaces en coréen, en japonais et en chinois.
 
-> **La mise à jour est à sens unique.** La première fois que la v2.0.1 ouvre `hub.sqlite`, elle fait passer le schéma de la version 1 à la version 2 en conservant vos données. La v2.0.0 refuse alors d’ouvrir le fichier. Pour pouvoir revenir en arrière, copiez d’abord `.dotskills/hub.sqlite*` pendant que rien n’utilise le hub.
+> **La mise à jour est à sens unique.** La première fois que la v2.0.1 ou une version ultérieure ouvre `hub.sqlite`, elle fait passer le schéma de la version 1 à la version 2 en conservant vos données. La v2.0.0 refuse alors d’ouvrir le fichier. Pour pouvoir revenir en arrière, copiez d’abord `.dotskills/hub.sqlite*` pendant que rien n’utilise le hub.
 
 ### Commandes
 
