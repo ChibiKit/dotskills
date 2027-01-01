@@ -114,6 +114,16 @@ pub(super) fn timestamp(text: Option<&str>) -> HubResult<String> {
     Ok(time.to_rfc3339_opts(SecondsFormat::Millis, true))
 }
 
+/// 지금. 시계가 그대로거나 뒤로 갔으면 `before` 바로 다음이다. 고칠 때마다 달라져야 고친 것을 시각으로 알아본다.
+pub(super) fn later_than(before: &str) -> HubResult<String> {
+    let now = timestamp(None)?;
+    if now.as_str() > before {
+        return Ok(now);
+    }
+    let Ok(before) = DateTime::parse_from_rfc3339(before) else { return Ok(now) };
+    Ok((before + chrono::Duration::milliseconds(1)).with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Millis, true))
+}
+
 pub(super) fn required(field: &'static str, value: &str) -> HubResult<()> {
     if value.trim().is_empty() {
         return Err(InputProblem::EmptyField { field }.into());
@@ -234,7 +244,7 @@ pub(super) fn patch_node(tx: &Connection, mut node: Node, patch: &NodePatch) -> 
     set(&mut node.priority, patch.priority);
     set(&mut node.checked, patch.checked);
     required("title", &node.title)?;
-    node.updated_at = timestamp(None)?;
+    node.updated_at = later_than(&node.updated_at)?;
     tx.execute(
         "UPDATE nodes SET title=?2,body=?3,priority=?4,checked=?5,updated_at=?6 WHERE id=?1",
         params![node.id, node.title, node.body, node.priority, node.checked, node.updated_at],

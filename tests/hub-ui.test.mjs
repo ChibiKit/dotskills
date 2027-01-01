@@ -27,9 +27,11 @@ scenario("기획서 화면", async ({ t, hub, page, sent, clean, visit, expected
     await clean("기획서");
     await page.shot("1-specs.png");
 
+    const cart = hub.db.nodes.find((node) => node.title.startsWith("The cart"));
+    const baseNodes = { [cart.id]: cart.updatedAt };
     await page.click('[data-kind="AcceptanceCheck"] .node:not([data-checked]) .check');
     await page.see('[data-kind="AcceptanceCheck"] .count', "2 of 2 passed");
-    assert.deepEqual(sent("PATCH", hub.db.nodes.find((node) => node.title.startsWith("The cart")).id).body, { checked: true, baseVersion: 3 });
+    assert.deepEqual(sent("PATCH", cart.id).body, { checked: true, baseVersion: 3, baseNodes });
 
     // 메모가 비면 보내지 않는다.
     await page.click(".conflict-card button", "Supersede Existing");
@@ -96,7 +98,7 @@ scenario("기획서 화면", async ({ t, hub, page, sent, clean, visit, expected
     await clean("개정 대화상자");
     await page.click("dialog button[type=submit]", "Save as v7"); // 앞의 체크가 v4, 승인이 v5, 승인 뒤의 블록 추가가 v6 이다
     await page.see(".history", "v7 history");
-    assert.deepEqual(sent("POST", "/revise").body, { note: "Support asked for a clearer promise.", author: "human", addNodes: [{ kind: "Requirement", title: "Explain why a payment is retried", body: "" }] });
+    assert.deepEqual(sent("POST", "/revise").body, { note: "Support asked for a clearer promise.", author: "human", addNodes: [{ kind: "Requirement", title: "Explain why a payment is retried", body: "" }], baseVersion: 6 });
     await page.click(".history");
     await page.see('.revisions [data-version="7"]', "Support asked for a clearer promise.");
     await page.click('.revisions [data-version="2"] summary');

@@ -97,7 +97,7 @@ export function createArtifactsView(root, ctx) {
     h("div.gallery-pane", null,
       h("div.gallery-bar", null,
         h("input.search", { type: "search", placeholder: tr("artifacts.search"), "aria-label": tr("artifacts.search"), oninput: (event) => { search = fold(event.target.value); renderGallery(); } }),
-        h("button.btn.btn-primary", { type: "button", onclick: () => attempt(upload) }, tr("artifacts.upload")),
+        h("button.btn.btn-primary", { type: "button", onclick: () => attempt(() => ctx.openOnce(upload)) }, tr("artifacts.upload")),
         h("div.segmented", { role: "group", "aria-label": tr("artifacts.type") }, typeButtons),
         h("div.gallery-selects", null, issueFilter, specFilter)),
       gallery),
@@ -253,6 +253,7 @@ export function createArtifactsView(root, ctx) {
 
   async function upload() {
     const [issueOptions, specOptions, bodyLimit] = await Promise.all([ctx.issueOptions(tr("option.noIssue")), ctx.specOptions(tr("option.noSpec")), serverLimit()]);
+    const create = ctx.creation();
     ctx.formDialog({
       title: tr("artifacts.uploadTitle"),
       submitLabel: tr("artifacts.upload"),
@@ -269,7 +270,7 @@ export function createArtifactsView(root, ctx) {
         const limit = fileLimit(fields, bodyLimit);
         if (file.size > limit) throw ctx.problem(tr("artifacts.tooLarge", { size: number(file.size), limit: number(limit) }));
         const contentBase64 = await readBase64(file).catch(() => { throw ctx.problem(tr("artifacts.unreadable")); });
-        const artifact = pick(await api("POST", "/api/artifacts", { ...fields, contentBase64 }), "artifact");
+        const artifact = pick(await create("/api/artifacts", { ...fields, contentBase64 }), "artifact");
         ctx.toast(tr("artifacts.uploaded"));
         ctx.go("artifacts", artifact.id);
       },

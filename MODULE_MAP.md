@@ -40,7 +40,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 환경변수 값 출력 차단: `env_dump.rs` 와 `plugins/decision-memory/lib/env-dump.mjs` 가 같은 규칙이다. 기록과 상관없이 언제나 막고 작업자도 막는다. 명령 목록은 `tests/env-dump-guard.test.mjs` 하나이며 두 쪽의 시험이 함께 읽는다.
 
 ### `engine/src/hub`
-- 파일: `api.rs`, `artifacts.rs`, `brief.rs`, `budget.rs`, `checkpoint.rs`, `clash.rs`, `cli.rs`, `dag.rs`, `error.rs`, `guardrails.rs`, `import_linear.rs`, `intel.rs`, `lexicon.rs`, `mod.rs`, `nfc.rs`, `replay.rs`, `reply.rs`, `request.rs`, `routes.rs`, `schema.rs`, `server.rs`, `settings.rs`, `sql.rs`, `sse.rs`, `store.rs`, `types.rs`
+- 파일: `api.rs`, `artifacts.rs`, `base.rs`, `brief.rs`, `budget.rs`, `checkpoint.rs`, `clash.rs`, `cli.rs`, `dag.rs`, `error.rs`, `glob.rs`, `guardrails.rs`, `import_linear.rs`, `intel.rs`, `lexicon.rs`, `mod.rs`, `nfc.rs`, `replay.rs`, `reply.rs`, `request.rs`, `routes.rs`, `schema.rs`, `server.rs`, `settings.rs`, `sql.rs`, `sse.rs`, `store.rs`, `types.rs`
 - 역할: `dotskills hub`. 명세·이슈·소유권·검수 증거를 `.dotskills/hub.sqlite` 한 파일에 둔다.
 - 공개: `HubStore`(`store.rs`, 명세 판정은 `intel.rs`, 충돌을 설명하는 글은 `clash.rs`, 여덟 언어의 금지·허용 어휘는 `lexicon.rs`, 지시 요약은 `brief.rs`, 압축 직전 상태는 `checkpoint.rs`, 첨부 파일은 `artifacts.rs`, 옮겨 오기는 `import_linear.rs`), `cli::run_cli_with_serve`(서버는 콜백으로 받는다), `server::start`·`serve`(127.0.0.1 에서만 연다).
 - 의존: `cli` 와 `server` → `api`·`sse` 가 같은 `store`·`intel`·`brief`·`checkpoint`·`artifacts` 를 부른다 → `sql` → `dag`·`types`·`error`. 표는 `schema.rs` 에만 있다.
@@ -49,22 +49,23 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 검색: 낱말 색인 `hub_fts` 와 세 글자 색인 `hub_fts_trigram` 을 트리거가 함께 채운다. 표를 바꾸면 `SCHEMA_VERSION` 을 올리고 `schema.rs` 의 `upgrade` 한 트랜잭션에서 옮긴다. 모르는 버전은 열지 않는다.
 - 설정: 한도·비율·기본 포트는 `settings.rs` 에만 적는다(환경변수 → `hub.config.json` → 기본값). 브리프 예산은 `budget.rs` 가 정한다. 주소·CSP·요청 크기는 보안 값이라 설정으로 열지 않는다.
 - 훅 예외: `guardrails.rs` 가 `<DOTSKILLS_HOME>/py-allow.json` 을 읽고 쓴다. 그 파일이 단일 원천이라 표에 두지 않고, 모르는 칸은 남긴다. 저장은 `py-allow.json.lock` 으로 한 번에 하나만 하고, 보낸 `baseVersion` 이 파일과 다르면 409 `settings_changed` 로 거절한다. 읽는 규칙과 `mode` 의 이름은 `plugins/verify-harness/scripts/py-guard.mjs` 와 같아야 한다.
-- 요청 검사: Host·토큰·Origin·크기는 `server.rs` 가 본문을 읽기 전에 본다. 머리를 값으로 읽는 일은 `request.rs`, 응답과 멈춘 상대 끊기는 `reply.rs`, 같은 `Idempotency-Key` 의 재전송은 `replay.rs` 가 맡는다. `api.rs` 는 길 안내만 한다.
+- 요청 검사: Host·토큰·Origin·크기는 `server.rs` 가 본문을 읽기 전에 본다. 머리를 값으로 읽는 일은 `request.rs`, 응답과 멈춘 상대 끊기는 `reply.rs`, 같은 `Idempotency-Key` 의 재전송은 `replay.rs` 가 맡는다. 답은 그 쓰기와 같은 트랜잭션으로 `idempotency` 표에 7일 동안 남긴다. 이 표는 열 때마다 없으면 만들므로 `SCHEMA_VERSION` 을 올리지 않는다. `api.rs` 는 길 안내만 한다.
 - 경로: 받는 경로와 메서드는 `routes.rs` 의 표 하나에만 적는다. 404·405·`Allow` 가 모두 여기서 나온다. 경로를 더하면 표와 `api.rs` 의 `route` 를 함께 고친다.
 - 산출물: `hub.sqlite` 는 `hub-artifacts/`, 이름이 다른 데이터베이스는 그 아래 `db-<해시>/` 에 둔다. 기록에 없는 파일은 덮지 않는다(`artifacts.rs`).
-- 화면과의 약속: 이벤트는 이름 없는 프레임 다음에 이름 있는 프레임으로 보내고, `EventSource` 가 따로 쓰는 `error`·`open`·`message` 는 이름 없이 한 번만 보낸다(`sse.rs`). `baseVersion` 을 보낸 노드 편집은 승인 전에도 명세의 판을 올린다. `baseVersion`·`briefHash`·`Idempotency-Key` 는 선택이고, 확장자와 검수 판정 규칙은 `types.rs` 와 `ui/artifacts.js`·`ui/messages.js` 가 같아야 한다.
+- 화면과의 약속: 이벤트는 이름 없는 프레임 다음에 이름 있는 프레임으로 보내고, `EventSource` 가 따로 쓰는 `error`·`open`·`message` 는 이름 없이 한 번만 보낸다(`sse.rs`). `baseVersion` 을 보낸 노드 편집은 승인 전에도 명세의 판을 올린다. 판을 밝히지 않은 초안 편집은 판을 올리지 않으므로, `baseNodes`(블록 ID 마다 읽은 `updatedAt`)나 그 판의 개정과 견주어 알아낸다(`base.rs`). 블록의 `updatedAt` 은 고칠 때마다 반드시 커진다. `baseVersion`·`baseNodes`·`briefHash`·`Idempotency-Key` 는 선택이고, 확장자와 검수 판정 규칙은 `types.rs` 와 `ui/artifacts.js`·`ui/messages.js` 가 같아야 한다.
+- 소유권 경로: 두 글롭이 겹치는지는 `glob.rs` 가 정한다. 중괄호와 문자 묶음은 정확히 견주고, 도구마다 달리 읽는 모양은 겹친다고 본다. 점이 든 이름은 저장소에 그 디렉터리가 있으면 디렉터리다.
 - 읽기: 여러 번 나눠 읽는 공개 함수는 `HubStore::read` 로 감싸고, 그 안에서는 `&Connection` 을 받는 `sql.rs` 의 조각을 부른다.
 - 옮겨 오기: 이슈는 저장하기 전에 `Entry` 로 읽는다. 생략·`null`·값은 `Given` 으로 가르고, 외부 ID 는 `reference` 하나로만 읽는다.
 - 금지: `cli.rs` 나 서버에 SQL·상태 규칙을 두지 않는다. 규칙은 `HubStore` 에 넣어 명령줄과 API 가 함께 쓴다.
-- 분할 계획: `store.rs` 가 800줄에 닿으면 산출물과 이벤트를, `types.rs` 는 소유권 경로를, `cli.rs` 는 인자 읽기를, `import_linear.rs` 는 내보내기 읽기(`Given`·`Entry`·`ProjectKey`)를 떼어 낸다.
+- 분할 계획: `store.rs` 가 800줄에 닿으면 산출물과 이벤트를, `cli.rs` 는 인자 읽기를, `import_linear.rs` 는 내보내기 읽기(`Given`·`Entry`·`ProjectKey`)를 떼어 낸다.
 
 ### `engine/src/hub/ui`
 - 파일: `app.js`, `artifacts.js`, `board.js`, `guardrails.js`, `i18n.js`, `messages.js`, `specs.js`
 - 역할: 엔진에 `include_str!` 로 들어가는 웹 화면. `index.html`·`styles.css` 와 함께 `server.rs` 가 내준다. 빌드 도구와 외부 자원을 쓰지 않는다.
 - 금지: HTML 문자열을 만들지 않는다. 사용자 글은 언제나 텍스트 노드로 넣는다. 새 이벤트 종류는 `app.js` 의 `EVENT_KINDS` 에도 적는다(`tests/hub-ui-i18n.test.mjs` 가 확인한다).
 - 실시간: 스트림은 탭 가운데 하나만 열고(Web Locks) 나머지는 그 탭에게서 받는다(BroadcastChannel). 이벤트를 받은 화면은 `ctx.refresher` 로 다시 읽는다. 겹쳐 읽지 않고, 실패하면 표시한 뒤 다시 읽는다.
-- 다시 그리기: 내용이 같으면 그대로 두고(`ctx.redraw`), 다시 그려도 포커스가 돌아올 요소에는 `data-key` 를 단다. 저장하지 않은 글은 다른 곳의 변경으로 지우거나 몰래 저장하지 않는다. 기획서 화면의 수정은 모두 `specs.js` 의 `patch` 를 지나, 한 기획서의 저장이 순서대로 닿는다.
-- 쓰기 계약: 기획서와 블록의 수정은 화면이 보여 준 판(`baseVersion`)을, 이슈 경계의 수정은 서랍이 읽은 `briefHash` 를 보낸다. `STALE_BRIEF` 로 거절되면 쓰던 글을 남기고 알린다. 훅 예외는 읽은 판(`baseVersion`)을 보내고, `settings_changed` 로 거절되면 다시 읽어 내 변경만 합친 뒤 사람이 다시 저장하게 한다. 기획서와 이슈를 만드는 요청은 폼마다 만든 `ctx.creation()` 으로 보내 재시도가 같은 `Idempotency-Key` 를 쓴다. 산출물 상한은 `/api/health` 의 `artifactLimit` 을 쓴다(`tests/hub-ui-contract.test.mjs` 가 확인한다).
+- 다시 그리기: 내용이 같으면 그대로 두고(`ctx.redraw`), 다시 그려도 포커스가 돌아올 요소에는 `data-key` 를 단다. 저장하지 않은 글은 다른 곳의 변경으로 지우거나 몰래 저장하지 않는다. 기획서 화면의 쓰기는 모두 `specs.js` 의 `inTurn` 을 지나, 한 기획서의 저장이 순서대로 닿는다.
+- 쓰기 계약: 기획서의 수정·개정과 블록의 수정·삭제는 화면이 보여 준 판(`baseVersion`)과 기대는 블록의 `baseNodes` 를(승인은 블록 전부), 이슈 경계의 수정은 서랍이 읽은 `briefHash` 를 보낸다. `STALE_BRIEF` 로 거절되면 쓰던 글을 남기고 알린다. 훅 예외는 읽은 판(`baseVersion`)을 보내고, `settings_changed` 로 거절되면 다시 읽어 내 변경만 합친 뒤 사람이 다시 저장하게 한다. 기획서·이슈·블록·개정·산출물을 만드는 요청은 폼마다 만든 `ctx.creation()` 으로 보내 재시도가 같은 `Idempotency-Key` 를 쓴다. 산출물 상한은 `/api/health` 의 `artifactLimit` 을 쓴다(`tests/hub-ui-contract.test.mjs` 와 `tests/hub-ui-writes.test.mjs` 가 확인한다).
 - 서버의 말: 이벤트·규칙 충돌·오류·개정 메모는 `messages.js` 가 서버의 코드와 값으로 글을 만든다. 블록을 고친 개정은 메모의 글이 아니라 `nodeEdited` 로 알아본다. 영어 문장(`message`·`summary`)은 모르는 것에만 그대로 쓴다. 오류의 까닭을 더하면(`error.rs` 의 `reason`) 사전의 `errorDetail.` 에도 적는다(`tests/hub-ui-i18n.test.mjs` 가 확인한다).
 - 언어: 화면 글은 코드에 적지 않고 `i18n.js` 의 `tr`·`trn`·`label` 로 쓴다. 이들은 함수를 돌려주고 `h()` 가 그 자리를 기억해, 언어를 바꾸면 화면을 다시 그리지 않고 글자만 바꾼다. 쓰던 글과 열린 서랍이 남는다.
 - 분할 계획: `specs.js` 는 충돌 카드와 개정 이력을, `board.js` 는 이슈 서랍을, `app.js` 는 폼과 대화상자를 떼어 낸다.
@@ -137,7 +138,8 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `mod.rs`
 
 ### `engine/tests/common`
-- 파일: `mod.rs`
+- 파일: `mod.rs`, `scratch.rs`
+- `scratch.rs`: 시험이 만든 임시 폴더를 그 시험의 스레드가 끝날 때 지운다. `sandbox()` 는 모두 `remove_later` 에 맡긴다. 남겨서 보려면 `DOTSKILLS_KEEP_TEST_TMP=1`.
 
 ### `engine/tests/store`
 - 파일: `context_store_size.rs`, `db_claim.rs`, `db_claim2.rs`, `db_claim3.rs`, `db_claim4.rs`, `db_claim5.rs`, `hub_core.rs`, `hub_intel.rs`, `hub_reads.rs`, `hub_rules.rs`, `hub_search.rs`, `main.rs`, `map_query.rs`, `runtime_db.rs`
@@ -157,7 +159,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `mod.rs`
 
 ### `engine/tests/workflow`
-- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `hub_artifacts.rs`, `hub_brief.rs`, `hub_cli.rs`, `hub_contract.rs`, `hub_feed.rs`, `hub_guardrails.rs`, `hub_http.rs`, `hub_import.rs`, `hub_server.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
+- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `hub_artifacts.rs`, `hub_brief.rs`, `hub_cli.rs`, `hub_contract.rs`, `hub_feed.rs`, `hub_guardrails.rs`, `hub_http.rs`, `hub_import.rs`, `hub_server.rs`, `hub_writes.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
 - 크레이트 하나. 훅·점검표·프로젝트 시작.
 
 ### `engine/tests/workflow/gitrepo`
@@ -293,7 +295,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `impeccable.cmd`
 
 ### `tests`
-- 파일: `atomic-engine-replace.test.mjs`, `cli-guidance.test.mjs`, `cli-lazy.test.mjs`, `cli.test.mjs`, `codex-sync.test.mjs`, `daily-simplify.test.mjs`, `decision-two-tier-hosts.test.mjs`, `dotskills-config.test.mjs`, `dsinst1-tier-engine.test.mjs`, `dsinstfix1-tier-engine.test.mjs`, `dsmp1-master-prompt-install.test.mjs`, `dsto1-task-observer-install.test.mjs`, `engine-install-restore.test.mjs`, `engine-install.test.mjs`, `engine-prebuilt.test.mjs`, `engine-prev.test.mjs`, `engine-test-layout.test.mjs`, `engine-toolchain.test.mjs`, `env-dump-guard.test.mjs`, `eval-gate-rust.test.mjs`, `eval-gate.test.mjs`, `fake-cargo.cjs`, `gortex-install.test.mjs`, `grok-host.test.mjs`, `guide.test.mjs`, `hook-golden-contract.test.mjs`, `hook-golden-mode.test.mjs`, `hook-inprocess.test.mjs`, `hook-order.test.mjs`, `hook-skip.test.mjs`, `host-config-patch.test.mjs`, `host-instructions.test.mjs`, `hub-guardrails.test.mjs`, `hub-hook-reinject.test.mjs`, `hub-live.test.mjs`, `hub-ui-contract.test.mjs`, `hub-ui-i18n.test.mjs`, `hub-ui-narrow.test.mjs`, `hub-ui-track2b.test.mjs`, `hub-ui.test.mjs`, `impeccable-skill.test.mjs`, `install-preserved-same-version.test.mjs`, `install-sync.test.mjs`, `instruction-preserve.test.mjs`, `local-plugin-hooks.test.mjs`, `migrate.test.mjs`, `model-check-discipline.test.mjs`, `module-map-recursive.test.mjs`, `orchestration-compile-defense.test.mjs`, `plugin-disable.test.mjs`, `plugin-hooks-install.test.mjs`, `privacy-gate.test.mjs`, `protect-discover.test.mjs`, `protect-marker.test.mjs`, `push-worktree-cleanup.test.mjs`, `py-guard.test.mjs`, `registry.test.mjs`, `shared-skill.test.mjs`, `skill-size.test.mjs`, `tconc1-test-all.test.mjs`, `test-affected-imports.test.mjs`, `test-affected-node.test.mjs`, `test-affected.test.mjs`, `tmpc1-test-all.test.mjs`, `tmpclean-worktree-parity.test.mjs`
+- 파일: `atomic-engine-replace.test.mjs`, `cli-guidance.test.mjs`, `cli-lazy.test.mjs`, `cli.test.mjs`, `codex-sync.test.mjs`, `daily-simplify.test.mjs`, `decision-two-tier-hosts.test.mjs`, `dotskills-config.test.mjs`, `dsinst1-tier-engine.test.mjs`, `dsinstfix1-tier-engine.test.mjs`, `dsmp1-master-prompt-install.test.mjs`, `dsto1-task-observer-install.test.mjs`, `engine-install-restore.test.mjs`, `engine-install.test.mjs`, `engine-prebuilt.test.mjs`, `engine-prev.test.mjs`, `engine-test-layout.test.mjs`, `engine-toolchain.test.mjs`, `env-dump-guard.test.mjs`, `eval-gate-rust.test.mjs`, `eval-gate.test.mjs`, `fake-cargo.cjs`, `gortex-install.test.mjs`, `grok-host.test.mjs`, `guide.test.mjs`, `hook-golden-contract.test.mjs`, `hook-golden-mode.test.mjs`, `hook-inprocess.test.mjs`, `hook-order.test.mjs`, `hook-skip.test.mjs`, `host-config-patch.test.mjs`, `host-instructions.test.mjs`, `hub-guardrails.test.mjs`, `hub-hook-reinject.test.mjs`, `hub-live.test.mjs`, `hub-ui-contract.test.mjs`, `hub-ui-i18n.test.mjs`, `hub-ui-narrow.test.mjs`, `hub-ui-track2b.test.mjs`, `hub-ui-writes.test.mjs`, `hub-ui.test.mjs`, `impeccable-skill.test.mjs`, `install-preserved-same-version.test.mjs`, `install-sync.test.mjs`, `instruction-preserve.test.mjs`, `local-plugin-hooks.test.mjs`, `migrate.test.mjs`, `model-check-discipline.test.mjs`, `module-map-recursive.test.mjs`, `orchestration-compile-defense.test.mjs`, `plugin-disable.test.mjs`, `plugin-hooks-install.test.mjs`, `privacy-gate.test.mjs`, `protect-discover.test.mjs`, `protect-marker.test.mjs`, `push-worktree-cleanup.test.mjs`, `py-guard.test.mjs`, `registry.test.mjs`, `shared-skill.test.mjs`, `skill-size.test.mjs`, `tconc1-test-all.test.mjs`, `test-affected-imports.test.mjs`, `test-affected-node.test.mjs`, `test-affected.test.mjs`, `tmpc1-test-all.test.mjs`, `tmpclean-worktree-parity.test.mjs`
 
 ### `tests/support`
 - 파일: `affected-repo.mjs`, `chrome.mjs`, `count-spawns.cjs`, `fake-codex.mjs`, `fake-engine.mjs`, `hook-sandbox.mjs`, `hub-mock.mjs`

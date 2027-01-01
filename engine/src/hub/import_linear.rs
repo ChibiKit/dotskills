@@ -147,6 +147,41 @@ fn time(v: &Value, key: &str, of: &str) -> HubResult<Option<String>> {
     time.map(Some).ok_or_else(|| HubError::invalid(format!("invalid export: {of} {key} must be an RFC 3339 time, found {found}")))
 }
 
+/// 견주기 위한 원본. 같은 뜻을 달리 적은 ID(`7` 과 `"7"`)와 시각(`Z` 와 `.000Z`)을 한 모양으로 맞춘다. 저장하는 원본은 바꾸지 않는다.
+fn canonical(row: &Value) -> Value {
+    let mut out = row.clone();
+    let Some(fields) = out.as_object_mut() else { return out };
+    let ids = ["id", "identifier", "projectId", "parentIdentifier"].map(|key| (key, reference(row, key, "row")));
+    let times = ["createdAt", "updatedAt"].map(|key| (key, time(row, key, "row")));
+    for (key, read) in ids.into_iter().chain(times) {
+        match read {
+            Ok(Some(text)) => fields.insert(key.into(), json!(text)),
+            Ok(None) => fields.remove(key),
+            // 읽을 수 없는 옛 기록은 적힌 그대로 견준다.
+            Err(_) => None,
+        };
+    }
+    out
+}
+
+fn same_row(a: &Value, b: &Value) -> bool {
+    a == b || canonical(a) == canonical(b)
+}
+
+/// 이슈는 `updatedAt` 만 바뀐 것을 바뀌지 않은 것으로 본다. 맞출 칸이 없는데 맞추면 허브에서 고친 글만 지워진다.
+/// 담당자는 생략할 수 있는 칸이라 여기서 빼고, 마지막으로 적힌 담당자와 따로 견준다.
+fn same_issue(a: &Value, b: &Value) -> bool {
+    let [a, b] = [a, b].map(|row| {
+        let mut row = canonical(row);
+        row.as_object_mut().map(|fields| {
+            fields.remove("updatedAt");
+            fields.remove("assignee");
+        });
+        row
+    });
+    a == b
+}
+
 /// 저장하기 전에 읽어 둔 이슈 한 건. 틀린 칸은 여기서 거른다.
 struct Entry<'a> {
     raw: &'a Value,
@@ -292,7 +327,7 @@ fn project(tx: &Connection, key: &ProjectKey, p: &Value, known: &[Event], used: 
     };
     if let Some(held) = held {
         let last = known.iter().rfind(|e| e.spec_id == Some(held.id) && ProjectKey::of(&e.payload).is_ok_and(|k| k == *key));
-        if last.is_some_and(|e| e.payload == *p) {
+        if last.is_some_and(|e| same_row(&e.payload, p)) {
             return Ok(ProjectSpec { id: held.id, change: Change::Unchanged, lost: false });
         }
         let star = match Given::of(p, "description") {
@@ -423,7 +458,7 @@ fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) ->
     let (mut projects_imported, mut projects_updated) = (0, 0);
     if let Some(id) = forced {
         for (_, p) in &projects {
-            if !known.iter().any(|e| e.spec_id == Some(id) && e.payload == *p) {
+            if !known.iter().any(|e| e.spec_id == Some(id) && same_row(&e.payload, p)) {
                 log(tx, None, Some(id), AGENT, PROJECT, field(p, "name")?, p.clone())?;
             }
         }
@@ -463,14 +498,18 @@ fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) ->
                     id
                 }
             };
-            if !raw.iter().any(|e| e.spec_id == Some(id) && e.payload == *p) {
+            if !raw.iter().any(|e| e.spec_id == Some(id) && same_row(&e.payload, p)) {
                 mismatches.push(format!("{what}: the original record is missing"));
             }
         }
     }
 
     // 이슈마다 마지막으로 옮긴 원본. 이것과 달라진 이슈만 내보내기에 맞춘다.
-    let last: HashMap<IssueId, Event> = stored(tx, ISSUE)?.into_iter().filter_map(|e| Some((e.issue_id?, e))).collect();
+    let history = stored(tx, ISSUE)?;
+    let last: HashMap<IssueId, &Event> = history.iter().filter_map(|e| Some((e.issue_id?, e))).collect();
+    // 담당자를 적은 마지막 원본. 칸을 생략한 내보내기는 견줄 기준을 바꾸지 않는다.
+    let named = history.iter().filter(|e| Given::of(&e.payload, "assignee") != Given::Missing);
+    let named: HashMap<IssueId, &Event> = named.filter_map(|e| Some((e.issue_id?, e))).collect();
     let mut seen = HashSet::new();
     let mut targets = Vec::new();
     let (mut issues_imported, mut issues_updated) = (0, 0);
@@ -501,9 +540,12 @@ fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) ->
         // 표에 자리가 없는 라벨 같은 값도 잃지 않는다. 댓글은 따로 남긴다.
         let mut raw = i.raw.clone();
         raw.as_object_mut().map(|fields| fields.remove("comments"));
+        // 생략한 담당자는 바뀐 것이 아니다.
+        let same_assignee = i.assignee == Given::Missing
+            || named.get(&issue.id).is_some_and(|e| assignee(&e.payload, key).is_ok_and(|before| before == i.assignee));
         let sync = if created {
             Sync::Created
-        } else if last.get(&issue.id).is_none_or(|e| e.payload != raw || e.spec_id != spec_id) {
+        } else if !same_assignee || last.get(&issue.id).is_none_or(|e| !same_issue(&e.payload, &raw) || e.spec_id != spec_id) {
             Sync::Replaced
         } else if new.created_at.as_ref().is_some_and(|time| *time != issue.created_at) {
             Sync::Redated
@@ -515,8 +557,7 @@ fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) ->
             Sync::Replaced => {
                 issues_updated += 1;
                 // 원본의 담당자가 그대로면 허브에서 고친 담당자를 남긴다. 검증을 부르면 아래에서 그 차이를 알린다.
-                let same = last.get(&issue.id).is_some_and(|e| assignee(&e.payload, key).is_ok_and(|before| before == i.assignee));
-                new.assignee = if same { issue.assignee.clone() } else { i.assignee.or_keep(&issue.assignee) };
+                new.assignee = if same_assignee { issue.assignee.clone() } else { i.assignee.or_keep(&issue.assignee) };
                 sync_issue(tx, &issue, &new)?;
             }
             Sync::Redated => {
@@ -585,7 +626,7 @@ fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) ->
             }
             let write = match before.get(&slot) {
                 None => true,
-                Some(saved) if saved.payload == payload => false,
+                Some(saved) if same_row(&saved.payload, &payload) => false,
                 // 검증은 손상된 기록을 새 판으로 덮지 않고 아래에서 알린다.
                 Some(saved) => saved.intact || !verify,
             };
@@ -608,7 +649,7 @@ fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) ->
     if verify {
         let actual = saved_comments(tx, &imported)?;
         let extra = actual.keys().filter(|key| !expected.contains_key(key)).map(|(id, c)| format!("unexpected comment {c} on {id}"));
-        let wrong = expected.iter().filter(|(key, want)| actual.get(key).map(|saved| &saved.payload) != Some(want));
+        let wrong = expected.iter().filter(|(key, want)| !actual.get(key).is_some_and(|saved| same_row(&saved.payload, want)));
         let wrong = wrong.map(|((id, c), _)| format!("comment {c} on {id}"));
         let mut differences: Vec<String> = extra.chain(wrong).collect();
         differences.sort();

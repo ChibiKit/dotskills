@@ -274,12 +274,17 @@ fn root_case(kind: &str, root_mode: u32, inject: bool, fails: &mut Vec<String>) 
     } else {
         let fx = Fx::bare(&tag);
         commit(run_plan(&fx.plan_ok(), None).unwrap_or_else(|e| panic!("준비 설치 실패: {e}")));
+        // 설치된 모드는 umask 를 따르므로, 시험할 모드와 언제나 다르도록 직접 정한다.
+        chmod(&fx.skills().join("codemap"), 0o755);
         fx
     };
     let _clean = Cleanup(fx.root.clone());
     let src = fx.repo.join("skills/codemap");
     let dest = fx.skills().join("codemap");
     chmod(&src, root_mode);
+    if kind == "mode" {
+        assert_ne!(mode_of(&dest), mode_of(&src), "[{tag}] 준비한 두 폴더의 모드가 같다");
+    }
     let (before_modes, before_tree) = (modes(&fx.skills()), fx.home_tree());
     let plan = match fx.plan() {
         Ok(p) => p,
@@ -361,6 +366,20 @@ fn restrictive_source_root_still_updates() {
         }
     }
     assert!(fails.is_empty(), "{}건 실패:\n{}", fails.len(), fails.join("\n"));
+}
+
+/// 기본 모드가 이미 0700 인 umask 077 에서도 모드 변경 사례가 두 폴더를 다르게 준비한다.
+#[test]
+fn mode_change_cases_do_not_depend_on_the_umask() {
+    for umask in ["022", "077"] {
+        let out = Command::new("sh")
+            .args(["-c", &format!("umask {umask}; exec \"$0\" --exact skills_mode2::restrictive_source_root_still_updates")])
+            .arg(std::env::current_exe().unwrap())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("1 passed"), "umask {umask}: {text}");
+    }
 }
 
 // ---------------------------------------------------------------- 3. 계획 뒤 권한 변경 · 사후 불일치

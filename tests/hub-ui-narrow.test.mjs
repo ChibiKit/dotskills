@@ -28,7 +28,7 @@ describe("허브 화면의 너비·찾기·메모", { concurrency: 3, skip: !fin
   scenario("탭과 버튼 묶음이 여덟 언어의 모든 너비에서 칸 안에 있다", async ({ page, visit, clean }) => {
     for (const code of LOCALES) {
       await chooseLanguage(page, code);
-      for (const [view, selector, widths] of [["specs", ".editor-bar .segmented", [320, 360]], ["artifacts", ".gallery-bar .segmented", [320, 360, 861, 1024]]]) {
+      for (const [view, selector, widths] of [["specs", ".editor-bar .segmented", [320, 360, 375, 390]], ["artifacts", ".gallery-bar .segmented", [320, 360, 375, 390, 861, 1024]]]) {
         await visit(`#/${view}`);
         await page.see(selector, "");
         for (const width of widths) {

@@ -241,10 +241,11 @@ impl HubStore {
                     let node = found.target_node_id.ok_or_else(|| {
                         HubError::from(InputProblem::NoRuleToSupersede { id })
                     })?;
+                    let at = later_than(&self::node(tx, node)?.updated_at)?;
                     let by = found.source_node_id.map_or_else(|| found.source_spec_id.to_string(), |id| id.to_string());
                     tx.execute(
                         "UPDATE nodes SET superseded=1,superseded_by=?3,updated_at=?2 WHERE id=?1",
-                        params![node, timestamp(None)?, by],
+                        params![node, at, by],
                     )?;
                     Some(node)
                 }
@@ -343,6 +344,13 @@ pub(super) fn node_edited(tx: &Connection, node: &Node, agent: &str, change: Nod
         save_version(tx, &mut spec, agent, Note::Node(NodeEdited { node_id: node.id, change }))?;
     }
     Ok(())
+}
+
+/// 판을 올리지 않고 고친 것을 새 판으로 남기고 그 판을 돌려준다.
+pub(super) fn record_edits(tx: &Connection, id: SpecId) -> HubResult<i64> {
+    let mut spec = spec(tx, id)?;
+    save_version(tx, &mut spec, SYSTEM, Note::Text("recorded edits made without a base version"))?;
+    Ok(spec.version)
 }
 
 fn add_draft(tx: &Connection, spec_id: SpecId, draft: &NodeDraft, by: &str) -> HubResult<Node> {

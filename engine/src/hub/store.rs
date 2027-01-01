@@ -2,13 +2,14 @@
 //!
 //! 연결 하나는 스레드 하나가 쓴다. 여러 스레드는 저마다 `HubStore::open` 을 부른다.
 use super::artifacts;
+use super::base::{Base, Unrecorded};
 use super::brief;
 use super::intel::{self, Bump};
 use super::dag::Dag;
 use super::schema;
 use super::sql::*;
 use super::types::*;
-use rusqlite::{params, Connection, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -214,31 +215,6 @@ impl IssuePatch {
     }
 }
 
-/// 명세의 몇 번째 판을 보고 고치는가. 노드는 자기가 속한 명세의 판을 따른다.
-///
-/// 판을 밝힌 노드 편집은 언제나 판을 올리므로 같은 판을 본 다음 편집이 걸린다.
-/// shortcut: 판을 밝히지 않은 편집은 승인 전에 판을 올리지 않아, 그 편집과 겹친 것은 잡지 못한다. 잡아야 하면 모든 노드 편집이 판을 올리게 한다.
-#[derive(Debug, Clone, Copy)]
-pub enum Base {
-    Spec(SpecId, i64),
-    Node(NodeId, i64),
-}
-
-impl Base {
-    /// 판이 다르면 `StaleBrief` 에 지금 판을 담는다.
-    fn check(self, conn: &Connection) -> HubResult<()> {
-        let (id, seen) = match self {
-            Self::Spec(id, seen) => (id, seen),
-            Self::Node(id, seen) => {
-                let owner = node(conn, id)?.spec_id;
-                (owner.ok_or_else(|| HubError::invalid(format!("{id} belongs to no spec, so baseVersion cannot be checked")))?, seen)
-            }
-        };
-        let current = spec(conn, id)?.version;
-        if current == seen { Ok(()) } else { Err(HubError::StaleBrief { current: current.to_string() }) }
-    }
-}
-
 pub struct HubStore {
     pub(super) conn: Connection,
     path: PathBuf,
@@ -265,18 +241,64 @@ impl HubStore {
         &self.path
     }
 
-    /// 거절하면서도 기록은 남겨야 할 때는 `T` 를 `HubResult` 로 두고 `Ok(Err(..))` 를 돌려준다.
-    pub(super) fn write<T>(&mut self, work: impl FnOnce(&Transaction<'_>) -> HubResult<T>) -> HubResult<T> {
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Some(base) = self.base.take() {
-            base.check(&tx)?;
-        }
-        let out = work(&tx)?;
-        tx.commit()?;
-        Ok(out)
+    /// 경로 패턴의 기준이 되는 저장소 루트. 기본 위치(`.dotskills/` 아래)가 아니면 지금 폴더로 본다.
+    fn root(&self) -> PathBuf {
+        let folder = self.path.parent().filter(|dir| dir.file_name() == Path::new(DEFAULT_DB).parent().and_then(Path::file_name));
+        folder.and_then(Path::parent).unwrap_or(Path::new("")).into()
     }
 
-    /// `work` 의 첫 쓰기를, 읽은 뒤로 판이 바뀌지 않았을 때만 한다. `base` 가 없으면 그냥 쓴다.
+    /// 거절하면서도 기록은 남겨야 할 때는 `T` 를 `HubResult` 로 두고 `Ok(Err(..))` 를 돌려준다.
+    pub(super) fn write<T>(&mut self, work: impl FnOnce(&Connection) -> HubResult<T>) -> HubResult<T> {
+        let base = self.base.take();
+        let mut unrecorded = None;
+        let out = self.commit(|tx| {
+            let missed = base.as_ref().map(|base| base.check(tx)).transpose()?.flatten();
+            let out = work(tx)?;
+            // 입력이 틀렸으면 그것부터 알린다. 맞는 입력일 때만 겹친 편집을 탓한다.
+            if let Some(Unrecorded(id)) = missed {
+                unrecorded = Some(id);
+                return Err(HubError::StaleBrief { current: String::new() });
+            }
+            Ok(out)
+        });
+        let Some(id) = unrecorded else { return out };
+        // 그 편집을 새 판으로 남겨야 부른 쪽이 다시 읽은 것과 읽지 않은 것을 가릴 수 있다.
+        let current = self.commit(|tx| intel::record_edits(tx, id))?;
+        Err(HubError::StaleBrief { current: current.to_string() })
+    }
+
+    /// `together` 안에서는 그 트랜잭션의 한 부분이 된다.
+    fn commit<T>(&mut self, work: impl FnOnce(&Connection) -> HubResult<T>) -> HubResult<T> {
+        if self.conn.is_autocommit() {
+            let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let out = work(&tx)?;
+            tx.commit()?;
+            Ok(out)
+        } else {
+            let part = self.conn.savepoint()?;
+            let out = work(&part)?;
+            part.commit()?;
+            Ok(out)
+        }
+    }
+
+    /// `work` 가 부르는 쓰기를 모두 한 트랜잭션에 넣는다. 실패한 쓰기는 저마다 되돌려지므로 끝은 언제나 커밋이다.
+    pub(super) fn together<T>(&mut self, work: impl FnOnce(&mut Self) -> HubResult<T>) -> HubResult<T> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let out = work(self);
+        if let Err(error) = self.conn.execute_batch("COMMIT") {
+            let _ = self.conn.execute_batch("ROLLBACK");
+            return Err(error.into());
+        }
+        out
+    }
+
+    /// 판을 밝힌 노드 편집은 언제나 판을 올리므로 같은 판을 본 다음 편집이 걸린다.
+    fn bump(&self) -> Bump {
+        if self.base.is_some() { Bump::Always } else { Bump::IfApproved }
+    }
+
+    /// `work` 의 첫 쓰기를, 읽은 뒤로 명세가 바뀌지 않았을 때만 한다. `base` 가 없으면 그냥 쓴다.
     pub fn at_version<T>(&mut self, base: Option<Base>, work: impl FnOnce(&mut Self) -> HubResult<T>) -> HubResult<T> {
         self.base = base;
         let out = work(self);
@@ -384,7 +406,7 @@ impl HubStore {
     }
 
     pub fn update_node(&mut self, id: NodeId, patch: &NodePatch, agent: &str) -> HubResult<Node> {
-        let bump = if self.base.is_some() { Bump::Always } else { Bump::IfApproved };
+        let bump = self.bump();
         self.write(|tx| {
             let node = node(tx, id)?;
             ensure_owner_open(tx, node.issue_id)?;
@@ -398,13 +420,14 @@ impl HubStore {
     }
 
     pub fn delete_node(&mut self, id: NodeId, agent: &str) -> HubResult<()> {
+        let bump = self.bump();
         self.write(|tx| {
             let node = node(tx, id)?;
             node.ensure_mutable()?;
             ensure_owner_open(tx, node.issue_id)?;
             tx.execute("DELETE FROM nodes WHERE id=?1", [id])?;
             log_node(tx, &node, agent, node_event(&node), "deleted")?;
-            intel::node_edited(tx, &node, agent, NodeChange::Deleted, Bump::IfApproved)
+            intel::node_edited(tx, &node, agent, NodeChange::Deleted, bump)
         })
     }
 
@@ -563,6 +586,8 @@ impl HubStore {
     pub fn claim_paths(&mut self, id: IssueId, agent: &str, owns: &[String], reads: &[String]) -> HubResult<Vec<Claim>> {
         required("agent", agent)?;
         let (owns, reads) = (patterns(owns)?, patterns(reads)?);
+        let root = self.root();
+        let is_dir = |path: &str| root.join(path).is_dir();
         if owns.is_empty() && reads.is_empty() {
             return Err(HubError::invalid("at least one pattern is required"));
         }
@@ -573,7 +598,7 @@ impl HubStore {
             }
             let active = claims(tx, None, true)?;
             let held = active.iter().filter(|c| c.mode == ClaimMode::Own && c.issue_id != id);
-            let hit = held.flat_map(|c| owns.iter().map(move |p| (c, p))).find(|(c, p)| c.pattern.overlaps(p));
+            let hit = held.flat_map(|c| owns.iter().map(move |p| (c, p))).find(|(c, p)| c.pattern.overlaps_in(p, is_dir));
             if let Some((held, pattern)) = hit {
                 let error = HubError::ClaimConflict(Box::new(ClaimConflict {
                     requested_pattern: pattern.clone(),

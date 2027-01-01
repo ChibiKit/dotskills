@@ -209,6 +209,9 @@ fn path_patterns_overlap_when_they_can_name_one_file() {
         ("a/b/c.rs", "a/b/c.rs"), ("a/b/*", "a/b/c.rs"), ("a/b/*", "a/b/c/d.rs"), ("a/b", "a/b/c.rs"), ("a/*/c.rs", "a/b/*"),
         ("**", "x"), ("**/*.rs", "src/a/b.rs"), ("**/*.rs", "src"), ("src/**/mod.rs", "src/mod.rs"), ("*.rs", "a*"),
         ("src/a?.rs", "src/ab.rs"), ("src/{a,b}.rs", "src/b.rs"), ("src/[ab].rs", "src/a.rs"), ("app/[id]/x", "app/[id]"),
+        ("src/{a,b}.rs", "src/{b,c}.rs"), ("src/{a,x{b,c}}.rs", "src/XC.rs"), ("{a,b}/**", "B/x.rs"), ("src/[a-c]x.rs", "src/Bx.rs"), ("src/[!a].rs", "src/b.rs"),
+        // 도구마다 달리 읽거나 다 풀기에 많은 것은 넓게 잡는다.
+        ("src/{a}.rs", "src/z.rs"), ("src/{a,[bc]}.rs", "src/z.rs"), ("src/{1..3}.rs", "src/2.rs"), ("src/[[:alpha:]].rs", "src/a.rs"), ("{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}", "aaaaaz"),
         ("SRC/A.rs", "src/a.rs"), ("a.rs::run", "a.rs"), ("a.rs::run", "*.rs"), ("한글/*", "한글/파일.md"),
     ] {
         assert!(overlap(a, b), "{a} {b}");
@@ -216,11 +219,34 @@ fn path_patterns_overlap_when_they_can_name_one_file() {
     for (a, b) in [
         ("a/b/c.rs", "a/b/d.rs"), ("a/b", "a/bc"), ("a/b/*", "a/c/d.rs"), ("*.rs", "a.md"), ("**/*.rs", "README.md"),
         ("**/*.rs", "**/*.md"), ("a.rs::run", "a.rs::stop"), ("src/a?.rs", "src/a.rs"),
+        ("src/{a,b}.rs", "src/c.rs"), ("src/{a,b}.rs", "src/{c,d}.rs"), ("src/{a,x{b,c}}.rs", "src/xd.rs"), ("{a,b}/**", "c/x.rs"),
+        ("src/[ab].rs", "src/c.rs"), ("src/[a-c].rs", "src/d.rs"), ("src/[!a].rs", "src/a.rs"), ("src/[!a].rs", "src/A.rs"), ("src/[ab].rs", "src/[cd].rs"),
     ] {
         assert!(!overlap(a, b), "{a} {b}");
     }
     let deep = vec!["**/*a*a*a*a*"; 40].join("/");
     overlap(&deep, &format!("{}/b", vec!["aaaaaaaaaaaaaaaa"; 40].join("/")));
+}
+
+/// 점이 든 이름은 확장자처럼 보여도, 저장소에 실제로 있는 디렉터리면 그 아래 파일을 모두 잡은 것이다.
+#[test]
+fn a_claimed_folder_with_a_dot_in_its_name_covers_its_files() {
+    let (dir, mut store) = hub();
+    for folder in ["pkg.v2/src", "conf.d"] {
+        std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+    }
+    std::fs::write(dir.path().join("README.md"), "").unwrap();
+    for (folder, glob, clash) in [("pkg.v2", "**/*.rs", true), ("conf.d", "**/*.conf", true), ("README.md", "**/*.rs", false), ("absent.v2", "**/*.rs", false), ("absent.v2/**", "**/*.rs", true)] {
+        for (held, wanted) in [(folder, glob), (glob, folder)] {
+            let (first, second) = (issue(&mut store, "one", &[]), issue(&mut store, "two", &[]));
+            let _ = store.claim(first, "alpha", &strings(&[held]), ClaimMode::Own).unwrap();
+            assert_eq!(store.claim(second, "beta", &strings(&[wanted]), ClaimMode::Own).is_err(), clash, "{held} / {wanted}");
+            let _ = store.claim(second, "beta", &strings(&[wanted]), ClaimMode::Read).unwrap();
+            for id in [first, second] {
+                let _ = store.release_claims(id, None).unwrap();
+            }
+        }
+    }
 }
 
 #[test]

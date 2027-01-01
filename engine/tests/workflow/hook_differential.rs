@@ -49,7 +49,7 @@ fn run_all(home: &Sandbox, cases: &[Case]) -> Vec<(String, String)> {
         let work = || {
             let mut mine = Vec::new();
             while let Some((_, calls)) = sessions.get(next.fetch_add(1, Ordering::Relaxed)) {
-                mine.extend(calls.iter().map(|&at| (at, home.text_with(cases[at].0, cases[at].1, &renamed(&cases[at].2, "rs-"), &[]))));
+                mine.extend(calls.iter().map(|&at| (at, home.text_with(cases[at].0, cases[at].1, &renamed(&cases[at].2, "rs-"), Sandbox::PATIENT))));
             }
             mine
         };
@@ -271,13 +271,13 @@ fn session_start_lists_and_conflicts_agree() {
             for source in ["startup", "poll_event"] {
                 let session = if host == "antigravity" { "conversationId" } else if host == "grok" { "sessionId" } else { "session_id" };
                 let start = |name: &str| json!({session: format!("{name}-{host}-{source}"), "cwd": cwd, "source": source});
-                let ours = home.text_with(host, "SessionStart", &start("rs"), &[]);
+                let ours = home.text_with(host, "SessionStart", &start("rs"), Sandbox::PATIENT);
                 let theirs = home.text_with(host, "SessionStart", &start("js"), &[("DOTSKILLS_HOOK_ENGINE", "js")]);
                 assert_eq!((ours.1.as_str(), theirs.1.as_str()), ("native", "js"));
                 assert_eq!(ours.0, theirs.0, "{host} {source}");
                 if host == "grok" {
                     let after = |name: &str, set: &[(&str, &str)]| home.text_with(host, "PostToolUse", &start(name), set).0;
-                    assert_eq!(after("rs", &[]), after("js", &[("DOTSKILLS_HOOK_ENGINE", "js")]), "{source}");
+                    assert_eq!(after("rs", Sandbox::PATIENT), after("js", &[("DOTSKILLS_HOOK_ENGINE", "js")]), "{source}");
                 }
             }
         }
