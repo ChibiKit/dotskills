@@ -250,8 +250,8 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `on-pre-shell-py.mjs`, `on-pre-write.mjs`, `on-session-start.mjs`
 
 ### `plugins/verify-harness/scripts`
-- 파일: `compat-scan.mjs`, `hardcode-check.mjs`, `policy-targets.mjs`, `py-guard.mjs`
-- `py-guard.mjs`는 대상 파일의 폴더에서 위로 올라가며 프로젝트를 판정하고, `policy-targets.mjs`에서 패치·셸 변경 경로와 설치 위치를 받아 공통 정책을 적용한다.
+- 파일: `compat-scan.mjs`, `guardrails-command.mjs`, `hardcode-check.mjs`, `policy-targets.mjs`, `py-guard.mjs`
+- `py-guard.mjs`는 대상 파일의 폴더에서 위로 올라가며 프로젝트를 판정하고, `policy-targets.mjs`에서 패치·셸 변경 경로와 설치 위치를 받아 공통 정책을 적용한다. `guardrails-command.mjs`는 셸 명령이 허브의 예외 API를 실제로 부르는지 판정한다.
 
 ### `plugins/verify-harness/tests`
 - 파일: `verify-harness.test.mjs`

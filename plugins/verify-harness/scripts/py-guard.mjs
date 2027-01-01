@@ -14,6 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { writesGuardrails } from "./guardrails-command.mjs";
 import { changesPolicyEnv, isPolicyTarget, nativePath, patchTargets, resolveTarget, shellTargets } from "./policy-targets.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -323,12 +324,6 @@ function shellCwd(command, cwd, dotHome) {
   }
 }
 
-/** 허브의 예외 설정 API 는 사람이 쓰는 화면용이다. 에이전트가 명령으로 불러 예외를 스스로 늘리지 못하게 한다. */
-function writesGuardrails(command) {
-  return /\/api\/guardrails\b/i.test(command) && /\bPUT\b/i.test(command)
-    && /\b(?:curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|fetch|https?\.request)\b/i.test(command);
-}
-
 /**
  * 도구 호출(Claude/Codex snake_case, Antigravity toolCall camelCase, OpenCode)을 검사한다.
  * @returns {{ deny: boolean, reason?: string }}
@@ -378,7 +373,7 @@ export function checkPythonPolicy(payload, opts = {}) {
   if (["bash", "powershell", "shell", "shell_command", "exec_command", "run_command"].includes(toolLower)) {
     const cmd = String(input.command ?? input.cmd ?? input.CommandLine ?? "");
     if (changesPolicyEnv(cmd)) return protectedReason("훅 환경변수 변경 금지");
-    if (writesGuardrails(cmd)) return protectedReason("허브를 통한 py-allow.json 변경 금지");
+    if (writesGuardrails(input.command ?? input.cmd ?? input.CommandLine, toolLower)) return protectedReason("허브를 통한 py-allow.json 변경 금지");
     const cwd = shellCwd(cmd, sessionCwd, dotHome);
     const blocked = checkTargets(shellTargets(cmd, cwd), cwd);
     if (blocked) return blocked;

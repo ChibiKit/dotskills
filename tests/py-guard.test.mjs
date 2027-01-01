@@ -170,6 +170,37 @@ test("자기 보호: 허브의 예외 API 를 명령으로 불러 고치지 못�
   for (const command of ["curl http://127.0.0.1:4317/api/guardrails", "git commit -m 'Add PUT /api/guardrails'", "node --test tests/hub-guardrails.test.mjs"]) assert.equal(box.shell(command), false, command);
 });
 
+test("자기 보호: 검색·출력·커밋 글에 적힌 허브 API 명령은 막지 않고, 실행하는 명령만 막는다", (t) => {
+  const box = sandbox(t, ["plain/"], { mode: "off" });
+  const url = "http://127.0.0.1:4317/api/guardrails";
+  const call = `curl -X PUT ${url}`;
+  const verdict = (tool_name, command) => box.check({ tool_name, cwd: box.at(), tool_input: { command } }).deny;
+  const quoted = [
+    "git grep -F 'curl -X PUT /api/guardrails'", `git -C repo grep -n "${call}" -- docs`, `rg '${call}' 2>/dev/null`, `LC_ALL=C grep -rn "${call}" . 2>&1 | head -5`,
+    `git commit -m 'Block ${call}'`, `git add -A && git commit -m "Block ${call}; keep GET"`, `echo '${call}'`, `echo "${call}" > notes.md`, `gh pr create --body '${call}'`,
+    `orca send --body 'Blocks ${call}'`, `node worklog.mjs append --text 'Blocks ${call}'`, "git grep 'PUT /api/guardrails' && curl http://127.0.0.1:4317/api/health", `# don't run ${call}\ngit status`,
+  ];
+  for (const command of quoted) for (const tool of ["Bash", "PowerShell", "shell"]) assert.equal(verdict(tool, command), false, `${tool}: ${command}`);
+  assert.equal(verdict("Bash", `git commit -m "$(cat <<'EOF'\nDon't allow:\n${call}\nEOF\n)"`), false, "여러 줄 커밋 글");
+  assert.equal(verdict("Bash", `git commit -m "Block \\\`${call}\\\`"`), false, "이스케이프한 백틱");
+  assert.equal(verdict("PowerShell", `Select-String -Pattern '${call}' -Path *.md`), false);
+
+  const executed = [
+    call, `curl -XPUT ${url}`, `curl.exe "${url}" --request "PUT"`, `cd repo && /usr/bin/curl -X PUT '${url}'`, `sudo env A=1 curl -X PUT ${url}`, `wget --method=PUT ${url}`, `http PUT ${url}`,
+    `iwr -Method Put ${url}`, `irm ${url} -Method Put`, `$r = Invoke-WebRequest -Uri "${url}" -Method PUT`, `git status; ${call}`, `git grep x || ${call}`, `echo '{}' | curl -X PUT -d '@-' ${url}`, `echo ${url} | xargs curl -X PUT`,
+    `bash -c "${call}"`, `powershell -Command "irm -Method Put ${url}"`, `cmd /c "${call}"`, `eval '${call}'`, `echo '${call}' | bash`, `echo '${call}' > x.sh && bash x.sh`, `X='${call}'; eval $X`, `U=${url}; curl -X PUT $U`,
+    `node --input-type=module -e "await fetch('${url}', { method: 'PUT' })"`, `echo "fetch('${url}', { method: 'PUT' })" | node`, `git -c alias.p='!${call}' p`, `echo 'unclosed ; ${call}`, `echo "$(${call})"`,
+  ];
+  for (const command of executed) for (const tool of ["Bash", "PowerShell", "shell"]) assert.equal(verdict(tool, command), true, `${tool}: ${command}`);
+  for (const command of [`git commit -m "$(${call})"`, `git commit -m "\`${call}\`"`, `curl -X PUT \\\n  ${url}`, `bash <<'EOF'\n${call}\nEOF`, `node - <<'EOF'\nfetch('${url}', { method: 'PUT' })\nEOF`, `git commit -m "$(bash <<'EOF'\n${call}\nEOF\n)"`, `# don't\n${call} # don't`]) assert.equal(verdict("Bash", command), true, command);
+  for (const command of [`irm -Method Put \`\n  ${url}`, `cd "C:\\a\\"; irm -Method Put "${url}"; cd "C:\\b\\"`, `& 'C:\\Program Files\\curl\\curl.exe' -X PUT ${url}`]) assert.equal(verdict("PowerShell", command), true, command);
+  const started = performance.now();
+  for (const part of ["git commit ", "gh <<'E'\n", "\"' ", "$(` "]) verdict("shell", part.repeat(5000) + call);
+  assert.ok(performance.now() - started < 5000, "긴 명령에서 정규식이 멈추지 않는다");
+  assert.equal(verdict("shell", ["bash", "-lc", call]), true, "배열로 온 명령");
+  assert.equal(verdict("shell", ["git", "grep", call]), false);
+});
+
 test("Git Bash 의 /c/… 경로도 같은 파일로 본다", { skip: process.platform !== "win32" && "Windows 경로다" }, (t) => {
   const box = sandbox(t, [...MONOREPO, "docker/tools/a.py"], { mode: "rust-only", blockPythonExec: true });
   const bash = (...parts) => box.at(...parts).replaceAll("\\", "/").replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`);

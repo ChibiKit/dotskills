@@ -109,6 +109,40 @@ scenario("저장과 읽기의 실패", async ({ hub, page, expectedRefusals }) =
   assert.deepEqual([hub.db.guardrails.mode, hub.db.guardrails.allowPaths], ["rust-only", ["apps/a"]]);
 });
 
+scenario("저장하는 동안에는 아무 칸도 고칠 수 없다", async ({ hub, page, sent, expectedRefusals }) => {
+  expectedRefusals.push(API);
+  hub.db.guardrails.allowPaths = ["apps/a"];
+  const enabled = () => page.evaluate(() => [...document.querySelectorAll("dialog form :is(input, button, select, textarea)")].filter((el) => !el.disabled).map((el) => el.value || el.textContent));
+  const edited = { mode: "rust-only", blockPythonExec: false, allowPaths: ["apps/a", "apps/b"] };
+  await open(page);
+  const all = (await enabled()).length;
+  assert.equal(all, MODES.length + 5, "mode 넷, 실행 차단, 경로 칸, Remove, Add, Save");
+  await page.click("dialog label.guard-mode", "Rust only");
+  await page.fill("#guard-path", "apps/b"); // Add 를 누르지 않은 글: 저장할 때 목록이 다시 그려진다
+
+  for (const fails of [true, false]) {
+    if (fails) hub.gate.refuse.push({ method: "PUT", path: API });
+    let release;
+    hub.gate.hold = new Promise((resolve) => { release = resolve; });
+    try {
+      await page.click("dialog button", "Save guardrails");
+      await until(() => page.evaluate(() => document.querySelector('dialog button[type="submit"]').disabled), "저장 시작");
+      assert.deepEqual(await enabled(), [], "답을 기다리는 동안 모두 잠긴다");
+      await page.click("dialog label.guard-mode", "Always");
+      assert.deepEqual(await form(page), edited, "눌러도 바뀌지 않는다");
+    } finally {
+      release();
+    }
+    if (!fails) break;
+    await page.see("dialog .form-error", "The hub is busy");
+    assert.equal((await enabled()).length, all + 1, "실패하면 모두 풀린다(Remove 가 하나 늘었다)");
+    assert.deepEqual(await form(page), edited, "고치던 값이 남는다");
+  }
+  await page.see(".toast", "Guardrails saved");
+  await closed(page);
+  assert.deepEqual(sent("PUT", API).body, edited);
+});
+
 scenario("여덟 언어와 좁은 화면에서 잘리지 않는다", async ({ hub, page, clean }) => {
   hub.db.guardrails.allowPaths = ["apps/epub-trans", "a-folder-with-a-very-long-name/".repeat(6)];
   for (const width of [1440, 390]) {

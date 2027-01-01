@@ -119,6 +119,42 @@ fn saving_keeps_every_field_it_does_not_know() {
     assert_eq!(names, ["py-allow.json"], "임시 파일이 남지 않는다");
 }
 
+/// 모르는 칸은 값을 해석하지 않고 적힌 글자 그대로 남긴다. 숫자를 f64 로 읽으면 자리가 깨진다.
+#[test]
+fn saving_keeps_unknown_values_byte_for_byte() {
+    let server = Server::new();
+    let kept = [
+        r#""auditId": 18446744073709551617"#,
+        r#""ratio": 0.1000000000000000055511151231257827"#,
+        r#""huge": -1E+400"#,
+        r#""nested": { "b" : [18446744073709551617, 1.0, 1e2],   "a":"}, \"mode\": \"off\"" }"#,
+        r#""tex\u0074": "\u00e9\/\ud800""#,
+        r#""empty": {}"#,
+    ];
+    let (front, back) = (kept[..3].join(","), kept[3..].join(" ,\n"));
+    server.write(&format!(r#"{{{front}, "allowPaths": ["old"], "mode": "off", "mode": "always", {back}}}"#));
+    assert_eq!(server.get()["mode"], json!("always"), "같은 이름이 둘이면 훅처럼 뒤의 것을 읽는다");
+    for mode in ["rust-only", "auto"] {
+        let (status, reply) = server.put(&body(mode));
+        assert_eq!((status, &reply["data"]["mode"]), (200, &json!(mode)), "{reply}");
+        let text = fs::read_to_string(server.file()).unwrap();
+        for member in kept {
+            assert!(text.contains(member), "{member}\n{text}");
+        }
+        assert_eq!(text.matches("\n  \"mode\": ").count(), 1, "{text}");
+    }
+}
+
+/// 감사에서 나온 그대로의 재현.
+#[test]
+fn saving_keeps_a_number_wider_than_64_bits() {
+    let server = Server::new();
+    server.write(r#"{"auditId": 18446744073709551617}"#);
+    assert_eq!(server.put(&body("auto")).0, 200);
+    let text = fs::read_to_string(server.file()).unwrap();
+    assert!(text.contains(r#""auditId": 18446744073709551617"#), "{text}");
+}
+
 #[test]
 fn invalid_input_is_refused_and_changes_nothing() {
     let server = Server::new();

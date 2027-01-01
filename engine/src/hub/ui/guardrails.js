@@ -35,7 +35,14 @@ export function createGuardrails(ctx) {
         once(async () => {
           if (entry.value.trim()) add(); // typed, but Add was not pressed
           const mode = form.querySelector('input[name="mode"]:checked').value;
-          await api("PUT", URL, { mode, blockPythonExec: runs.checked, allowPaths: paths });
+          // Locked until the answer, so the dialog never shows a choice that was not sent. After add(): it draws new buttons.
+          const fields = [...form.querySelectorAll("input:enabled, button:enabled")];
+          for (const field of fields) field.disabled = true;
+          try {
+            await api("PUT", URL, { mode, blockPythonExec: runs.checked, allowPaths: paths });
+          } finally {
+            for (const field of fields) field.disabled = false;
+          }
           toast(tr("guardrails.saved"));
           close();
         });

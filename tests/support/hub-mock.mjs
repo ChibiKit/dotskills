@@ -58,7 +58,7 @@ export function createHub() {
     guardrails: { mode: "auto", blockPythonExec: false, allowPaths: [], configPath: "dotskills-home/py-allow.json", exists: false } };
   const requests = [];
   const issued = [TOKEN];
-  const gate = { issued, get token() { return issued.at(-1); }, set token(next) { issued.push(next); }, dbPath: "hub.db", refuse: [] }; // token: 지금 받는 토큰. refuse: 한 번씩 503 으로 대신할 요청 { method, path }
+  const gate = { issued, get token() { return issued.at(-1); }, set token(next) { issued.push(next); }, dbPath: "hub.db", refuse: [], hold: undefined }; // token: 지금 받는 토큰. refuse: 한 번씩 503 으로 대신할 요청 { method, path }. hold: 끝날 때까지 변경 요청의 답을 미루는 Promise
   const streams = new Set();
   let counter = 0;
   const id = (prefix) => `${prefix}-${++counter}`;
@@ -247,6 +247,7 @@ export function createHub() {
       }
       const asset = url.pathname.match(/^\/assets\/([\w./-]+)$/)?.[1];
       if (asset && ASSETS.includes(asset)) return send(200, asset.endsWith(".css") ? "text/css" : "text/javascript", read(asset));
+      if (req.method !== "GET") await gate.hold;
       const refused = gate.refuse.findIndex((item) => item.method === req.method && item.path === url.pathname);
       if (refused >= 0) { gate.refuse.splice(refused, 1); throw new Refusal(503, "busy", "database is locked"); }
       if (url.pathname === "/api/events/stream") {
