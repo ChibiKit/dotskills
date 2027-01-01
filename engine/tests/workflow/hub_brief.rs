@@ -75,6 +75,21 @@ fn c02_a_manual_checkpoint_keeps_its_summary() {
 }
 
 #[test]
+fn c02_only_a_real_brief_hash_marks_a_command_checkpoint() {
+    let h = two_issues();
+    for hash in [json!(null), json!(""), json!(" "), json!(7), json!(false), json!({}), json!([]), json!("none")] {
+        for note in [json!(""), json!("  "), json!(null)] {
+            let payload = json!({ "note": note, "briefHash": hash, "extra": 1 }).to_string();
+            let words = ["event", "--kind", "checkpoint", "--issue", "HUB-1", "--agent", "qa", "--summary", "manual", "--payload", &payload];
+            h.call(&words).unwrap();
+            let latest = h.ok("brief HUB-1 --budget-tokens 1")["latestCheckpoint"].clone();
+            assert_eq!((&latest["note"], &latest["extra"]), (&json!("manual"), &json!(1)), "{payload}");
+            assert_eq!(latest.get("briefHash"), Some(&hash), "{payload}");
+        }
+    }
+}
+
+#[test]
 fn c03_the_reported_minimum_is_enough() {
     let h = two_issues();
     let accepts = |format: &str, budget: &str| {
@@ -120,14 +135,94 @@ fn c04_a_decimal_ratio_is_multiplied_exactly() {
         // 보정값을 더하면 올라가 버리는, 정수 바로 아래의 값
         ("100", "0.28999999999999999999", 28),
         ("1", "5e-324", 0),
+        ("1", "1e-500", 0),
     ] {
         assert_eq!(budget(window, ratio), want, "{window} x {ratio}");
     }
     for step in 100..=500u64 {
         assert_eq!(budget("200000", &format!("0.{step:04}")), step * 20);
     }
-    for bad in ["0", "-0.0", "-1", "NaN", "Inf", "1.01", "1.0000000000000000000001", "1e-500", "1e1", "0x1", "."] {
+    for bad in ["0", "-0.0", "-1", "NaN", "Inf", "1.01", "1.0000000000000000000001", "1e1", "0x1", "."] {
         h.err(&format!("brief HUB-1 --context-window 100 --budget-ratio {bad}"), "invalid_input");
     }
     assert_eq!(h.ok("brief HUB-1 --context-window 100 --budget-ratio 5e-2")["budget_ratio"], json!(0.05));
+}
+
+#[test]
+fn c04_long_ratios_are_neither_cut_nor_rounded() {
+    let h = two_issues();
+    let brief = |window: &str, ratio: &str| h.call(&["brief", "HUB-1", "--context-window", window, "--budget-ratio", ratio]);
+    let zeros = |n: usize| "0".repeat(n);
+    for length in [17, 20, 37, 38, 39, 40, 400, 2000] {
+        // 1/3 보다 아주 조금 크거나 작다.
+        let (over, under) = (format!("0.{}4", "3".repeat(length)), format!("0.{}", "3".repeat(length)));
+        let most = format!("0.{}", "9".repeat(length + 3));
+        for (window, ratio, want) in [
+            ("3", over.as_str(), 1), ("357", over.as_str(), 119), ("3", under.as_str(), 0), ("357", under.as_str(), 118),
+            ("18446744073709551615", most.as_str(), u64::MAX - 1),
+            ("18446744073709551615", &format!("1.{}", zeros(length)), u64::MAX),
+            ("18446744073709551615", &format!("1{}e-{length}", zeros(length)), u64::MAX),
+            ("100", &format!("0.{}29e{length}", zeros(length)), 29),
+            ("100", &format!("29{}E-{}", zeros(length), length + 2), 29),
+        ] {
+            assert_eq!(brief(window, ratio).unwrap()["budget_tokens"], want, "{window} x {ratio}");
+        }
+        for bad in [format!("1.{}1", zeros(length)), format!("0.{}", zeros(length)), format!("-0.{}1", zeros(length)), format!("0.{}1x", zeros(length))] {
+            assert_eq!(brief("3", &bad).unwrap_err()["code"], "invalid_input", "{bad}");
+        }
+    }
+    // 지수가 정수형을 넘어도 범위를 올바로 가린다.
+    let huge = "9".repeat(30);
+    let tiny = brief("18446744073709551615", &format!("1e-{huge}")).unwrap();
+    assert_eq!(tiny["budget_tokens"], 0);
+    assert!(tiny["budget_ratio"].as_f64().unwrap() > 0.0);
+    for bad in [format!("1e{huge}"), format!("0.1e+{huge}"), format!("0e{huge}"), format!("0e-{huge}")] {
+        assert_eq!(brief("3", &bad).unwrap_err()["code"], "invalid_input", "{bad}");
+    }
+}
+
+#[test]
+fn c03_a_long_ratio_accepts_the_reported_minimum() {
+    let h = two_issues();
+    let ratio = format!("0.{}4", "3".repeat(38));
+    let accepts = |window: u64| {
+        let args = h.args(&format!("brief HUB-1 --strict-budget --context-window {window} --budget-ratio {ratio}"));
+        run_cli(&args).map(|_| ()).map_err(|e| serde_json::from_str::<Value>(&e).unwrap()["minimum_tokens"].as_u64().unwrap())
+    };
+    let least = accepts(1).unwrap_err();
+    assert_eq!(accepts(least * 3), Ok(()), "{least}");
+    assert!(accepts(least * 3 - 1).is_err());
+}
+
+#[test]
+fn c04_the_settings_file_keeps_every_digit() {
+    let h = two_issues();
+    let budget = |config: &str| {
+        std::fs::write(h.0.path().join(".dotskills/hub.config.json"), config).unwrap();
+        h.ok("brief HUB-1 --context-window 100")["budget_tokens"].as_u64().unwrap()
+    };
+    let over = format!(r#"{{"contextWindow":3,"briefBudgetRatio":0.{}4}}"#, "3".repeat(60));
+    for (config, want) in [
+        (r#"{"briefBudgetRatio":0.099999999999999999}"#, 9),
+        (r#"{"hub":{"briefBudgetRatio":0.099999999999999999}}"#, 9),
+        (r#"{ "briefBudgetRatio" : 9.9999999999999999E-2 , "port" : 1 }"#, 9),
+        (r#"{"brief\u0042udgetRatio":0.099999999999999999}"#, 9),
+        (r#"{"note":"\"briefBudgetRatio\":0.5, {","x":[{"briefBudgetRatio":0.5}],"briefBudgetRatio":0.1}"#, 10),
+        (r#"{"briefBudgetRatio":0.5,"briefBudgetRatio":0.099999999999999999}"#, 9),
+        (r#"{"briefBudgetRatio":1}"#, 100),
+        (&over, 33),
+        // 틀린 값은 없는 것으로 보고 기본값 0.02 를 쓴다.
+        (r#"{"briefBudgetRatio":1.00000000000000000001}"#, 2),
+        (r#"{"briefBudgetRatio":0}"#, 2),
+        (r#"{"briefBudgetRatio":-0.1}"#, 2),
+        (r#"{"briefBudgetRatio":"0.1"}"#, 2),
+        (r#"{"briefBudgetRatio":null}"#, 2),
+        (r#"{"briefBudgetRatio":[0.1]}"#, 2),
+        (r#"{"briefBudgetRatio":.1}"#, 2),
+        (r#"{"briefBudgetRatio":0.1"#, 2),
+    ] {
+        assert_eq!(budget(config), want, "{config}");
+    }
+    budget(&over);
+    assert_eq!(h.ok("brief HUB-1")["budget_tokens"], 1);
 }

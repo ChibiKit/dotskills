@@ -89,22 +89,37 @@ impl<'a> Given<&'a Value> {
     }
 }
 
-fn assignee(issue: &Value) -> Given<String> {
-    match Given::of(issue, "assignee") {
-        Given::Missing => Given::Missing,
-        Given::Null => Given::Null,
-        Given::Value(v) => Given::Value(v.as_str().or(v["displayName"].as_str()).or(v["name"].as_str()).unwrap_or("").into()),
+/// 읽어 낸 담당자 이름. 빈 이름은 담을 수 없어 `null` 만이 담당자를 비운다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Assignee<'a>(&'a str);
+
+impl<'a> Assignee<'a> {
+    /// 이름 그대로이거나, 이름이 든 사용자 객체.
+    fn read(v: &'a Value) -> Option<Self> {
+        let names = [v.as_str(), v["displayName"].as_str(), v["name"].as_str()];
+        names.into_iter().flatten().find(|name| !name.trim().is_empty()).map(Self)
     }
 }
 
-impl Given<String> {
+fn assignee<'a>(issue: &'a Value, of: &str) -> HubResult<Given<Assignee<'a>>> {
+    Ok(match Given::of(issue, "assignee") {
+        Given::Missing => Given::Missing,
+        Given::Null => Given::Null,
+        Given::Value(v) => Given::Value(Assignee::read(v).ok_or_else(|| {
+            HubError::invalid(format!("invalid export: {of} assignee must be null, a name or an object with a name, found {v}"))
+        })?),
+    })
+}
+
+impl Given<Assignee<'_>> {
     /// 저장할 글자. 생략했으면 `kept` 를 남긴다.
     fn or_keep(&self, kept: &str) -> String {
         match self {
-            Self::Missing => kept.into(),
-            Self::Null => String::new(),
-            Self::Value(text) => text.clone(),
+            Self::Missing => kept,
+            Self::Null => "",
+            Self::Value(Assignee(name)) => name,
         }
+        .into()
     }
 }
 
@@ -138,7 +153,7 @@ struct Entry<'a> {
     project_id: Option<String>,
     project_name: Option<&'a str>,
     parent: Option<String>,
-    assignee: Given<String>,
+    assignee: Given<Assignee<'a>>,
     created_at: Option<String>,
     updated_at: Option<String>,
 }
@@ -150,7 +165,7 @@ impl<'a> Entry<'a> {
             project_id: reference(raw, "projectId", &key)?,
             project_name: raw["projectName"].as_str().filter(|name| !name.trim().is_empty()),
             parent: reference(raw, "parentIdentifier", &key)?,
-            assignee: assignee(raw),
+            assignee: assignee(raw, &key)?,
             created_at: time(raw, "createdAt", &key)?,
             updated_at: time(raw, "updatedAt", &key)?,
             raw,

@@ -52,6 +52,40 @@ fn e01_a_missing_assignee_is_not_a_cleared_one() {
 }
 
 #[test]
+fn e01_an_unreadable_assignee_is_refused_instead_of_cleared() {
+    let h = Hub::init();
+    h.import(&one(json!({ "assignee": "Jia" })), true).unwrap();
+    let rows = || (count(&h, "issues"), count(&h, "events"));
+    let before = rows();
+    for wrong in [
+        json!({ "id": "user-1" }), json!({}), json!({ "name": null }), json!({ "name": 7 }), json!({ "displayName": " ", "name": "" }),
+        json!(""), json!(" "), json!(7), json!(true), json!(["Jia"]),
+    ] {
+        for verify in [true, false] {
+            // 앞뒤의 멀쩡한 이슈도 함께 되돌린다.
+            let export = json!([
+                { "identifier": "T-0", "title": "Before" }, { "identifier": "T-1", "title": "Changed", "assignee": wrong },
+                { "identifier": "T-2", "title": "After" },
+            ]);
+            let error = h.import(&export, verify).unwrap_err();
+            assert_eq!(error["code"], "invalid_input", "{wrong}");
+            let message = error["message"].as_str().unwrap();
+            assert!(message.contains("T-1") && message.contains("assignee"), "{message}");
+            assert_eq!(rows(), before, "{wrong}");
+            assert_eq!(stored(&h, "T-1", "assignee").unwrap(), "Jia");
+            assert_eq!(stored(&h, "T-1", "title").unwrap(), "Work");
+        }
+    }
+    for (given, want) in [
+        (json!({ "id": "user-1", "name": "Noah" }), "Noah"), (json!({ "displayName": "Mina", "name": "mina.k" }), "Mina"),
+        (json!({ "displayName": "", "name": "Sol" }), "Sol"), (json!("Jia"), "Jia"),
+    ] {
+        h.import(&one(json!({ "assignee": given })), true).unwrap();
+        assert_eq!(stored(&h, "T-1", "assignee").unwrap(), want);
+    }
+}
+
+#[test]
 fn e02_numeric_ids_name_the_same_things_as_text_ids() {
     let twins = |a: Value, b: Value| {
         json!([{ "identifier": "I-1", "title": "Work", "projectId": a, "projectName": "Twin" },

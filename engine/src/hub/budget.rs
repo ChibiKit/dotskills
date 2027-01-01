@@ -2,7 +2,7 @@
 use super::settings::{ContextWindow, Ratio, Settings};
 
 /// 부른 쪽이 직접 준 값. 비우면 `Settings` 에서 찾는다.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct BudgetRequest {
     pub tokens: Option<usize>,
     pub context_window: Option<ContextWindow>,
@@ -11,7 +11,7 @@ pub struct BudgetRequest {
     pub strict: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Budget {
     /// 부른 쪽이 토큰 수를 정했다.
     Fixed(usize),
@@ -25,7 +25,7 @@ impl BudgetRequest {
     pub fn resolve(&self, settings: &Settings) -> Budget {
         match (self.tokens, self.context_window.or_else(|| settings.context_window())) {
             (Some(tokens), _) => Budget::Fixed(tokens),
-            (None, Some(window)) => Budget::Dynamic { window, ratio: self.ratio.unwrap_or_else(|| settings.brief_ratio()) },
+            (None, Some(window)) => Budget::Dynamic { window, ratio: self.ratio.clone().unwrap_or_else(|| settings.brief_ratio()) },
             (None, None) => Budget::Unknown,
         }
     }
@@ -34,16 +34,16 @@ impl BudgetRequest {
 impl Budget {
     /// `tokens` 를 안내받은 쪽이 다시 부를 수 있는 모양들. 토큰 수를 바로 적거나, 같은 비율로 창을 키운다.
     /// 그만큼의 예산이 되는 창이 여럿이면 가장 크게 적히는 것을 쓴다.
-    pub(super) fn retries(self, tokens: usize) -> impl Iterator<Item = Self> {
+    pub(super) fn retries(&self, tokens: usize) -> impl Iterator<Item = Self> {
         let wider = match self {
-            Self::Dynamic { window: _, ratio } => Some(Self::Dynamic { window: ContextWindow::widest(tokens, ratio), ratio }),
+            Self::Dynamic { window: _, ratio } => Some(Self::Dynamic { window: ContextWindow::widest(tokens, ratio), ratio: ratio.clone() }),
             Self::Fixed(_) | Self::Unknown => None,
         };
         std::iter::once(Self::Fixed(tokens)).chain(wider)
     }
 
     #[must_use]
-    pub fn mode(self) -> &'static str {
+    pub fn mode(&self) -> &'static str {
         match self {
             Self::Fixed(_) => "fixed",
             Self::Dynamic { .. } => "dynamic",
@@ -52,24 +52,24 @@ impl Budget {
     }
 
     #[must_use]
-    pub fn tokens(self) -> Option<usize> {
+    pub fn tokens(&self) -> Option<usize> {
         match self {
-            Self::Fixed(tokens) => Some(tokens),
+            Self::Fixed(tokens) => Some(*tokens),
             Self::Dynamic { window, ratio } => Some(window.share(ratio)),
             Self::Unknown => None,
         }
     }
 
     #[must_use]
-    pub fn window(self) -> Option<ContextWindow> {
+    pub fn window(&self) -> Option<ContextWindow> {
         match self {
-            Self::Dynamic { window, .. } => Some(window),
+            Self::Dynamic { window, .. } => Some(*window),
             Self::Fixed(_) | Self::Unknown => None,
         }
     }
 
     #[must_use]
-    pub fn ratio(self) -> Option<Ratio> {
+    pub fn ratio(&self) -> Option<&Ratio> {
         match self {
             Self::Dynamic { ratio, .. } => Some(ratio),
             Self::Fixed(_) | Self::Unknown => None,

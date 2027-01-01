@@ -100,8 +100,8 @@ enum Note {
 impl Note {
     fn of(payload: &Value) -> Self {
         let Some(fields) = payload.as_object() else { return Self::Unreadable };
-        // 손으로는 적지 않는 지시의 해시가 명령이 남긴 기록을 가른다.
-        let by_command = fields.contains_key("briefHash");
+        // 손으로는 적지 않는 지시의 해시가 명령이 남긴 기록을 가른다. 칸만 있고 해시가 아니면 손수 남긴 것이다.
+        let by_command = fields.get("briefHash").and_then(Value::as_str).is_some_and(brief::is_hash);
         match fields.get("note") {
             Some(Value::String(note)) if by_command || !note.trim().is_empty() => Self::Written,
             None | Some(Value::Null | Value::String(_)) => Self::Blank,
