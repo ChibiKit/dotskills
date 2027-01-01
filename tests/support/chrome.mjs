@@ -28,9 +28,29 @@ export async function until(check, label, ms = 8000) {
 /** 운영체제가 준 빈 포트라도 6000, 6665 같은 번호는 fetch 와 Chrome 이 접속을 거부한다. */
 export const isBlockedPort = (port) => fetch(`http://127.0.0.1:${port}/json`).then(() => false, (error) => error.cause?.message === "bad port");
 
-/** Windows 에서는 본체만 끝내면 GPU·렌더러 프로세스가 몇 초 더 살아 프로필을 쥔다. 본체가 살아 있을 때 트리째 끝낸다. */
-async function killTree(child) {
-  if (process.platform === "win32") await new Promise((done) => execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], { timeout: 1500, windowsHide: true }, done));
+/** 본체가 알려 주는 GPU·렌더러·유틸리티 프로세스의 번호. `ms` 안에 답하지 않으면 빈 목록이다. */
+async function helperPids(port, ms) {
+  const signal = AbortSignal.timeout(ms);
+  let socket;
+  try {
+    const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal })).json();
+    socket = new WebSocket(webSocketDebuggerUrl);
+    await once(socket, "open", { signal });
+    socket.send(JSON.stringify({ id: 1, method: "SystemInfo.getProcessInfo" }));
+    const [{ data }] = await once(socket, "message", { signal });
+    return JSON.parse(data).result.processInfo.filter(({ type }) => type !== "browser").map(({ id }) => id);
+  } catch { return []; } finally { socket?.close(); }
+}
+
+/**
+ * Windows 에서는 본체만 끝내면 나머지 프로세스가 몇 초 더 살아 프로필을 쥔다. 본체에게 물어 둔 번호로 함께 끝낸다.
+ * taskkill /T 는 바쁜 PC 에서 5초를 넘기기도 해서, 번호를 얻지 못했을 때만 쓴다.
+ */
+async function killTree(child, pids) {
+  if (process.platform === "win32") {
+    if (!pids.length) await new Promise((done) => execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], { timeout: 1500, windowsHide: true }, done));
+    for (const pid of pids) try { process.kill(pid); } catch { /* 이미 끝났다 */ }
+  }
   child.kill("SIGKILL");
 }
 
@@ -47,15 +67,16 @@ async function removeProfile(profile) {
 }
 
 /** 끝내 달라고 했는지와 상관없이 정해진 시간 안에 프로세스를 끝내고 프로필을 지운다. */
-async function dispose(child, profile, graceMs = 0) {
+async function dispose({ child, port }, profile, graceMs = 0) {
   const running = child?.pid && child.exitCode === null && child.signalCode === null;
   try {
     if (!running) return;
     const exited = once(child, "exit");
+    const helpers = port && graceMs ? helperPids(port, graceMs) : []; // 기다리는 동안 물어 둔다
     const within = (ms) => Promise.race([exited, sleep(ms, undefined, { ref: false })]);
     await within(graceMs);
     if (child.exitCode !== null || child.signalCode !== null) return;
-    await killTree(child);
+    await killTree(child, await helpers);
     await within(1000);
   } finally {
     await removeProfile(profile);
@@ -69,7 +90,7 @@ export async function openBrowser(url) {
   try {
     return await start(url, profile, started);
   } catch (error) {
-    await dispose(started.child, profile);
+    await dispose(started, profile);
     if (started.blocked) return openBrowser(url);
     throw error;
   }
@@ -86,6 +107,7 @@ async function start(url, profile, started) {
     if (failure) throw failure;
     return fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").split("\n")[0];
   }, "Chrome 시작", 20_000);
+  started.port = port;
   started.blocked = await isBlockedPort(port);
   assert.ok(!started.blocked, `접속할 수 없는 포트 ${port}`);
   // 포트 파일이 생긴 뒤에도 잠깐은 접속을 받지 않을 수 있다.
@@ -151,7 +173,7 @@ async function start(url, profile, started) {
   }
   async function close() {
     send("Browser.close").catch(() => {}); // 답을 기다리지 않는다. 오지 않을 수 있다.
-    try { await dispose(child, profile, 3000); } finally { socket.close(); }
+    try { await dispose(started, profile, 3000); } finally { socket.close(); }
   }
   await send("Page.navigate", { url });
   return { send, evaluate, see, click, fill, key, shot, resize, close, errors, pid: child.pid };
