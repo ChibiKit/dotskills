@@ -386,3 +386,51 @@ fn l02_an_export_without_assignees_does_not_reset_the_comparison() {
     assert!(differences(h.import(&one(kim), true)).contains("issue T-1 assignee"));
     assert_eq!(stored(&h, "T-1", "assignee").unwrap(), "Lee");
 }
+
+/// 담당자 열만 뺀 내보내기는 원본이 그대로인 것이다. 허브에서 고친 다른 칸도 남는다.
+#[test]
+fn l02_omitting_only_the_assignee_keeps_every_local_edit() {
+    let base = |more: Value| {
+        let mut row = json!({ "title": "Original", "description": "Original goal", "state": "Todo", "priority": 3, "updatedAt": "2026-03-01T00:00:00.000Z" });
+        row.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        one(row)
+    };
+    let (kim, omitted) = (base(json!({ "assignee": "Kim" })), base(json!({})));
+    let kept = |h: &Hub| ["title", "goal", "status", "priority", "assignee"].map(|column| stored(h, "T-1", column).unwrap());
+    let local = ["Local", "Keep", "InProgress", "p0", "Lee"];
+    let edited = || {
+        let h = Hub::init();
+        h.import(&kim, true).unwrap();
+        h.db().execute("UPDATE issues SET title='Local', goal='Keep', status='InProgress', priority='p0', assignee='Lee'", []).unwrap();
+        h
+    };
+    let h = edited();
+    for export in [&omitted, &kim, &omitted] {
+        assert_eq!(h.import(export, false).unwrap()["issuesUpdated"], 0, "{export}");
+        assert_eq!(kept(&h), local, "{export}");
+        // 검증은 원본이 완전히 같을 때처럼 남아 있는 차이를 알린다.
+        let found = differences(h.import(export, true));
+        assert!(["title", "goal", "status", "priority"].iter().all(|field| found.contains(&format!("issue T-1 {field}"))), "{found}");
+        assert_eq!(kept(&h), local, "{export}");
+    }
+    // 고친 것이 없으면 생략한 내보내기의 검증은 통과한다.
+    let h = Hub::init();
+    h.import(&kim, true).unwrap();
+    let report = h.import(&omitted, true).unwrap();
+    assert_eq!((&report["issuesUpdated"], &report["verifyOk"]), (&json!(0), &json!(true)));
+
+    // 원본이 정말 바뀌면 담당자를 생략해도 따르고, 허브의 담당자는 남긴다.
+    let newer = base(json!({ "title": "Renamed", "state": "Done", "updatedAt": "2026-03-02T00:00:00.000Z" }));
+    for verify in [false, true] {
+        let h = edited();
+        let report = h.import(&newer, verify).unwrap();
+        assert_eq!(report["issuesUpdated"], 1);
+        assert_eq!(kept(&h), ["Renamed", "Original goal", "Done", "p2", "Lee"]);
+        // 이어서 담당자 열이 돌아와도 원본은 그대로다.
+        h.db().execute("UPDATE issues SET status='InProgress'", []).unwrap();
+        let mut back = newer.clone();
+        back[0]["assignee"] = json!("Kim");
+        assert_eq!(h.import(&back, false).unwrap()["issuesUpdated"], 0);
+        assert_eq!(kept(&h), ["Renamed", "Original goal", "InProgress", "p2", "Lee"]);
+    }
+}

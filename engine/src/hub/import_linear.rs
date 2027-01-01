@@ -169,10 +169,14 @@ fn same_row(a: &Value, b: &Value) -> bool {
 }
 
 /// 이슈는 `updatedAt` 만 바뀐 것을 바뀌지 않은 것으로 본다. 맞출 칸이 없는데 맞추면 허브에서 고친 글만 지워진다.
+/// 담당자는 생략할 수 있는 칸이라 여기서 빼고, 마지막으로 적힌 담당자와 따로 견준다.
 fn same_issue(a: &Value, b: &Value) -> bool {
     let [a, b] = [a, b].map(|row| {
         let mut row = canonical(row);
-        row.as_object_mut().map(|fields| fields.remove("updatedAt"));
+        row.as_object_mut().map(|fields| {
+            fields.remove("updatedAt");
+            fields.remove("assignee");
+        });
         row
     });
     a == b
@@ -536,9 +540,12 @@ fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) ->
         // 표에 자리가 없는 라벨 같은 값도 잃지 않는다. 댓글은 따로 남긴다.
         let mut raw = i.raw.clone();
         raw.as_object_mut().map(|fields| fields.remove("comments"));
+        // 생략한 담당자는 바뀐 것이 아니다.
+        let same_assignee = i.assignee == Given::Missing
+            || named.get(&issue.id).is_some_and(|e| assignee(&e.payload, key).is_ok_and(|before| before == i.assignee));
         let sync = if created {
             Sync::Created
-        } else if last.get(&issue.id).is_none_or(|e| !same_issue(&e.payload, &raw) || e.spec_id != spec_id) {
+        } else if !same_assignee || last.get(&issue.id).is_none_or(|e| !same_issue(&e.payload, &raw) || e.spec_id != spec_id) {
             Sync::Replaced
         } else if new.created_at.as_ref().is_some_and(|time| *time != issue.created_at) {
             Sync::Redated
@@ -550,8 +557,7 @@ fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) ->
             Sync::Replaced => {
                 issues_updated += 1;
                 // 원본의 담당자가 그대로면 허브에서 고친 담당자를 남긴다. 검증을 부르면 아래에서 그 차이를 알린다.
-                let same = named.get(&issue.id).is_some_and(|e| assignee(&e.payload, key).is_ok_and(|before| before == i.assignee));
-                new.assignee = if same { issue.assignee.clone() } else { i.assignee.or_keep(&issue.assignee) };
+                new.assignee = if same_assignee { issue.assignee.clone() } else { i.assignee.or_keep(&issue.assignee) };
                 sync_issue(tx, &issue, &new)?;
             }
             Sync::Redated => {
