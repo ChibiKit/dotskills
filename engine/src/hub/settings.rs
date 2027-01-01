@@ -5,7 +5,7 @@
 use super::types::{HubError, HubResult};
 use regex::{Captures, Regex};
 use rusqlite::Connection;
-use serde::{Serialize, Serializer};
+use serde::{de::IgnoredAny, Serialize, Serializer};
 use serde_json::Value;
 use std::{borrow::Cow, num::NonZeroUsize, path::Path, str::FromStr, sync::LazyLock};
 
@@ -134,17 +134,18 @@ macro_rules! settings {
 /// 설정 파일 한 번 읽은 것. 내용은 최상위나 `hub` 아래에 둔다.
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
+    /// 숫자 자리는 모두 0 이다. 숫자인지만 알려 주고 값은 `literals` 에 있다.
     values: Value,
-    /// 같은 내용인데 숫자가 파일에 적힌 글자 그대로다. `values` 의 소수는 `f64` 로 반올림되어 있다.
+    /// 같은 내용인데 숫자가 파일에 적힌 글자 그대로다. `f64` 로 읽으면 반올림되거나, 너무 큰 수 하나 때문에 파일을 통째로 잃는다.
     literals: Value,
 }
 
 /// JSON 의 문자열 또는 숫자. 문자열을 함께 찾아야 그 안의 숫자를 건너뛴다.
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""(?:[^"\\]|\\.)*"|[-0-9][-+.0-9eE]*"#).expect("the pattern is fixed"));
 
-/// 숫자를 적힌 그대로 문자열로 바꾼다. 올바른 JSON 에만 쓴다.
-fn quote_numbers(json: &str) -> Cow<'_, str> {
-    TOKEN.replace_all(json, |found: &Captures| if found[0].starts_with('"') { found[0].to_owned() } else { format!("\"{}\"", &found[0]) })
+/// 문자열 밖의 숫자를 바꿔 적는다. 올바른 JSON 에만 쓴다.
+fn map_numbers(json: &str, write: impl Fn(&str) -> String) -> String {
+    TOKEN.replace_all(json, |found: &Captures| if found[0].starts_with('"') { found[0].to_owned() } else { write(&found[0]) }).into_owned()
 }
 
 impl Settings {
@@ -155,11 +156,13 @@ impl Settings {
     }
 
     fn read(text: &str) -> Option<Self> {
-        let parse = |text: &str| -> Option<Value> {
-            let mut value: Value = serde_json::from_str(text).ok()?;
+        // 값을 만들지 않고 문법만 본다. 숫자의 모양도 가리지만 크기는 따지지 않는다.
+        let _: IgnoredAny = serde_json::from_str(text).ok()?;
+        let parse = |text: String| -> Option<Value> {
+            let mut value: Value = serde_json::from_str(&text).ok()?;
             Some(if value["hub"].is_object() { value["hub"].take() } else { value })
         };
-        Some(Self { values: parse(text)?, literals: parse(&quote_numbers(text))? })
+        Some(Self { values: parse(map_numbers(text, |_| "0".into()))?, literals: parse(map_numbers(text, |number| format!("\"{number}\"")))? })
     }
 
     pub(super) fn of(conn: &Connection) -> Self {

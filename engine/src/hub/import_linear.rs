@@ -16,6 +16,7 @@ const ISSUE: &str = "linear.issue";
 
 impl HubStore {
     /// 다시 불러도 늘지 않는다. 지난번과 달라진 항목은 내보내기를 따르고, 그대로인 항목은 허브에서 고친 것을 남긴다.
+    /// 담당자는 다른 칸이 달라져도 내보내기의 담당자가 바뀌었을 때만 따른다.
     /// `verify` 는 저장된 내용이 내보내기와 다르면 전체를 되돌린다. `forced` 를 주면 모든 이슈를 그 명세에 묶는다.
     pub fn import_linear(&mut self, bytes: &[u8], forced: Option<SpecId>, verify: bool) -> HubResult<Value> {
         let export: Value = serde_json::from_slice(bytes).map_err(|e| HubError::invalid(format!("invalid export: {e}")))?;
@@ -513,7 +514,9 @@ fn run(tx: &Connection, export: &Value, forced: Option<SpecId>, verify: bool) ->
             Sync::Created => issues_imported += 1,
             Sync::Replaced => {
                 issues_updated += 1;
-                new.assignee = i.assignee.or_keep(&issue.assignee);
+                // 원본의 담당자가 그대로면 허브에서 고친 담당자를 남긴다. 검증을 부르면 아래에서 그 차이를 알린다.
+                let same = last.get(&issue.id).is_some_and(|e| assignee(&e.payload, key).is_ok_and(|before| before == i.assignee));
+                new.assignee = if same { issue.assignee.clone() } else { i.assignee.or_keep(&issue.assignee) };
                 sync_issue(tx, &issue, &new)?;
             }
             Sync::Redated => {

@@ -1,5 +1,6 @@
 //! Linear 이관: 다시 불러온 결과가 새로 옮긴 결과와 같고, 검증은 다른 칸을 빠짐없이 짚는다.
 use super::hub_cli::{differences, Hub};
+use dotskills::hub::store::{HubStore, IssuePatch};
 use serde_json::{json, Value};
 
 fn one(issue: Value) -> Value {
@@ -83,6 +84,69 @@ fn e01_an_unreadable_assignee_is_refused_instead_of_cleared() {
         h.import(&one(json!({ "assignee": given })), true).unwrap();
         assert_eq!(stored(&h, "T-1", "assignee").unwrap(), want);
     }
+}
+
+/// `before` 로 옮긴 담당자를 허브에서 Noah 로 고친 뒤, 담당자와 라벨이 적힌 새 내보내기를 이슈 하나와 함께 부른다.
+fn reimport_after_edit(before: Value, after: Value, verify: bool) -> (Hub, Result<Value, Value>) {
+    let h = Hub::init();
+    h.import(&one(before), true).unwrap();
+    let edit = IssuePatch { assignee: Some("Noah".into()), ..IssuePatch::default() };
+    let _ = HubStore::open(h.0.path().join(".dotskills/hub.sqlite")).unwrap().update_issue("HUB-1".parse().unwrap(), &edit, "qa").unwrap();
+    let mut export = one(after);
+    export[0]["labels"] = json!([]);
+    export.as_array_mut().unwrap().push(json!({ "identifier": "T-2", "title": "New" }));
+    let done = h.import(&export, verify);
+    (h, done)
+}
+
+#[test]
+fn e01_an_unrelated_change_keeps_a_local_assignee() {
+    let jia = || json!({ "assignee": "Jia" });
+    for (before, after, want) in [
+        (jia(), jia(), "Jia"),
+        (json!({ "assignee": null }), json!({ "assignee": null }), ""),
+        // 같은 사람을 적은 모양만 달라졌다.
+        (jia(), json!({ "assignee": { "id": "user-1", "name": "Jia" } }), "Jia"),
+    ] {
+        let (h, done) = reimport_after_edit(before.clone(), after.clone(), false);
+        let report = done.unwrap();
+        assert_eq!((&report["issuesImported"], &report["issuesUpdated"]), (&json!(1), &json!(1)));
+        assert_eq!(stored(&h, "T-1", "assignee").unwrap(), "Noah", "{after}");
+        assert_eq!(count(&h, "issues"), 2);
+
+        let (h, done) = reimport_after_edit(before, after.clone(), true);
+        let only = json!([format!("issue T-1 assignee: expected {want:?}, found \"Noah\"")]);
+        assert_eq!(differences(done), only.to_string());
+        assert_eq!(stored(&h, "T-1", "assignee").unwrap(), "Noah", "{after}");
+        assert_eq!(count(&h, "issues"), 1, "새 이슈도 함께 되돌린다");
+    }
+}
+
+#[test]
+fn e01_a_changed_assignee_replaces_a_local_one() {
+    for (before, after, want) in [
+        (json!({ "assignee": "Jia" }), json!({ "assignee": "Kai" }), "Kai"),
+        (json!({ "assignee": "Jia" }), json!({ "assignee": null }), ""),
+        (json!({ "assignee": null }), json!({ "assignee": "Kai" }), "Kai"),
+        (json!({}), json!({ "assignee": "Kai" }), "Kai"),
+        (json!({}), json!({ "assignee": null }), ""),
+        // 생략은 모른다는 뜻이라 바꾸지도 견주지도 않는다.
+        (json!({ "assignee": "Jia" }), json!({}), "Noah"),
+    ] {
+        for verify in [false, true] {
+            let (h, done) = reimport_after_edit(before.clone(), after.clone(), verify);
+            done.unwrap();
+            assert_eq!(stored(&h, "T-1", "assignee").unwrap(), want, "{before} -> {after}");
+            assert_eq!(count(&h, "issues"), 2);
+        }
+    }
+    // 옛 판이 읽지 못한 채 비워 둔 담당자는 견줄 이름이 없으므로 새 이름을 따른다.
+    let h = Hub::init();
+    h.import(&one(json!({ "assignee": null })), true).unwrap();
+    let old = "UPDATE events SET payload_json=json_set(payload_json,'$.assignee',json('{\"id\":\"user-1\"}')) WHERE kind='linear.issue'";
+    assert_eq!(h.db().execute(old, []).unwrap(), 1);
+    h.import(&one(json!({ "assignee": "Kai" })), true).unwrap();
+    assert_eq!(stored(&h, "T-1", "assignee").unwrap(), "Kai");
 }
 
 #[test]

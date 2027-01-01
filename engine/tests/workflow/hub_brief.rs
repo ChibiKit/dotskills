@@ -226,3 +226,52 @@ fn c04_the_settings_file_keeps_every_digit() {
     budget(&over);
     assert_eq!(h.ok("brief HUB-1")["budget_tokens"], 1);
 }
+
+#[test]
+fn c04_a_number_too_big_for_f64_does_not_reset_the_other_settings() {
+    let h = two_issues();
+    let set = |config: &str| std::fs::write(h.0.path().join(".dotskills/hub.config.json"), config).unwrap();
+    let budget = |config: &str| {
+        set(config);
+        h.ok("brief HUB-1 --context-window 100")["budget_tokens"].as_u64().unwrap()
+    };
+    for (config, want) in [
+        (r#"{"other":1e309,"briefBudgetRatio":0.099999999999999999}"#, 9),
+        (r#"{"briefBudgetRatio":0.099999999999999999,"other":1e309}"#, 9),
+        (r#"{"nested":{"briefBudgetRatio":1e400},"briefBudgetRatio":0.099999999999999999}"#, 9),
+        (r#"{"other":1e400,"hub":{"briefBudgetRatio":0.099999999999999999}}"#, 9),
+        (r#"{"other":[-1E+999,{"x":1e309}],"briefBudgetRatio":0.1}"#, 10),
+        // 큰 수가 그 칸 자신이면 그 칸만 기본값 0.02 를 쓴다.
+        (r#"{"briefBudgetRatio":1e309}"#, 2),
+        (r#"{"briefBudgetRatio":0.1,"hub":{"briefBudgetRatio":1e309}}"#, 2),
+        // 다른 곳의 같은 이름은 읽지 않는다.
+        (r#"{"other":1e309,"nested":{"briefBudgetRatio":0.5}}"#, 2),
+        (r#"{"other":1e309,"note":"\"briefBudgetRatio\":0.5"}"#, 2),
+        (r#"{"other":1e309,"briefBudgetRatio":"0.1"}"#, 2),
+        (r#"{"other":1e309,"briefBudgetRatio":["0.1"]}"#, 2),
+        (r#"{"other":1e309,"briefBudgetRatio":0}"#, 2),
+        (r#"{"other":1e309,"briefBudgetRatio":-0.1}"#, 2),
+        (r#"{"other":1e309,"briefBudgetRatio":1.5}"#, 2),
+    ] {
+        assert_eq!(budget(config), want, "{config}");
+    }
+    // 문법이 틀린 파일은 큰 수가 있든 없든 통째로 쓰지 않는다.
+    for broken in [
+        r#""briefBudgetRatio":0.1,"x":N"#, r#"{"briefBudgetRatio":0.1,"x":N"#, r#"{"briefBudgetRatio":0.1,"x":N,}"#, r#"{"briefBudgetRatio":0.1,"x":[N,]}"#,
+        r#"{"briefBudgetRatio":0.1,"x":N]"#, r#"{"briefBudgetRatio":0.1 "x":N}"#, r#"{"briefBudgetRatio":0.1,"x":N} 1"#, r#"{"briefBudgetRatio":0.1,N:1}"#,
+        r#"{"briefBudgetRatio":0.1,"x":0N}"#, r#"{"briefBudgetRatio":0.1,"x":+N}"#, r#"{"briefBudgetRatio":0.1,"x":N.}"#, r#"{"briefBudgetRatio":0.1,"x":N-1}"#,
+        r#"{"briefBudgetRatio":0.1,"x":--N}"#, r#"{"briefBudgetRatio":0.1,"x":N N}"#, r#"{"briefBudgetRatio":0.1,"x":N"a"}"#, r#"{"briefBudgetRatio":0.1,"x":"N}"#,
+        r#"{"briefBudgetRatio":0.1,"x":N,"y":"\q"}"#, r#"{"briefBudgetRatio":0.1,"x":N,"y":"\ud800"}"#, r#"{"briefBudgetRatio":0.1,"x":N,"y":truE}"#,
+    ] {
+        for number in ["1", "1e309"] {
+            let config = broken.replace('N', number);
+            assert_eq!(budget(&config), 2, "{config}");
+        }
+    }
+    // 다른 칸도 그대로 읽는다. 목록 속 숫자는 낱말이 아니다.
+    set(r#"{"other":1e309,"contextWindow":50000,"briefBudgetRatio":0.1,"similarLimit":2,"forbidWords":["redlisted",7],"allowWords":["greenlit"]}"#);
+    assert_eq!(h.ok("brief HUB-1")["budget_tokens"], 5000);
+    let settings = dotskills::hub::settings::Settings::beside(&h.0.path().join(".dotskills/hub.sqlite"));
+    assert_eq!((settings.forbid_words(), settings.allow_words()), (vec!["redlisted".to_owned()], vec!["greenlit".to_owned()]));
+    assert_eq!(settings.similar_limit().get(), 2);
+}
