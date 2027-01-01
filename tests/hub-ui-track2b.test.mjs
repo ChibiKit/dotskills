@@ -401,13 +401,15 @@ scenario("이슈 서랍과 보드", async ({ t, hub, page, sent, visit, clean, e
     await page.see(".bounds", "src/collaborator.rs");
     await save();
     await until(async () => (await count(page, "dialog")) === 0, "저장");
-    assert.deepEqual(sent("PATCH", "/HUB-3").body, { fails: ["one new comment"] });
+    const { briefHash, ...fields } = sent("PATCH", "/HUB-3").body;
+    assert.deepEqual([fields, typeof briefHash], [{ fails: ["one new comment"] }, "string"]);
     assert.deepEqual(issue("HUB-3").owns, ["src/collaborator.rs"]);
 
     await page.see(".bounds", "one new comment");
     await page.click(".issue-actions button", "Edit boundaries");
     await page.fill('dialog [name="owns"]', "src/mine.rs");
     issue("HUB-3").owns = ["src/theirs.rs"];
+    expectedRefusals.push("/api/issues/HUB-3"); // 화면이 모르던 변경이라 서버가 409 로 막는다
     await save();
     await page.see("dialog .form-error", "Owns: src/theirs.rs");
     assert.deepEqual([issue("HUB-3").owns, await value(page, 'dialog [name="owns"]')], [["src/theirs.rs"], "src/mine.rs"]);
@@ -625,6 +627,7 @@ scenario("실시간 갱신이 밀리거나 끊길 때", async ({ t, hub, page, v
     await page.see(".issue-title", "Typed before the restart");
     assert.equal(hub.db.issues.filter((row) => row.title === "Typed before the restart").length, 1);
     assert.equal(sent("POST", "/api/issues").token, hub.gate.token);
+    await until(async () => (await count(page, "dialog")) === 0, "창 닫힘"); // 닫힌 창도 close 이벤트가 올 때까지 DOM 에 남는다
     await visit("#/board");
   });
 

@@ -32,8 +32,8 @@ const timer = setInterval(() => { if (!innerWidth) return; clearInterval(timer);
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 const BODY_KEYS = {
-  "POST propose": "title northStar nodes createdBy forceNew", "PATCH spec": "title northStar status author note", "POST nodes": "kind title body priority checked immutable createdBy",
-  "POST revise": "title northStar note author addNodes updateNodes", "PATCH node": "title body priority checked", "POST resolve": "action note amendedText", "POST generate": "",
+  "POST propose": "title northStar nodes createdBy forceNew", "PATCH spec": "title northStar status author note baseVersion", "POST nodes": "kind title body priority checked immutable createdBy",
+  "POST revise": "title northStar note author addNodes updateNodes", "PATCH node": "title body priority checked baseVersion", "POST resolve": "action note amendedText", "POST generate": "",
   "POST issue": "title goal specId parentId priority assignee owns reads needs fails verifyCmd", "PATCH issue": "title goal status priority assignee owns reads needs fails verifyCmd briefHash",
   "POST claims": "agent patterns mode", "DELETE claims": "agent", "POST constraints": "title body createdBy", "POST artifact": "issueId specId title mimeType contentBase64 createdBy",
   "POST stamps": "stage commitSha testCmd testSummary reviewerModel authorModel artifactSha256 verdict notes briefHash",
@@ -56,8 +56,9 @@ export function createHub() {
   const db = { specs: [], nodes: [], revisions: [], conflicts: [], issues: [], claims: [], stamps: [], artifacts: [], events: [] };
   const requests = [];
   const issued = [TOKEN];
-  const gate = { issued, get token() { return issued.at(-1); }, set token(next) { issued.push(next); }, dbPath: "hub.db", refuse: [] }; // token: 지금 받는 토큰. refuse: 한 번씩 503 으로 대신할 요청 { method, path }
+  const gate = { issued, get token() { return issued.at(-1); }, set token(next) { issued.push(next); }, dbPath: "hub.db", artifactLimit: 20 * 1024 * 1024, refuse: [] }; // token: 지금 받는 토큰. refuse: 한 번씩 503 으로 대신할 요청 { method, path }
   const streams = new Set();
+  const replays = new Map(); // Idempotency-Key -> 처음의 요청과 답
   let counter = 0;
   const id = (prefix) => `${prefix}-${++counter}`;
   const find = (table, key) => db[table].find((row) => row.id === key) ?? (() => { throw new Refusal(404, "not_found", `${key} does not exist.`); })();
@@ -94,12 +95,28 @@ export function createHub() {
   const evidence = (stage) => (row) => row.stage === stage && row.verdict === "pass" && row.commitSha && row.testCmd;
   const provesR2 = (row) => evidence("R2Pass")(row) && row.reviewerModel && row.reviewerModel.toLowerCase() !== (row.authorModel ?? "").toLowerCase();
   const lacksProof = (stamps, to) => (to === "R2Pass" && !stamps.some(provesR2) && "needs_r2_pass") || (to === "Done" && !stamps.some((row) => provesR2(row) || evidence("DoneProof")(row)) && "needs_done_proof");
-  /** 승인된 기획서는 블록 하나만 바뀌어도 새 판이 된다. */
-  const nodeEdited = ({ id: nodeId, specId }, change) => { if (specId && find("specs", specId).status === "approved") saveVersion(specId, "human", `${nodeId} ${change}`); };
+  /** 승인된 기획서와 판을 밝힌 편집은 블록 하나만 바뀌어도 새 판이 된다. */
+  const nodeEdited = ({ id: nodeId, specId }, change, versioned = false) => { if (specId && (versioned || find("specs", specId).status === "approved")) saveVersion(specId, "human", `${nodeId} ${change}`); };
   /** 서버처럼 기획서가 바뀔 때마다 판을 하나 남긴다. */
   const saveVersion = (specId, author, note) => { const spec = find("specs", specId); spec.version += 1; return addRevision(spec, author, note); };
+  const checkVersion = (specId, seen) => {
+    const { version } = find("specs", specId);
+    if (seen !== undefined && seen !== version) throw new Refusal(409, "STALE_BRIEF", `the spec is now at version ${version}; read it again before saving`, { currentVersion: version });
+  };
+  /** 서버처럼 이슈의 내용·상태·소유권·규칙이 바뀌면 달라진다. */
+  const hashOf = ({ updatedAt, ...issue }) => crypto.createHash("sha256").update(JSON.stringify([issue,
+    db.nodes.filter((row) => row.issueId === issue.id && !row.superseded).map(({ id: key, title, body }) => [key, title, body]),
+    db.claims.filter((row) => row.active && row.issueId === issue.id).map((row) => [row.agent, row.pattern])])).digest("hex");
+  /** 키가 같은 만들기 요청은 처음의 답을 다시 준다. 거절된 요청은 기억하지 않는다. */
+  const replay = (key, request, work) => {
+    if (key === undefined) return work();
+    const known = replays.get(key);
+    if (known && known.request !== request) throw new Refusal(400, "bad_request", "this Idempotency-Key was used for a different request");
+    if (!known) replays.set(key, { request, data: structuredClone(work()) });
+    return replays.get(key).data;
+  };
   const routes = [
-    ["GET", /^\/api\/health$/, () => ({ version: "0.0.0", dbPath: gate.dbPath, uptimeMs: 1 })],
+    ["GET", /^\/api\/health$/, () => ({ version: "0.0.0", dbPath: gate.dbPath, artifactLimit: gate.artifactLimit, uptimeMs: 1 })],
     ["GET", /^\/api\/specs$/, () => db.specs.map(specView)],
     ["POST", /^\/api\/specs\/propose$/, ([], body) => {
       const similar = db.specs.filter((spec) => spec.title.split(" ")[0] === body.title.split(" ")[0]).map((spec) => ({ specId: spec.id, title: spec.title, score: 0.87, diffSummary: "shared: payment; only in proposal: mobile layout", shared: ["payment"], onlyProposed: ["mobile layout"], onlyExisting: [] }));
@@ -109,7 +126,8 @@ export function createHub() {
       return { action: "created", spec, similar, conflicts: [] };
     }, "POST propose"],
     ["GET", /^\/api\/specs\/([^/]+)$/, ([key]) => ({ spec: specView(find("specs", key)), nodes: db.nodes.filter((row) => row.specId === key), revisions: db.revisions.filter((row) => row.specId === key), linkedIssues: db.issues.filter((row) => row.specId === key) })],
-    ["PATCH", /^\/api\/specs\/([^/]+)$/, ([key], { author, note, ...body }) => {
+    ["PATCH", /^\/api\/specs\/([^/]+)$/, ([key], { author, note, baseVersion, ...body }) => {
+      checkVersion(key, baseVersion);
       if (body.status === "approved" && openConflicts(key).length) throw new Refusal(409, "open_rule_conflict", "Open rule conflicts block approval.", { specId: key, conflictIds: openConflicts(key).map((row) => row.id) });
       const spec = Object.assign(find("specs", key), body);
       saveVersion(key, author, note ?? "");
@@ -137,12 +155,13 @@ export function createHub() {
       const fresh = wanted.filter((row) => !db.issues.some((issue) => issue.title === row.title));
       return { created: fresh.map((row) => { const issue = addIssue({ specId: key, title: row.title, goal: row.body || row.title }); emit("issue.created", { issueId: issue.id, specId: key }); return issue; }), skipped: wanted.length - fresh.length };
     }, "POST generate"],
-    ["PATCH", /^\/api\/nodes\/([^/]+)$/, ([key], body) => {
+    ["PATCH", /^\/api\/nodes\/([^/]+)$/, ([key], { baseVersion, ...body }) => {
       const node = find("nodes", key);
+      checkVersion(node.specId, baseVersion);
       if (node.immutable) throw new Refusal(409, "immutable_node", `${key} is immutable`, { nodeId: key });
       Object.assign(node, body);
       emit("spec.updated", { specId: node.specId });
-      nodeEdited(node, "updated");
+      nodeEdited(node, "updated", baseVersion !== undefined);
       return node;
     }, "PATCH node"],
     ["DELETE", /^\/api\/nodes\/([^/]+)$/, ([key]) => { const node = find("nodes", key); db.nodes = db.nodes.filter((row) => row !== node); emit("spec.updated", { specId: node.specId }); nodeEdited(node, "deleted"); return { deleted: key }; }],
@@ -166,10 +185,12 @@ export function createHub() {
     ["GET", /^\/api\/issues\/([^/]+)$/, ([key]) => {
       const issue = find("issues", key);
       const { claims, stamps } = issueView(issue);
-      return { issue, claims, stamps, nodes: db.nodes.filter((row) => row.issueId === key), artifacts: db.artifacts.filter((row) => row.issueId === key).map(publicArtifact), events: db.events.filter((row) => row.issueId === key) };
+      return { issue, briefHash: hashOf(issue), claims, stamps, nodes: db.nodes.filter((row) => row.issueId === key), artifacts: db.artifacts.filter((row) => row.issueId === key).map(publicArtifact), events: db.events.filter((row) => row.issueId === key) };
     }],
-    ["PATCH", /^\/api\/issues\/([^/]+)$/, ([key], body) => {
+    ["PATCH", /^\/api\/issues\/([^/]+)$/, ([key], { briefHash, ...body }) => {
       const from = find("issues", key).status;
+      const current = hashOf(find("issues", key));
+      if (briefHash !== undefined && briefHash !== current) throw new Refusal(409, "STALE_BRIEF", "the brief changed after it was read", { brief_hash: current });
       if (body.status) {
         // 서버는 이동 순서를 먼저 보고, 허용된 이동일 때만 증거를 찾는다.
         if (!NEXT[from].includes(body.status)) throw new Refusal(409, "invalid_transition", `cannot move an issue from ${from} to ${body.status}`, { from, to: body.status });
@@ -217,7 +238,7 @@ export function createHub() {
       assert.equal(query.size, 0, "예산은 서버가 정한다");
       const budget = db.briefBudget ?? { budgetMode: "dynamic", budgetTokens: 4000, contextWindow: 200000, budgetRatio: 0.02, truncated: false, droppedSections: [] };
       const compact = [`ISSUE ${issue.id} ${issue.status} ${issue.priority}`, `GOAL ${issue.goal}`, `OWNS ${issue.owns.join(" ")}`, `READS ${issue.reads.join(" ")}`, `NEEDS ${issue.needs.join(" ")}`, ...issue.fails.map((text) => `FAIL ${text}`), `VERIFY ${issue.verifyCmd}`].join("\n");
-      return { issueId: key, briefHash: crypto.createHash("sha256").update(compact).digest("hex"), ...budget, tokenCount: 318, authority: "HUB-OVER-SUMMARY", compact, structured: { id: issue.id, owns: issue.owns } };
+      return { issueId: key, briefHash: hashOf(issue), ...budget, tokenCount: 318, authority: "HUB-OVER-SUMMARY", compact, structured: { id: issue.id, owns: issue.owns } };
     }],
     ["GET", /^\/api\/artifacts$/, () => db.artifacts.map(publicArtifact)],
     ["POST", /^\/api\/artifacts$/, (_, { contentBase64, ...body }) => {
@@ -256,7 +277,7 @@ export function createHub() {
       if (raw) { const artifact = find("artifacts", raw); return send(200, artifact.mimeType === "text/markdown" ? "text/plain; charset=utf-8" : artifact.mimeType, artifact.content, { "Content-Security-Policy": "sandbox allow-scripts", "X-Content-Type-Options": "nosniff" }); }
       const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : undefined;
       if (req.method !== "GET") {
-        requests.push({ method: req.method, path: url.pathname, token: req.headers["x-dotskills-token"], body });
+        requests.push({ method: req.method, path: url.pathname, token: req.headers["x-dotskills-token"], key: req.headers["idempotency-key"], body });
         if (req.headers["x-dotskills-token"] !== gate.token) throw new Refusal(403, "csrf_invalid", "Missing token.");
       }
       for (const [method, pattern, handle, shape] of routes) {
@@ -264,7 +285,9 @@ export function createHub() {
         if (!match) continue;
         const extra = shape && Object.keys(body ?? {}).filter((key) => !BODY_KEYS[shape].split(" ").includes(key));
         if (extra?.length) throw new Refusal(400, "unknown_field", `${shape}: ${extra}`);
-        return reply(200, { ok: true, data: handle(match.slice(1).map(decodeURIComponent), body, url.searchParams) });
+        const work = () => handle(match.slice(1).map(decodeURIComponent), body, url.searchParams);
+        const creates = method === "POST" && /^\/api\/(?:specs|specs\/propose|issues)$/.test(url.pathname);
+        return reply(200, { ok: true, data: creates ? replay(req.headers["idempotency-key"], `${url.pathname} ${Buffer.concat(chunks)}`, work) : work() });
       }
       throw new Refusal(404, "not_found", url.pathname);
     } catch (error) {

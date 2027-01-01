@@ -89,8 +89,8 @@ const problem = (detail) => new HubProblem(detail);
 
 let csrfToken = document.querySelector('meta[name="dotskills-token"]').content;
 
-async function request(method, url, body) {
-  const headers = { Accept: "application/json" };
+async function request(method, url, body, extraHeaders) {
+  const headers = { Accept: "application/json", ...extraHeaders };
   if (method !== "GET") headers["X-Dotskills-Token"] = csrfToken;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let response;
@@ -121,15 +121,25 @@ async function renewToken() {
 }
 
 /** The server checks the token before it reads the body, so a request refused with `csrf_invalid` wrote nothing and can be sent again. */
-async function api(method, url, body) {
+async function api(method, url, body, extraHeaders) {
   const used = csrfToken;
   try {
-    return await request(method, url, body);
+    return await request(method, url, body, extraHeaders);
   } catch (error) {
     if (error.code !== "csrf_invalid") throw error;
     if (used === csrfToken && !await renewToken().catch(() => false) && used === csrfToken) throw error;
-    return request(method, url, body);
+    return request(method, url, body, extraHeaders);
   }
+}
+
+/** One per open form. The same submission sent again carries the same key, so the server creates it once; a changed one gets a new key. */
+function creation() {
+  let sent, key;
+  return (url, body) => {
+    const next = JSON.stringify([url, body]);
+    if (next !== sent) [sent, key] = [next, crypto.randomUUID()];
+    return api("POST", url, body, { "Idempotency-Key": key });
+  };
 }
 
 /** Accepts both a bare value and one wrapped under its own name ({ spec: {...} }). */
@@ -383,6 +393,7 @@ const boundaryFields = (issue = {}, keepEmpty = false) => [
 
 const newIssue = () => attempt(async () => {
   const [specs, parents] = await Promise.all([specOptions(tr("option.noSpec")), issueOptions(tr("option.noParent"))]);
+  const create = creation();
   formDialog({
     title: tr("action.newIssue"),
     submitLabel: tr("issue.create"),
@@ -397,7 +408,7 @@ const newIssue = () => attempt(async () => {
     ],
     onSubmit: async (values) => {
       checkNeeds(values);
-      const issue = pick(await api("POST", "/api/issues", values), "issue");
+      const issue = pick(await create("/api/issues", values), "issue");
       // Saved: a list that fails to load after this must not offer the same form again.
       toast(tr("issue.created", { id: issue.id }));
       go("board", issue.id);
@@ -660,7 +671,7 @@ async function changeLanguage() {
 /* ---------- Boot ---------- */
 
 const ctx = {
-  HUMAN, h, setChildren, redraw, keepFocus, empty, retryButton, supersededPill, api, pick, seg, go, attempt, toast, problem, errorText, errorLine, exclusive, copyText,
+  HUMAN, h, setChildren, redraw, keepFocus, empty, retryButton, supersededPill, api, creation, pick, seg, go, attempt, toast, problem, errorText, errorLine, exclusive, copyText,
   buildForm, formDialog, openDialog, openDrawer, closeDrawer, boundaryFields, checkNeeds, specOptions, issueOptions, newIssue,
   timeEl, formatBytes, statusLabel, statusBadge, refresher,
   recentEvents: () => live.recent,
