@@ -9,6 +9,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+// 이 PC 의 ~/.claude 기록·로그인이 판정에 섞이지 않게 사용자 홈을 빈 임시 폴더로 돌린다. 자식 CLI 는 이 환경을 물려받는다.
+const USER_HOME = path.join(tmp, "user-home");
+fs.mkdirSync(USER_HOME);
+Object.assign(process.env, {
+  HOME: USER_HOME, USERPROFILE: USER_HOME,
+  HOMEDRIVE: path.parse(USER_HOME).root.replace(/[\\/]$/, ""), HOMEPATH: USER_HOME.slice(path.parse(USER_HOME).root.length - 1),
+  XDG_CONFIG_HOME: path.join(USER_HOME, ".config"), XDG_DATA_HOME: path.join(USER_HOME, ".local", "share"),
+});
+
 const jevAnswers = answers => ({ json: { model: "jev-latest", answers, usage: { input_tokens: 1, output_tokens: 1 } } });
 const file = (name, text) => { const f = path.join(tmp, name); fs.writeFileSync(f, text); return f; };
 const serve = async (reply, run) => { const s = await fakeServer(reply); try { return await run(s); } finally { await s.close(); } };
