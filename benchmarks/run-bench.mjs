@@ -219,7 +219,7 @@ function markdown({ environment: host, context, decisions, cleanup, tools, versi
     timing(`\`dm.mjs search\`, ${count(DECISIONS)} decisions`, decisions.search),
     timing("Session-start hook with the decision brief", decisions.hook),
     timing("Empty Node.js process, for comparison", decisions.node),
-    timing("`dotskills map query --with-guide`", tools.map.time),
+    timing("`dotskills map query --with-guide`, the query with the median answer size", tools.map.time),
     timing("`node scripts/cli.mjs --help`", tools.help),
     timing("`eval-gate`, only documentation changed", tools.evalGate.skip),
     timing(`\`eval-gate\`, a skill changed, ${tools.evalGate.suites} suites run`, tools.evalGate.trigger),

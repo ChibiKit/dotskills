@@ -17,10 +17,12 @@ export function benchTools({ root, base, engine, run, times, check }) {
   const db = path.join(base, "map.db");
   run(engine, ["map", "index", "--root", clone, "--db", db]);
   const query = (words) => run(engine, ["map", "query", ...words, "--root", clone, "--db", db, "--with-guide"]);
-  const answers = QUERIES.map((words) => query(words).stdout);
-  check("map query 가 모두 답과 카드 위치를 냄", answers.every((text) => text.includes("Guide: GUIDE.md")));
-  const bytes = answers.map((text) => Buffer.byteLength(text)).sort((a, b) => a - b), mapBytes = size("MODULE_MAP.md");
-  const map = { mapBytes, queries: bytes.length, min: bytes[0], median: bytes[Math.floor(bytes.length / 2)], max: bytes.at(-1), time: times(20, () => query(QUERIES[1]).ms) };
+  const answers = QUERIES.map((words) => ({ words, text: query(words).stdout }));
+  check("map query 가 모두 답과 카드 위치를 냄", answers.every(({ text }) => text.includes("Guide: GUIDE.md")));
+  const sized = answers.map(({ words, text }) => ({ words, bytes: Buffer.byteLength(text) })).sort((a, b) => a.bytes - b.bytes);
+  const middle = sized[Math.floor(sized.length / 2)], mapBytes = size("MODULE_MAP.md");
+  // 표는 크기와 시간을 한 행에 적으므로, 크기가 중앙값인 바로 그 질의의 시간을 잰다.
+  const map = { mapBytes, queries: sized.length, min: sized[0].bytes, median: middle.bytes, max: sized.at(-1).bytes, time: times(20, () => query(middle.words).ms) };
   map.savedPercent = (1 - map.median / mapBytes) * 100;
 
   const commit = (file) => { fs.appendFileSync(path.join(clone, file), "\n"); git(clone, "commit", "--quiet", "-am", `bench: ${file}`); };
