@@ -37,7 +37,7 @@ import { claimReplaced, collectOwned, disablePlugins, ownedChecker, readManifest
 import { installPluginHooks } from "./lib/plugin-hooks-install.mjs";
 import { syncTmpcleanProtect } from "./lib/protect-discover.mjs";
 import { installPushCleanupHooks } from "./lib/push-cleanup-install.mjs";
-import { loadLocalPlugins, loadRegistry, missingRequirements, resolveHosts, resolvePlugins } from "./lib/registry.mjs";
+import { loadLocalPlugins, loadRegistry, missingRequirements, resolveHosts, resolvePlugins, RETIRED_PLUGINS } from "./lib/registry.mjs";
 import { installStandaloneSkill } from "./lib/standalone-skill-install.mjs";
 import { installTierGuardHooks } from "./lib/tier-guard-install.mjs";
 
@@ -138,7 +138,7 @@ async function run(args, env, home) {
     for (const line of [...gone.kept.map((file) => `고친 파일이라 남김: ${file}`), ...gone.problems]) say(`  ${line}`);
   }
 
-  const retiredPlugins = new Set(["skill-finder", "swarm", "dsctx", "codemap", "skill-reviewer", "skillspector", "skill-sync", "dual-track", "inbox", "subagent-tier", "korean-reply"]);
+  const retiredPlugins = RETIRED_PLUGINS;
   const local = loadLocalPlugins({ registry, config, home, env, fetch: !dry });
   // 설정에서 뺀 로컬 플러그인은 놓았던 사본과 훅 등록을 치운다. 원본(local-plugins/)은 사용자의 것이라 두고, 설정에 있지만 읽지 못한 것도 둔다.
   const recorded = readManifest({ home, env }), recordedItems = [...recorded?.files ?? [], ...recorded?.preexisting ?? [], ...recorded?.hooks ?? []];

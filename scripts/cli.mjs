@@ -13,7 +13,9 @@ const USAGE = `dotskills <command>
              고를 시험만 보여 준다. 확신할 수 없으면 전체를 고른다
   enable     <plugin>
   disable    <plugin>
-  doctor     [--json] [--discover]
+  doctor     [--json] [--discover] [--instructions]
+  instructions  [--dry-run] [--only R1,R2]   전역 지시 파일의 정리를 미리 본다
+             --apply --only R1,R2 --plan HASH | --restore ID
   uninstall  [--dry-run] [--purge-data]
   migrate    [--dry-run | --apply | --rollback <id>] [--json]
   hook-mode  [js | rust]   js 는 결정 훅을 곧바로 JS 다리로 되돌린다
@@ -29,6 +31,7 @@ const COMMANDS = {
   enable: async () => (await import("./commands/plugins.mjs")).enable,
   disable: async () => (await import("./commands/plugins.mjs")).disable,
   doctor: async () => (await import("./commands/doctor.mjs")).doctor,
+  instructions: async () => (await import("./commands/instructions.mjs")).instructions,
   uninstall: async () => (await import("./commands/uninstall.mjs")).uninstall,
   migrate: async () => (await import("./commands/migrate.mjs")).migrate,
   "hook-mode": async () => (await import("./commands/hook-mode.mjs")).hookMode,

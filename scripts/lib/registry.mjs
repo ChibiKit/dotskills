@@ -15,7 +15,9 @@ import { ALL_HOSTS, findCommand } from "./machine.mjs";
 
 export const DECLARATION = "dotskills.plugin.json";
 /** cli.mjs 가 직접 처리하는 명령. 로컬 플러그인은 이 이름도 덮지 못한다. */
-export const CORE_COMMANDS = ["install", "enable", "disable", "doctor", "uninstall", "migrate"];
+export const CORE_COMMANDS = ["install", "enable", "disable", "doctor", "uninstall", "migrate", "instructions"];
+/** 저장소에서 뺀 플러그인. 옛 설치본과 지시문에 이름이 남아 있을 수 있다. */
+export const RETIRED_PLUGINS = new Set(["skill-finder", "swarm", "dsctx", "codemap", "skill-reviewer", "skillspector", "skill-sync", "dual-track", "inbox", "subagent-tier", "korean-reply"]);
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
 

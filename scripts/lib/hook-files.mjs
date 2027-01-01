@@ -133,7 +133,7 @@ export function syncHookFiles({ root, hooksDir, names, dry }) {
     .map(([, to]) => to);
 }
 
-/** Grok CLI 의 홈(GROK_HOME → ~/.grok). config.toml 은 읽지도 쓰지도 않는다. 사용자의 MCP 등록이 거기에 있다. */
+/** Grok CLI 의 홈(GROK_HOME → ~/.grok). config.toml 은 쓰지 않는다. 사용자의 MCP 등록이 거기에 있다. 읽는 곳도 host-instructions.mjs 의 호환 설정 확인 하나뿐이다. */
 export const grokHome = ({ home = os.homedir(), env = process.env } = {}) => (env.GROK_HOME ? path.resolve(env.GROK_HOME) : path.join(home, ".grok"));
 /** Grok 은 hooks/ 의 모든 *.json 을 읽는다. 이 파일 하나만 쓰므로 사용자의 다른 훅 파일은 건드리지 않는다. */
 export const grokHooksFile = (options) => path.join(grokHome(options), "hooks", "dotskills.json");

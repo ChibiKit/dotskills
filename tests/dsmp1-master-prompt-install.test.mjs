@@ -15,6 +15,7 @@ import {
   upsertPrinciplesBlock,
   upsertBlock,
   upsertCommonBlocks,
+  removeCommonBlocks,
   removeHeadingSection,
 } from "../scripts/lib/master-prompt-install.mjs";
 import { findHardcoding } from "../plugins/verify-harness/scripts/hardcode-check.mjs";
@@ -345,9 +346,9 @@ test("--prune-project-rules 흡수 시 이관 안내를 남긴다(무단 삭제 
 });
 
 test("upsertBlock: 기존 블록은 제자리 교체, 없으면 anchor 뒤 삽입", () => {
-  const a = "<!-- BEGIN x -->old<!-- END x -->\n\n뒤 내용";
+  const a = "<!-- BEGIN x -->\nold\n<!-- END x -->\n\n뒤 내용";
   assert.equal(upsertBlock(a, "<!-- BEGIN x -->", "<!-- END x -->", "new"), "<!-- BEGIN x -->\nnew\n<!-- END x -->\n\n뒤 내용");
-  const b = "<!-- END anchor -->\n나머지";
+  const b = "<!-- BEGIN anchor -->\n앞\n<!-- END anchor -->\n나머지";
   const out = upsertBlock(b, "<!-- BEGIN y -->", "<!-- END y -->", "body", { anchor: "<!-- END anchor -->" });
   assert.match(out, /<!-- END anchor -->\n\n<!-- BEGIN y -->\nbody\n<!-- END y -->\n나머지/);
 });
@@ -380,4 +381,86 @@ test("한국어 '출력 상시 규칙'(상세 humanize 지침)·codemap 은 흡�
   assert.doesNotMatch(out, /# 한국어 답변 상시 규칙/, "짧은 한국어 중복이 남았다");
   assert.match(out, /## codemap 탐색 원칙[\s\S]*codemap 먼저 쓴다/, "codemap 규칙이 소실됐다");
   assert.match(out, /# 한국어 출력 상시 규칙[\s\S]*번역투 제거 등 상세 지침/, "상세 humanize 지침이 소실됐다");
+});
+
+// ---- 손상된 마커와 안전한 쓰기(F1~F3) --------------------------------------
+const X = ["<!-- BEGIN x -->", "<!-- END x -->"], USER = "# 내 규칙\n- 지우면 안 되는 글\n";
+const broken = (reason, line) => (error) => error.code === "BROKEN_MARKER" && error.issues.some((issue) => issue.reason === reason && issue.line === line);
+
+test("F1-upsert: END 가 빠진 블록 뒤에 온전한 블록이 있으면 사이의 글을 지우지 않고 거절한다", () => {
+  const text = `${X[0]}\n옛 본문\n${USER}${X[0]}\n본문\n${X[1]}\n`;
+  assert.throws(() => upsertBlock(text, ...X, "새 본문"), broken("unclosed-begin", 1));
+  assert.throws(() => upsertBlock(`${USER}${X[0]}\n끝까지 열림\n`, ...X, "새 본문"), broken("unclosed-begin", 3));
+});
+
+test("F1-remove: removeCommonBlocks 도 같은 모양을 거절한다", () => {
+  const text = `${SEC_BEGIN}\n옛 본문\n${USER}${SEC_BEGIN}\n본문\n${SEC_END}\n`;
+  assert.throws(() => removeCommonBlocks(text), broken("unclosed-begin", 1));
+  // 남의 블록만 손상됐으면 우리 블록은 안전하게 뺄 수 있다.
+  const other = `${USER}<!-- END other -->\n`;
+  assert.equal(removeCommonBlocks(`${SEC_BEGIN}\n본문\n${SEC_END}\n\n${other}`), other);
+});
+
+test("F1-principles: upsertPrinciplesBlock 도 같은 모양을 거절한다", () => {
+  const text = `${BEGIN}\n옛 본문\n${USER}${BEGIN}\n본문\n${END}\n`;
+  assert.throws(() => upsertPrinciplesBlock(text), broken("unclosed-begin", 1));
+});
+
+test("F1-reversed: END 가 BEGIN 보다 앞에 있으면 거절한다", () => {
+  assert.throws(() => upsertBlock(`${X[1]}\n${USER}${X[0]}\n`, ...X, "새 본문"), broken("unmatched-end", 1));
+});
+
+test("F1-mismatched: 다른 이름의 END 로 닫히면 거절한다", () => {
+  const text = `${X[0]}\n본문\n<!-- END y -->\n${USER}${X[1]}\n`;
+  assert.throws(() => upsertBlock(text, ...X, "새 본문"), broken("mismatched-end", 1));
+  assert.throws(() => removeCommonBlocks(`<!-- BEGIN y -->\n${USER}${SEC_END}\n`), broken("mismatched-end", 1));
+});
+
+test("F2-duplicate: 같은 마커 쌍이 둘이면 하나만 고치지 않고 거절한다", () => {
+  const pair = (begin, end) => `${begin}\n본문\n${end}\n`;
+  assert.throws(() => upsertBlock(pair(...X) + USER + pair(...X), ...X, "새 본문"), broken("duplicate-marker", 6));
+  const ours = pair(SEC_BEGIN, SEC_END) + USER + pair(SEC_BEGIN, SEC_END);
+  assert.throws(() => removeCommonBlocks(ours), broken("duplicate-marker", 6));
+  assert.throws(() => upsertCommonBlocks(ours, "claude"), broken("duplicate-marker", 6));
+});
+
+test("fence-ignore: 코드 울타리와 문장 속의 마커·제목은 본문이다", () => {
+  for (const [open, close] of [["```markdown", "```"], ["~~~~", "~~~~"]]) {
+    const sample = `${open}\n${X[0]}\n예시\n${X[1]}\n# A\n${close}\n`, text = `# 사용법\n${sample}문장 속 ${X[0]} 표기\n`;
+    const out = upsertBlock(text, ...X, "새 본문");
+    assert.equal(out, `${X[0]}\n새 본문\n${X[1]}\n\n${text}`);
+    assert.equal(upsertBlock(out, ...X, "새 본문"), out);
+    assert.equal(removeHeadingSection(`${text}# A\n지울 글\n`, "# A"), text);
+  }
+});
+
+test("bom-eol-preserve: BOM 은 맨 앞에, 줄바꿈은 CRLF 로 남고 두 번째는 바이트가 같으며 빼면 원문이 된다", () => {
+  const source = `\uFEFF${USER.replaceAll("\n", "\r\n")}`;
+  const once = upsertCommonBlocks(upsertPrinciplesBlock(source), "claude");
+  assert.ok(once.startsWith(`\uFEFF${BEGIN}\r\n`));
+  assert.equal(once.indexOf("\uFEFF", 1), -1);
+  assert.doesNotMatch(once, /(?<!\r)\n/);
+  assert.equal(upsertCommonBlocks(upsertPrinciplesBlock(once), "claude"), once);
+  assert.equal(removeCommonBlocks(once), source);
+});
+
+test("removeHeadingSection: 지운 곳 밖의 빈 줄과, 규격에 맞지 않는 BEGIN 주석 뒤의 글을 건드리지 않는다", () => {
+  const keep = "# 남는 절\n\n\n\n간격\n", odd = "<!-- BEGIN 남의 블록 -->\n글\n";
+  assert.equal(removeHeadingSection(`${keep}# A\n지울 글\n${odd}# AB\n다른 절\n`, "# A"), `${keep}${odd}# AB\n다른 절\n`);
+});
+
+test("F3: 설치는 원본을 백업하고, 손상된 호스트와 UTF-8 이 아닌 파일만 건너뛰며 줄 번호를 알린다", () => {
+  const home = freshHome("safe-write"), files = globalFiles(home);
+  const original = Buffer.from(`\uFEFF${USER.replaceAll("\n", "\r\n")}`), damaged = Buffer.from(`${SEC_BEGIN}\n${USER}`), legacy = Buffer.from([0xb0, 0xa1, 0x0a]);
+  for (const [file, bytes] of [[files.claude, original], [files.codex, damaged], [files.antigravity, legacy]]) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes); }
+  const res = run(home), at = (host) => res.tier1.find((item) => item.host === host).written;
+  assert.equal(res.ok, false);
+  assert.deepEqual(["claude", "codex", "antigravity", "opencode", "grok"].map(at), [true, false, false, true, true]);
+  assert.ok(fs.readFileSync(files.codex).equals(damaged) && fs.readFileSync(files.antigravity).equals(legacy));
+  assert.ok(res.notes.some((note) => note.includes(files.codex) && note.includes("unclosed-begin:dotskills-security@L1")), res.notes.join("\n"));
+  const state = path.join(home, ".dotskills", "state", "instructions"), [dir, ...others] = fs.readdirSync(state);
+  assert.match(dir, /^install-/);
+  assert.equal(others.length, 0);
+  assert.deepEqual(fs.readdirSync(path.join(state, dir)), ["claude-CLAUDE.md"]);
+  assert.ok(fs.readFileSync(path.join(state, dir, "claude-CLAUDE.md")).equals(original));
 });
