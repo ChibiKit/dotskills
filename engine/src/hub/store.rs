@@ -540,7 +540,7 @@ impl HubStore {
         self.write(|tx| {
             let issue = issue(tx, id)?;
             if issue.status.is_closed() {
-                return Err(HubError::invalid(format!("{id} is {} and cannot claim paths", issue.status)));
+                return Err(InputProblem::IssueClosed { id, status: issue.status }.into());
             }
             let active = claims(tx, None, true)?;
             let held = active.iter().filter(|c| c.mode == ClaimMode::Own && c.issue_id != id);
@@ -602,7 +602,7 @@ impl HubStore {
     /// `brief_hash` 를 주면 그 브리프가 아직 유효할 때만 기록한다. 아니면 `STALE_BRIEF` 다.
     pub fn add_stamp_with_brief(&mut self, id: IssueId, new: &NewStamp, brief_hash: Option<&str>) -> HubResult<Stamp> {
         if !new.artifact_sha256.is_empty() && !is_sha256(&new.artifact_sha256) {
-            return Err(HubError::invalid("artifactSha256 must be 64 hex digits"));
+            return Err(InputProblem::BadArtifactHash.into());
         }
         self.write(|tx| {
             brief::guard(tx, id, brief_hash)?;

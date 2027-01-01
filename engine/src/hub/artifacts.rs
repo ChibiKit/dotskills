@@ -31,7 +31,7 @@ pub struct ArtifactMeta {
 impl HubStore {
     pub fn save_artifact(&mut self, meta: &ArtifactMeta, content: &[u8]) -> HubResult<Artifact> {
         if content.len() > MAX_BYTES {
-            return Err(HubError::invalid(format!("an artifact must not exceed {MAX_BYTES} bytes")));
+            return Err(InputProblem::ArtifactTooLarge { max_bytes: MAX_BYTES }.into());
         }
         let new = NewArtifact {
             title: meta.title.clone(),
@@ -74,7 +74,7 @@ impl HubStore {
         confined(&base)?;
         let path = self.artifact_path(&artifact);
         if !path.symlink_metadata().map_err(|_| missing())?.is_file() {
-            return Err(HubError::InvalidPath { path: path.display().to_string(), reason: "not a regular file" });
+            return Err(HubError::InvalidPath { path: path.display().to_string(), problem: PathProblem::NotRegularFile });
         }
         Ok((artifact, fs::read(path)?))
     }
@@ -93,7 +93,7 @@ fn confined(base: &Path) -> HubResult<()> {
     if dir != base.canonicalize()?.join(ARTIFACT_DIR) {
         return Err(HubError::InvalidPath {
             path: dir.display().to_string(),
-            reason: "the artifact folder points somewhere else",
+            problem: PathProblem::FolderMoved,
         });
     }
     Ok(())

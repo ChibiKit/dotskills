@@ -68,10 +68,10 @@ fn schema_is_wal_with_every_table() {
     let db = rusqlite::Connection::open(store.path()).unwrap();
     assert_eq!(db.query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0)).unwrap(), "wal");
     let version: String = db.query_row("SELECT value FROM hub_meta WHERE key='schema_version'", [], |r| r.get(0)).unwrap();
-    assert_eq!(version, "1");
+    assert_eq!(version, "2");
     for table in [
         "hub_meta", "specs", "spec_revisions", "nodes", "issues", "claims", "stamps", "events", "artifacts", "hub_fts",
-        "spec_conflicts",
+        "hub_fts_trigram", "spec_conflicts",
     ] {
         db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap();
     }
@@ -81,7 +81,7 @@ fn schema_is_wal_with_every_table() {
 fn unknown_schema_version_is_refused() {
     let (dir, store) = hub();
     let db = rusqlite::Connection::open(store.path()).unwrap();
-    db.execute("UPDATE hub_meta SET value='2' WHERE key='schema_version'", []).unwrap();
+    db.execute("UPDATE hub_meta SET value='3' WHERE key='schema_version'", []).unwrap();
     assert_eq!(HubStore::open_root(dir.path()).err().unwrap().code(), "db_error");
 }
 

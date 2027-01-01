@@ -39,20 +39,30 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 규칙: 결정 기억의 규칙은 `plugins/decision-memory/lib` 와 두 벌이다. 한쪽을 고치면 `engine/tests/workflow/hook_differential.rs` 가 다른 쪽도 고치라고 알린다. 다섯 호스트의 입출력은 `tests/hook-golden-contract.json` 하나로 맞춘다.
 
 ### `engine/src/hub`
-- 파일: `api.rs`, `artifacts.rs`, `brief.rs`, `budget.rs`, `checkpoint.rs`, `cli.rs`, `dag.rs`, `import_linear.rs`, `intel.rs`, `lexicon.rs`, `mod.rs`, `schema.rs`, `server.rs`, `settings.rs`, `sql.rs`, `sse.rs`, `store.rs`, `types.rs`
+- 파일: `api.rs`, `artifacts.rs`, `brief.rs`, `budget.rs`, `checkpoint.rs`, `clash.rs`, `cli.rs`, `dag.rs`, `error.rs`, `import_linear.rs`, `intel.rs`, `lexicon.rs`, `mod.rs`, `schema.rs`, `server.rs`, `settings.rs`, `sql.rs`, `sse.rs`, `store.rs`, `types.rs`
 - 역할: `dotskills hub`. 명세·이슈·소유권·검수 증거를 `.dotskills/hub.sqlite` 한 파일에 둔다.
-- 공개: `HubStore`(`store.rs`, 명세 판정은 `intel.rs`, 여덟 언어의 금지·허용 어휘는 `lexicon.rs`, 지시 요약은 `brief.rs`, 압축 직전 상태는 `checkpoint.rs`, 첨부 파일은 `artifacts.rs`, 옮겨 오기는 `import_linear.rs`), `cli::run_cli_with_serve`(서버는 콜백으로 받는다), `server::start`·`serve`(127.0.0.1 에서만 연다).
-- 의존: `cli` 와 `server` → `api`·`sse` 가 같은 `store`·`intel`·`brief`·`checkpoint`·`artifacts` 를 부른다 → `sql` → `dag`·`types`. 표는 `schema.rs` 에만 있다.
+- 공개: `HubStore`(`store.rs`, 명세 판정은 `intel.rs`, 충돌을 설명하는 글은 `clash.rs`, 여덟 언어의 금지·허용 어휘는 `lexicon.rs`, 지시 요약은 `brief.rs`, 압축 직전 상태는 `checkpoint.rs`, 첨부 파일은 `artifacts.rs`, 옮겨 오기는 `import_linear.rs`), `cli::run_cli_with_serve`(서버는 콜백으로 받는다), `server::start`·`serve`(127.0.0.1 에서만 연다).
+- 의존: `cli` 와 `server` → `api`·`sse` 가 같은 `store`·`intel`·`brief`·`checkpoint`·`artifacts` 를 부른다 → `sql` → `dag`·`types`·`error`. 표는 `schema.rs` 에만 있다.
+- 낱말 견주기: 비슷한 명세 찾기는 조사를 넉넉히 떼고, 승인을 막는 규칙 충돌은 뜻이 분명한 조사만 떼어 통째로 견준다(`lexicon.rs` 의 `related` 와 `same_rule_word`). 둘을 합치지 않는다.
+- 검색: 낱말 색인 `hub_fts` 와 세 글자 색인 `hub_fts_trigram` 을 트리거가 함께 채운다. 표를 바꾸면 `SCHEMA_VERSION` 을 올리고 `schema.rs` 의 `upgrade` 한 트랜잭션에서 옮긴다. 모르는 버전은 열지 않는다.
 - 설정: 한도·비율·기본 포트는 `settings.rs` 에만 적는다(환경변수 → `hub.config.json` → 기본값). 브리프 예산은 `budget.rs` 가 정한다. 주소·CSP·요청 크기는 보안 값이라 설정으로 열지 않는다.
 - 요청 검사: Host·토큰·Origin·크기는 `server.rs` 가 본문을 읽기 전에 본다. `api.rs` 는 길 안내만 한다.
 - 금지: `cli.rs` 나 서버에 SQL·상태 규칙을 두지 않는다. 규칙은 `HubStore` 에 넣어 명령줄과 API 가 함께 쓴다.
 - 분할 계획: `store.rs` 가 800줄에 닿으면 산출물과 이벤트를, `types.rs` 는 소유권 경로를, `cli.rs` 는 인자 읽기를, `server.rs` 는 요청 머리 읽기를 떼어 낸다.
 
 ### `engine/src/hub/ui`
-- 파일: `app.js`, `artifacts.js`, `board.js`, `specs.js`
+- 파일: `app.js`, `artifacts.js`, `board.js`, `i18n.js`, `messages.js`, `specs.js`
 - 역할: 엔진에 `include_str!` 로 들어가는 웹 화면. `index.html`·`styles.css` 와 함께 `server.rs` 가 내준다. 빌드 도구와 외부 자원을 쓰지 않는다.
-- 금지: HTML 문자열을 만들지 않는다. 사용자 글은 언제나 텍스트 노드로 넣는다. 새 이벤트 종류는 `app.js` 의 `EVENT_KINDS` 에도 적는다(`tests/hub-ui.test.mjs` 가 확인한다).
+- 금지: HTML 문자열을 만들지 않는다. 사용자 글은 언제나 텍스트 노드로 넣는다. 새 이벤트 종류는 `app.js` 의 `EVENT_KINDS` 에도 적는다(`tests/hub-ui-i18n.test.mjs` 가 확인한다).
+- 실시간: 스트림은 탭 가운데 하나만 열고(Web Locks) 나머지는 그 탭에게서 받는다(BroadcastChannel). 이벤트를 받은 화면은 `ctx.refresher` 로 다시 읽는다. 겹쳐 읽지 않고, 실패하면 표시한 뒤 다시 읽는다.
+- 다시 그리기: 내용이 같으면 그대로 두고(`ctx.redraw`), 다시 그려도 포커스가 돌아올 요소에는 `data-key` 를 단다. 저장하지 않은 글은 다른 곳의 변경으로 지우거나 몰래 저장하지 않는다. 기획서 화면의 수정은 모두 `specs.js` 의 `patch` 를 지나, 같은 칸의 저장이 순서대로 닿는다.
+- 서버의 말: 이벤트·규칙 충돌·오류·개정 메모는 `messages.js` 가 서버의 코드와 값으로 글을 만든다. 영어 문장(`message`·`summary`)은 모르는 것에만 그대로 쓴다. 오류의 까닭을 더하면(`error.rs` 의 `reason`) 사전의 `errorDetail.` 에도 적는다(`tests/hub-ui-i18n.test.mjs` 가 확인한다).
+- 언어: 화면 글은 코드에 적지 않고 `i18n.js` 의 `tr`·`trn`·`label` 로 쓴다. 이들은 함수를 돌려주고 `h()` 가 그 자리를 기억해, 언어를 바꾸면 화면을 다시 그리지 않고 글자만 바꾼다. 쓰던 글과 열린 서랍이 남는다.
 - 분할 계획: `specs.js` 는 충돌 카드와 개정 이력을, `board.js` 는 이슈 서랍을, `app.js` 는 폼과 대화상자를 떼어 낸다.
+
+### `engine/src/hub/ui/locales`
+- 파일: `de.js`, `en.js`, `es.js`, `fr.js`, `ja.js`, `ko.js`, `zh-CN.js`, `zh-TW.js`
+- 역할: 여덟 언어의 화면 글. 키와 `{자리표시}` 는 `en.js` 가 기준이고 `tests/hub-ui-i18n.test.mjs` 가 나머지와 대조한다. 언어를 더하면 `i18n.js` 의 `LOCALES` 와 `server.rs` 의 허용 목록에도 적는다.
 
 ### `engine/src/guard`
 - 파일: `json.rs`, `ledger.rs`, `tests.rs`
@@ -121,7 +131,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `mod.rs`
 
 ### `engine/tests/store`
-- 파일: `context_store_size.rs`, `db_claim.rs`, `db_claim2.rs`, `db_claim3.rs`, `db_claim4.rs`, `db_claim5.rs`, `hub_core.rs`, `hub_intel.rs`, `main.rs`, `map_query.rs`, `runtime_db.rs`
+- 파일: `context_store_size.rs`, `db_claim.rs`, `db_claim2.rs`, `db_claim3.rs`, `db_claim4.rs`, `db_claim5.rs`, `hub_core.rs`, `hub_intel.rs`, `hub_search.rs`, `main.rs`, `map_query.rs`, `runtime_db.rs`
 - 크레이트 하나. 문맥·지도·실행 상태·스킬 DB.
 
 ### `engine/tests/store/context_mode`
@@ -272,7 +282,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `impeccable.cmd`
 
 ### `tests`
-- 파일: `atomic-engine-replace.test.mjs`, `cli-guidance.test.mjs`, `cli-lazy.test.mjs`, `cli.test.mjs`, `codex-sync.test.mjs`, `daily-simplify.test.mjs`, `decision-two-tier-hosts.test.mjs`, `dotskills-config.test.mjs`, `dsinst1-tier-engine.test.mjs`, `dsinstfix1-tier-engine.test.mjs`, `dsmp1-master-prompt-install.test.mjs`, `dsto1-task-observer-install.test.mjs`, `engine-install-restore.test.mjs`, `engine-install.test.mjs`, `engine-prebuilt.test.mjs`, `engine-prev.test.mjs`, `engine-test-layout.test.mjs`, `engine-toolchain.test.mjs`, `eval-gate-rust.test.mjs`, `eval-gate.test.mjs`, `fake-cargo.cjs`, `gortex-install.test.mjs`, `grok-host.test.mjs`, `guide.test.mjs`, `hook-golden-contract.test.mjs`, `hook-golden-mode.test.mjs`, `hook-inprocess.test.mjs`, `hook-order.test.mjs`, `hook-skip.test.mjs`, `host-config-patch.test.mjs`, `hub-hook-reinject.test.mjs`, `hub-live.test.mjs`, `hub-ui.test.mjs`, `impeccable-skill.test.mjs`, `install-preserved-same-version.test.mjs`, `install-sync.test.mjs`, `local-plugin-hooks.test.mjs`, `migrate.test.mjs`, `model-check-discipline.test.mjs`, `module-map-recursive.test.mjs`, `orchestration-compile-defense.test.mjs`, `plugin-disable.test.mjs`, `plugin-hooks-install.test.mjs`, `privacy-gate.test.mjs`, `protect-discover.test.mjs`, `protect-marker.test.mjs`, `push-worktree-cleanup.test.mjs`, `registry.test.mjs`, `shared-skill.test.mjs`, `skill-size.test.mjs`, `tconc1-test-all.test.mjs`, `test-affected-imports.test.mjs`, `test-affected-node.test.mjs`, `test-affected.test.mjs`, `tmpc1-test-all.test.mjs`, `tmpclean-worktree-parity.test.mjs`
+- 파일: `atomic-engine-replace.test.mjs`, `cli-guidance.test.mjs`, `cli-lazy.test.mjs`, `cli.test.mjs`, `codex-sync.test.mjs`, `daily-simplify.test.mjs`, `decision-two-tier-hosts.test.mjs`, `dotskills-config.test.mjs`, `dsinst1-tier-engine.test.mjs`, `dsinstfix1-tier-engine.test.mjs`, `dsmp1-master-prompt-install.test.mjs`, `dsto1-task-observer-install.test.mjs`, `engine-install-restore.test.mjs`, `engine-install.test.mjs`, `engine-prebuilt.test.mjs`, `engine-prev.test.mjs`, `engine-test-layout.test.mjs`, `engine-toolchain.test.mjs`, `eval-gate-rust.test.mjs`, `eval-gate.test.mjs`, `fake-cargo.cjs`, `gortex-install.test.mjs`, `grok-host.test.mjs`, `guide.test.mjs`, `hook-golden-contract.test.mjs`, `hook-golden-mode.test.mjs`, `hook-inprocess.test.mjs`, `hook-order.test.mjs`, `hook-skip.test.mjs`, `host-config-patch.test.mjs`, `hub-hook-reinject.test.mjs`, `hub-live.test.mjs`, `hub-ui-i18n.test.mjs`, `hub-ui-track2b.test.mjs`, `hub-ui.test.mjs`, `impeccable-skill.test.mjs`, `install-preserved-same-version.test.mjs`, `install-sync.test.mjs`, `local-plugin-hooks.test.mjs`, `migrate.test.mjs`, `model-check-discipline.test.mjs`, `module-map-recursive.test.mjs`, `orchestration-compile-defense.test.mjs`, `plugin-disable.test.mjs`, `plugin-hooks-install.test.mjs`, `privacy-gate.test.mjs`, `protect-discover.test.mjs`, `protect-marker.test.mjs`, `push-worktree-cleanup.test.mjs`, `registry.test.mjs`, `shared-skill.test.mjs`, `skill-size.test.mjs`, `tconc1-test-all.test.mjs`, `test-affected-imports.test.mjs`, `test-affected-node.test.mjs`, `test-affected.test.mjs`, `tmpc1-test-all.test.mjs`, `tmpclean-worktree-parity.test.mjs`
 
 ### `tests/support`
-- 파일: `affected-repo.mjs`, `chrome.mjs`, `count-spawns.cjs`, `fake-codex.mjs`, `fake-engine.mjs`, `hook-sandbox.mjs`
+- 파일: `affected-repo.mjs`, `chrome.mjs`, `count-spawns.cjs`, `fake-codex.mjs`, `fake-engine.mjs`, `hook-sandbox.mjs`, `hub-mock.mjs`

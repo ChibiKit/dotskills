@@ -11,5 +11,6 @@ mod db_claim4;
 mod db_claim5;
 mod hub_core;
 mod hub_intel;
+mod hub_search;
 mod map_query;
 mod runtime_db;

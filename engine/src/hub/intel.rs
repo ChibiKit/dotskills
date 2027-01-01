@@ -1,5 +1,5 @@
 //! 비슷한 명세 찾기, 규칙 충돌 판정, 명세 개정과 승인. 모두 오프라인이고 같은 입력에 같은 답을 낸다.
-use super::lexicon::{contains, words, Lexicon, Statement};
+use super::lexicon::{related, words, Lexicon, Statement};
 use super::settings::Settings;
 use super::sql::*;
 use super::store::*;
@@ -59,9 +59,13 @@ pub enum ProposeAction {
 pub struct SimilarSpec {
     pub spec_id: SpecId,
     pub title: String,
-    /// 짧은 쪽 핵심어 가운데 겹친 비율(0~1). 순서는 BM25 를 따른다.
+    /// 짧은 쪽 핵심어 가운데 겹친 비율(0~1). 순서는 검색 순위를 따른다.
     pub score: f64,
     pub diff_summary: String,
+    /// `diff_summary` 를 이루는 핵심어.
+    pub shared: Vec<String>,
+    pub only_proposed: Vec<String>,
+    pub only_existing: Vec<String>,
 }
 
 #[must_use]
@@ -235,7 +239,7 @@ impl HubStore {
             let superseded_node_id = match how {
                 Resolution::Supersede => {
                     let node = found.target_node_id.ok_or_else(|| {
-                        HubError::invalid(format!("{id} has no target node to supersede; use keep-existing or amend"))
+                        HubError::from(InputProblem::NoRuleToSupersede { id })
                     })?;
                     let by = found.source_node_id.map_or_else(|| found.source_spec_id.to_string(), |id| id.to_string());
                     tx.execute(
@@ -301,10 +305,7 @@ fn amend(tx: &Connection, found: &Conflict, AmendedText(text): AmendedText<'_>, 
             // 어긋난 노드를 지워도 이 칸은 빈다. 그때 멀쩡한 North Star 를 덮어쓰지 않는다.
             let now = spec(tx, id)?;
             if now.north_star != text && clashes(&lexicon.of_spec(&now.title, &now.north_star)).is_none() {
-                return Err(HubError::invalid(format!(
-                    "the North Star no longer causes {}; resolve it with keep-existing or pass the current northStar",
-                    found.id
-                )));
+                return Err(InputProblem::NorthStarChanged { id: found.id }.into());
             }
             change.north_star = Some(text.into());
         }
@@ -375,6 +376,7 @@ fn conflict(conn: &Connection, id: ConflictId) -> HubResult<Conflict> {
 }
 
 fn conflict_row(r: &Row<'_>) -> rusqlite::Result<Conflict> {
+    let summary: String = r.get("summary")?;
     Ok(Conflict {
         id: r.get("id")?,
         source_spec_id: r.get("source_spec_id")?,
@@ -382,7 +384,8 @@ fn conflict_row(r: &Row<'_>) -> rusqlite::Result<Conflict> {
         target_spec_id: r.get("target_spec_id")?,
         target_node_id: r.get("target_node_id")?,
         kind: r.get("kind")?,
-        summary: r.get("summary")?,
+        clash: RuleClash::parse(&summary),
+        summary,
         score: r.get("score")?,
         status: r.get("status")?,
         resolution_action: r.get::<_, String>("resolution_action")?.parse().ok(),
@@ -416,7 +419,13 @@ fn detect_conflicts(tx: &Connection, spec: &Spec, agent: &str) -> HubResult<Vec<
         for rule in &rules {
             let target = lexicon.of_node(rule);
             let Some(score) = lexicon.contradiction(statement, &target) else { continue };
-            let summary = format!("\"{}\" contradicts {} {} \"{}\"", statement.text, rule.kind, rule.id, target.text);
+            let clash = RuleClash {
+                source_text: statement.text.clone(),
+                rule_kind: rule.kind,
+                rule_id: rule.id,
+                rule_text: target.text.clone(),
+            };
+            let summary = clash.to_string();
             let known: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM spec_conflicts WHERE source_spec_id=?1 AND source_node_id IS ?2
                  AND target_node_id=?3 AND kind='rule_conflict' AND (status='open' OR summary=?4))",
@@ -440,9 +449,64 @@ fn detect_conflicts(tx: &Connection, spec: &Spec, agent: &str) -> HubResult<Vec<
     Ok(out)
 }
 
-/// FTS5 가 BM25 로 고른 후보 가운데 핵심어가 실제로 겹치는 명세.
+/// 두 글자 낱말로 찾은 후보 가운데 견줄 명세의 수. 두 글자는 흔해서 많이 맞은 것부터 이만큼만 본다.
+const SHORT_WORD_CANDIDATES: u32 = 50;
+/// 여러 순위를 합칠 때 1등의 몫을 눌러 주는 값(Reciprocal Rank Fusion 의 통상값).
+const RANK_DAMPING: f64 = 60.0;
+
+/// FTS5 문자열. 안에 든 글자는 문법으로 읽히지 않는다.
+fn phrase(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
+}
+
+/// 세 길로 찾은 후보 명세. 낱말의 앞부분, 세 글자 조각, 두 글자 한글·한자 낱말 순이고 길마다 순위가 있다.
 ///
-/// 문서가 몇 개뿐이면 BM25 값이 0 에 붙어 기준으로 쓸 수 없으므로, 순서에만 쓰고 겹침 비율로 거른다.
+/// 문서가 몇 개뿐이면 BM25 값이 0 에 붙어 기준으로 쓸 수 없으므로 순위만 합친다.
+fn candidates(conn: &Connection, wanted: &BTreeSet<String>, runs: &BTreeSet<String>) -> HubResult<Vec<SpecId>> {
+    // 어미가 달라진 한글 낱말도 찾도록 끝 글자를 떼고 앞부분으로 찾는다.
+    let stem = |w: &String| match w.chars().count() {
+        n if n > 2 && !w.is_ascii() => w.chars().take(n - 1).collect(),
+        _ => w.clone(),
+    };
+    let prefixes: Vec<String> = wanted.iter().map(|w| format!("{}*", phrase(&stem(w)))).collect();
+    let runs: Vec<Vec<char>> = runs.iter().map(|run| run.chars().collect()).collect();
+    let pieces: BTreeSet<String> = runs.iter().flat_map(|run| run.windows(3)).map(|piece| phrase(&String::from_iter(piece))).collect();
+    // trigram 색인은 세 글자보다 짧은 말을 찾지 못한다.
+    let short: Vec<String> = runs.iter().filter(|run| run.len() == 2).map(String::from_iter).collect();
+
+    let matched = |table: &str, terms: Vec<String>| -> HubResult<Vec<SpecId>> {
+        if terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "SELECT f.spec_id,bm25({table}) AS rank FROM {table} f JOIN specs s ON s.id=f.spec_id
+             WHERE {table} MATCH ?1 AND s.status<>'archived' ORDER BY rank,f.rowid"
+        );
+        all(conn, &sql, [terms.join(" OR ")], |r| r.get(0))
+    };
+    let by_short_word = if short.is_empty() {
+        Vec::new()
+    } else {
+        let sql = "SELECT f.spec_id FROM hub_fts_trigram f JOIN specs s ON s.id=f.spec_id
+            JOIN json_each(?1) k ON instr(f.title||' '||f.body,k.value)>0 WHERE s.status<>'archived'
+            GROUP BY f.spec_id ORDER BY count(DISTINCT k.value) DESC,s.rowid LIMIT ?2";
+        all(conn, sql, params![json!(short).to_string(), SHORT_WORD_CANDIDATES], |r| r.get(0))?
+    };
+    let mut scores: BTreeMap<SpecId, f64> = BTreeMap::new();
+    for mut ranked in [matched("hub_fts", prefixes)?, matched("hub_fts_trigram", pieces.into_iter().collect())?, by_short_word] {
+        let mut seen = BTreeSet::new();
+        ranked.retain(|id| seen.insert(*id));
+        for (position, id) in ranked.into_iter().enumerate() {
+            *scores.entry(id).or_default() += 1.0 / (RANK_DAMPING + position as f64);
+        }
+    }
+    let mut order: Vec<(SpecId, f64)> = scores.into_iter().collect();
+    // 안정 정렬이라 점수가 같으면 번호 순이다.
+    order.sort_by(|a, b| b.1.total_cmp(&a.1));
+    Ok(order.into_iter().map(|(id, _)| id).collect())
+}
+
+/// 검색이 고른 후보 가운데 핵심어가 실제로 겹치는 명세.
 fn similar(conn: &Connection, title: &str, north_star: &str) -> HubResult<Vec<SimilarSpec>> {
     let limits = Settings::of(conn);
     let lexicon = Lexicon::new(&limits);
@@ -450,38 +514,25 @@ fn similar(conn: &Connection, title: &str, north_star: &str) -> HubResult<Vec<Si
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
-    // 조사가 붙은 한글 낱말도 찾도록 끝 글자를 떼고 앞부분으로 찾는다.
-    let stem = |w: &String| match w.chars().count() {
-        n if n > 2 && !w.is_ascii() => w.chars().take(n - 1).collect(),
-        _ => w.clone(),
-    };
-    let query = wanted.iter().map(|w| format!("\"{}\"*", stem(w))).collect::<Vec<_>>().join(" OR ");
-    let sql = "SELECT f.spec_id,bm25(hub_fts) AS rank FROM hub_fts f JOIN specs s ON s.id=f.spec_id
-        WHERE hub_fts MATCH ?1 AND s.status<>'archived' ORDER BY rank,f.rowid";
-    let ranked: Vec<SpecId> = all(conn, sql, [query], |r| r.get(0))?;
-    let mut order = BTreeMap::new();
-    for (position, id) in ranked.into_iter().enumerate() {
-        order.entry(id).or_insert(position);
-    }
-    let mut ids: Vec<(usize, SpecId)> = order.into_iter().map(|(id, position)| (position, id)).collect();
-    ids.sort_unstable();
+    let runs = lexicon.cjk_runs(&format!("{title} {north_star}"));
     let mut out = Vec::new();
-    for (_, id) in ids {
+    for id in candidates(conn, &wanted, &runs)? {
         let found = spec(conn, id)?;
         let have = lexicon.keywords(&format!("{} {}", found.title, found.north_star));
         let same_title = words(&found.title) == words(title);
-        let Some(score) = lexicon.overlap(&wanted, &have).or(same_title.then_some(1.0)) else { continue };
-        let pick = |from: &BTreeSet<String>, other: &BTreeSet<String>, shared: bool| {
-            let picked: Vec<&str> = from.iter().filter(|w| contains(other, w) == shared).map(String::as_str).collect();
-            if picked.is_empty() { "-".to_owned() } else { picked.join(", ") }
+        let Some(score) = lexicon.similarity(&wanted, &have).or(same_title.then_some(1.0)) else { continue };
+        let pick = |from: &BTreeSet<String>, other: &BTreeSet<String>, both: bool| -> Vec<String> {
+            from.iter().filter(|w| other.iter().any(|o| related(w, o)) == both).cloned().collect()
         };
+        let (shared, only_proposed, only_existing) = (pick(&wanted, &have, true), pick(&wanted, &have, false), pick(&have, &wanted, false));
+        let text = |words: &[String]| if words.is_empty() { "-".to_owned() } else { words.join(", ") };
         let diff_summary = format!(
             "shared: {}; only in proposal: {}; only in {id}: {}",
-            pick(&wanted, &have, true),
-            pick(&wanted, &have, false),
-            pick(&have, &wanted, false)
+            text(&shared),
+            text(&only_proposed),
+            text(&only_existing)
         );
-        out.push(SimilarSpec { spec_id: id, title: found.title, score, diff_summary });
+        out.push(SimilarSpec { spec_id: id, title: found.title, score, diff_summary, shared, only_proposed, only_existing });
         if out.len() == limits.similar_limit().get() {
             break;
         }

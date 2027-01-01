@@ -1,5 +1,7 @@
 // Hub shell: DOM helper, API client, router, SSE connection, dialogs and drawer.
 // Views never import this file. They receive everything through `ctx`, so there is no import cycle.
+import { LOCALES, applyStaticI18n, label, locale, number, relabel, resolveInitialLocale, setLocale, setMessage, textNode, tr } from "./i18n.js";
+import { errorDetail } from "./messages.js";
 import { createSpecsView } from "./specs.js";
 import { createBoardView } from "./board.js";
 import { createArtifactsView } from "./artifacts.js";
@@ -9,6 +11,7 @@ const EVENT_PAGE = 100;
 const EVENT_KEEP = 200;
 const RETRY_MIN_MS = 500;
 const RETRY_MAX_MS = 10_000;
+const READ_TIMEOUT_MS = 30_000; // the next read waits for this one, so an answer that never comes has to fail
 // EventSource only delivers named events that have a listener. A kind missing here is still
 // picked up: the next known event exposes a gap in `seq`, and the gap is read from /api/events.
 const EVENT_KINDS = [
@@ -24,8 +27,9 @@ const byId = (id) => document.getElementById(id);
 
 const FORBIDDEN_PROPS = new Set(["innerHTML", "outerHTML", "srcdoc", "style"]);
 
-/** Optional children are written as `condition && node`, so the empty results are dropped here. */
-const present = (children) => children.flat(3).filter((child) => child !== undefined && child !== null && child !== false);
+/** Optional children are written as `condition && node`, so the empty results are dropped here. A function is a message that follows the language. */
+const present = (children) => children.flat(3).filter((child) => child !== undefined && child !== null && child !== false)
+  .map((child) => (typeof child === "function" ? textNode(child) : child));
 const setChildren = (el, ...children) => el.replaceChildren(...present(children));
 
 /** h("div.card.is-open", { onclick, title }, "text", child, null) */
@@ -40,6 +44,7 @@ function h(selector, props, ...children) {
       if (typeof value !== "function") throw new Error(`h(): ${key} must be a function`);
       el.addEventListener(key.slice(2), value);
     } else if (key === "value") el.value = value;
+    else if (typeof value === "function") setMessage(el, key, value);
     else el.setAttribute(key, value === true ? "" : String(value));
   }
   el.append(...present(children));
@@ -47,32 +52,84 @@ function h(selector, props, ...children) {
 }
 
 const empty = (title, hint, action) => h("div.empty", null, h("p.empty-title", null, title), hint && h("p", null, hint), action);
+const retryButton = (action) => h("button.btn", { type: "button", onclick: () => attempt(action) }, tr("action.retry"));
+
+/** Remembers the focused control. `data-key` finds the one that replaced it if the page was redrawn since. */
+function keepFocus() {
+  const el = document.activeElement;
+  const key = el?.closest("[data-key]")?.dataset.key;
+  return () => (el?.isConnected ? el : key && document.querySelector(`[data-key="${CSS.escape(key)}"]`))?.focus({ preventScroll: true });
+}
+
+const drawn = new WeakMap(); // element -> what it showed last
+
+/** Rebuilds `el` only when `state` changed, so an unrelated event moves neither the focus nor the scroll position. */
+function redraw(el, state, build) {
+  const next = JSON.stringify(state);
+  if (drawn.get(el) === next) return;
+  drawn.set(el, next);
+  const back = el.contains(document.activeElement) ? keepFocus() : undefined;
+  build();
+  back?.();
+}
+
+const supersededPill = ({ supersededBy }) => h("span.badge.superseded", { title: tr("node.supersededHint") }, supersededBy ? tr("node.supersededBy", { id: supersededBy }) : tr("node.superseded"));
 
 /* ---------- API ---------- */
 
-class ApiError extends Error {
-  constructor(code, message) {
-    super(message);
+/** A failure worth showing. `detail` is a message, the server's own words, or missing when the title says it all; `code` is missing when the page itself found the problem. */
+class HubProblem extends Error {
+  constructor(detail, code) {
+    super(typeof detail === "function" ? detail() : detail ?? "");
+    this.detail = detail;
     this.code = code;
   }
 }
+const problem = (detail) => new HubProblem(detail);
 
-const csrfToken = document.querySelector('meta[name="dotskills-token"]').content;
+let csrfToken = document.querySelector('meta[name="dotskills-token"]').content;
 
-async function api(method, url, body) {
+async function request(method, url, body) {
   const headers = { Accept: "application/json" };
   if (method !== "GET") headers["X-Dotskills-Token"] = csrfToken;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let response;
   try {
-    response = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    response = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: method === "GET" ? AbortSignal.timeout(READ_TIMEOUT_MS) : undefined });
   } catch {
-    throw new ApiError("network", "The hub server is not reachable. Check that it is still running.");
+    throw new HubProblem(tr("error.networkDetail"), "network");
   }
   const reply = await response.json().catch(() => null);
-  if (typeof reply?.ok !== "boolean") throw new ApiError("bad_response", `The hub sent an unreadable reply (HTTP ${response.status}).`);
-  if (!reply.ok) throw new ApiError(reply.error?.code ?? "unknown", reply.error?.message ?? "The request failed.");
+  if (typeof reply?.ok !== "boolean") throw new HubProblem(tr("error.replyDetail", { status: response.status }), "bad_response");
+  if (!reply.ok) throw new HubProblem(errorDetail(reply.error ?? {}), reply.error?.code ?? "unknown");
   return reply.data;
+}
+
+const identify = async () => { const { version, dbPath } = await request("GET", "/api/health"); return `${version} ${dbPath}`; };
+/** The server this page came from. It stays unknown when the first answer is lost, and then no token is renewed. */
+const openedOn = identify().catch(() => undefined);
+
+/** A restarted server has a new token. Another version or another database is not the server this page was made for. */
+async function renewToken() {
+  const origin = await openedOn;
+  if (!origin || await identify() !== origin) return false;
+  const page = await fetch("/").then((response) => response.text());
+  const token = /name="dotskills-token" content="([^"]+)"/.exec(page)?.[1];
+  if (!token || token === csrfToken) return false;
+  csrfToken = token;
+  return true;
+}
+
+/** The server checks the token before it reads the body, so a request refused with `csrf_invalid` wrote nothing and can be sent again. */
+async function api(method, url, body) {
+  const used = csrfToken;
+  try {
+    return await request(method, url, body);
+  } catch (error) {
+    if (error.code !== "csrf_invalid") throw error;
+    if (used === csrfToken && !await renewToken().catch(() => false) && used === csrfToken) throw error;
+    return request(method, url, body);
+  }
 }
 
 /** Accepts both a bare value and one wrapped under its own name ({ spec: {...} }). */
@@ -81,37 +138,41 @@ const seg = encodeURIComponent;
 
 /* ---------- Formatting ---------- */
 
-const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "narrow" });
-
 function timeEl(value) {
   const date = new Date(typeof value === "number" && value < 1e12 ? value * 1000 : value);
   if (!value || Number.isNaN(date.getTime())) return h("span.time", null, value ? String(value) : "");
-  const seconds = (date.getTime() - Date.now()) / 1000;
-  const [unit, size] = [["day", 86400], ["hour", 3600], ["minute", 60]].find(([, n]) => Math.abs(seconds) >= n) ?? ["second", 1];
-  const text = unit === "second" ? "just now" : relative.format(Math.round(seconds / size), unit);
-  return h("time.time", { datetime: date.toISOString(), title: date.toLocaleString("en") }, text);
+  const text = () => {
+    const seconds = (date.getTime() - Date.now()) / 1000;
+    const [unit, size] = [["day", 86400], ["hour", 3600], ["minute", 60]].find(([, n]) => Math.abs(seconds) >= n) ?? [];
+    return unit ? new Intl.RelativeTimeFormat(locale(), { numeric: "auto", style: "narrow" }).format(Math.round(seconds / size), unit) : tr("time.now")();
+  };
+  return h("time.time", { datetime: date.toISOString(), title: () => date.toLocaleString(locale()) }, text);
 }
 
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes)) return "";
   if (bytes < 1024) return `${bytes} B`;
-  return bytes < 1024 ** 2 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  const [unit, size] = bytes < 1024 ** 2 ? ["KB", 1024] : ["MB", 1024 ** 2];
+  const amount = number(bytes / size, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return () => `${amount()} ${unit}`;
 }
 
-const STATUS_LABEL = { InProgress: "In progress", R1Review: "R1 review", R1Fix: "R1 fix", R2Pass: "R2 pass" };
-const statusLabel = (status) => STATUS_LABEL[status] ?? status;
+const statusLabel = (status) => label("status", status);
 const statusBadge = (status) => h("span.badge.status", { "data-status": status }, statusLabel(status));
 
 /* ---------- Toasts: one confirmation at a time, while errors stay until they expire ---------- */
 
 function toast(message, tone = "ok") {
   const item = h("div.toast", { "data-tone": tone }, message);
-  byId("toasts").querySelector('[data-tone="ok"]')?.remove();
+  // An error must not hide that something was just saved.
+  if (tone === "ok") byId("toasts").querySelector('[data-tone="ok"]')?.remove();
   byId("toasts").append(item);
   setTimeout(() => item.remove(), tone === "error" ? 8000 : 3500);
 }
 
-const errorText = (error) => (error instanceof ApiError ? `${error.message} (${error.code})` : error.message);
+const errorText = (error) => (error.code && error instanceof HubProblem
+  ? tr(error.detail ? "error.format" : "error.short", { title: label("error", error.code), detail: error.detail, code: error.code })
+  : error.detail ?? error.message);
 
 /** Runs an action, reports its failure, and tells the caller whether it worked. */
 async function attempt(action) {
@@ -124,12 +185,35 @@ async function attempt(action) {
   }
 }
 
+const errorLine = () => h("p.form-error", { role: "alert", hidden: true });
+function showFailure(line, failure) {
+  setChildren(line, errorText(failure));
+  line.hidden = false;
+}
+
+/** Runs one action at a time for the buttons around `line`. A dialog covers the toasts, so a failure is shown in `line`. */
+const exclusive = (line) => async (action) => {
+  const buttons = [...line.parentElement.querySelectorAll("button:enabled")];
+  if (!buttons.length) return; // another action is running
+  const back = keepFocus();
+  line.hidden = true;
+  for (const button of buttons) button.disabled = true;
+  try {
+    await action();
+  } catch (failure) {
+    showFailure(line, failure);
+  } finally {
+    for (const button of buttons) button.disabled = false;
+    if (document.activeElement === document.body) back();
+  }
+};
+
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
-    toast("Copied");
+    toast(tr("app.copied"));
   } catch {
-    toast("The browser blocked clipboard access. Select the text and copy it manually.", "error");
+    toast(tr("app.copyBlocked"), "error");
   }
 }
 
@@ -158,7 +242,7 @@ function control(field) {
  */
 function buildForm({ fields, submitLabel, onSubmit }) {
   const controls = new Map(fields.map((field) => [field, control(field)]));
-  const error = h("p.form-error", { role: "alert", hidden: true });
+  const error = errorLine();
   const submit = h("button.btn.btn-primary", { type: "submit" }, submitLabel);
   const read = () => {
     const values = {};
@@ -176,17 +260,20 @@ function buildForm({ fields, submitLabel, onSubmit }) {
       error.hidden = true;
       submit.disabled = true;
       try {
-        await onSubmit(read(), form);
+        const values = read();
+        // The browser accepts a required field that holds only spaces.
+        const blank = fields.find((field) => field.required && !(field.name in values));
+        if (blank) throw problem(label("errorDetail", "empty_field", { field: blank.label }));
+        await onSubmit(values, form);
       } catch (failure) {
-        error.textContent = errorText(failure);
-        error.hidden = false;
+        showFailure(error, failure);
       } finally {
         submit.disabled = false;
       }
     },
   },
   h("div.form-grid", null, fields.map((field) => h(field.half ? "label.field.half" : "label.field", null,
-    h("span.field-label", null, field.label, !field.required && h("span.optional", null, " optional")),
+    h("span.field-label", null, field.label, !field.required && h("span.optional", null, " ", tr("form.optional"))),
     controls.get(field),
     field.hint && h("span.hint", null, field.hint)))),
   error,
@@ -195,9 +282,14 @@ function buildForm({ fields, submitLabel, onSubmit }) {
 }
 
 function openDialog({ title, content, wide = false }) {
-  const dialog = h(wide ? "dialog.dialog.wide" : "dialog.dialog", { "aria-label": title, onclose: () => dialog.remove() },
+  const back = keepFocus();
+  const closed = () => {
+    dialog.remove();
+    if (document.activeElement === document.body) back(); // the browser cannot return to a button that was redrawn
+  };
+  const dialog = h(wide ? "dialog.dialog.wide" : "dialog.dialog", { "aria-label": title, onclose: closed },
     h("header.dialog-head", null, h("h2", null, title),
-      h("button.btn.btn-icon.btn-quiet", { type: "button", "aria-label": "Close", onclick: () => dialog.close() }, "✕")),
+      h("button.btn.btn-icon.btn-quiet", { type: "button", "aria-label": tr("action.close"), onclick: () => dialog.close() }, "✕")),
     h("div.dialog-body", null, content));
   document.body.append(dialog);
   dialog.showModal();
@@ -215,17 +307,39 @@ function formDialog({ title, onSubmit, ...form }) {
 /* ---------- Drawer (one at a time) ---------- */
 
 let drawerState = null;
+const coversPage = matchMedia("(max-width: 640px)"); // the drawer is 640px wide, so nothing behind it is visible
+
+/** While the drawer covers the whole page, the controls behind it cannot be reached. */
+function syncDrawer() {
+  const drawer = byId("drawer");
+  const modal = Boolean(drawerState) && coversPage.matches;
+  for (const el of document.querySelectorAll(".skip-link, .topbar, main")) el.inert = modal;
+  if (modal) drawer.setAttribute("aria-modal", "true");
+  else drawer.removeAttribute("aria-modal");
+  if (modal && !document.querySelector("dialog[open]") && !drawer.contains(document.activeElement)) drawer.focus({ preventScroll: true });
+}
+
+function wrapDrawerFocus(event) {
+  const drawer = byId("drawer");
+  if (event.key !== "Tab" || !drawer.matches("[aria-modal]")) return;
+  const controls = [...drawer.querySelectorAll("a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, summary")].filter((el) => el.checkVisibility());
+  const [edge, next] = event.shiftKey ? [controls[0], controls.at(-1)] : [controls.at(-1), controls[0]];
+  if (document.activeElement !== edge && !(event.shiftKey && document.activeElement === drawer)) return;
+  event.preventDefault();
+  next.focus();
+}
 
 function openDrawer({ title, content, onClose }) {
-  const returnTo = drawerState?.returnTo ?? document.activeElement;
+  const returnTo = drawerState?.returnTo ?? keepFocus();
   const drawer = byId("drawer");
   drawerState = { returnTo, onClose, hash: location.hash };
   drawer.replaceChildren(
     h("header.drawer-head", null, h("div.drawer-title", { id: "drawer-title" }, title),
-      h("button.btn.btn-icon.btn-quiet", { type: "button", "aria-label": "Close panel", onclick: () => closeDrawer() }, "✕")),
+      h("button.btn.btn-icon.btn-quiet", { type: "button", "aria-label": tr("action.closePanel"), onclick: () => closeDrawer() }, "✕")),
     h("div.drawer-body", null, content));
   drawer.hidden = false;
   drawer.focus({ preventScroll: true });
+  syncDrawer();
 }
 
 /** `navigated` means the address already changed, so the owner must not change it again. */
@@ -235,7 +349,8 @@ function closeDrawer({ navigated = false } = {}) {
   drawerState = null;
   byId("drawer").hidden = true;
   byId("drawer").replaceChildren();
-  if (returnTo?.isConnected) returnTo.focus({ preventScroll: true });
+  syncDrawer();
+  returnTo();
   if (!navigated) onClose?.();
 }
 
@@ -251,33 +366,41 @@ async function issueOptions(emptyLabel) {
   return [{ value: "", label: emptyLabel }, ...issues.map((issue) => ({ value: issue.id, label: `${issue.id} ${issue.title}` }))];
 }
 
+/** `needs` is typed by hand, so a typo is named before anything is sent. */
+function checkNeeds({ needs = [] }) {
+  const wrong = needs.find((id) => !/^HUB-[1-9]\d*$/.test(id));
+  if (wrong) throw problem(tr("issue.badNeed", { id: wrong }));
+}
+
 /** Fields shared by "New issue" and "Edit boundaries". */
 const boundaryFields = (issue = {}, keepEmpty = false) => [
-  { name: "owns", label: "Owns", type: "lines", value: issue.owns, keepEmpty, half: true, hint: "Files this issue may change, one per line." },
-  { name: "reads", label: "Reads", type: "lines", value: issue.reads, keepEmpty, half: true, hint: "Files it may only read." },
-  { name: "needs", label: "Needs", type: "lines", value: issue.needs, keepEmpty, half: true, hint: "Issue IDs that must finish first." },
-  { name: "fails", label: "Fails", type: "lines", value: issue.fails, keepEmpty, half: true, hint: "Known ways this can go wrong." },
-  { name: "verifyCmd", label: "Verify command", value: issue.verifyCmd, keepEmpty },
+  { name: "owns", label: tr("issue.owns"), type: "lines", value: issue.owns, keepEmpty, half: true, hint: tr("issue.ownsHint") },
+  { name: "reads", label: tr("issue.reads"), type: "lines", value: issue.reads, keepEmpty, half: true, hint: tr("issue.readsHint") },
+  { name: "needs", label: tr("issue.needs"), type: "lines", value: issue.needs, keepEmpty, half: true, hint: tr("issue.needsHint") },
+  { name: "fails", label: tr("issue.fails"), type: "lines", value: issue.fails, keepEmpty, half: true, hint: tr("issue.failsHint") },
+  { name: "verifyCmd", label: tr("issue.verify"), value: issue.verifyCmd, keepEmpty },
 ];
 
 const newIssue = () => attempt(async () => {
-  const [specs, parents] = await Promise.all([specOptions("No spec"), issueOptions("No parent")]);
+  const [specs, parents] = await Promise.all([specOptions(tr("option.noSpec")), issueOptions(tr("option.noParent"))]);
   formDialog({
-    title: "New issue",
-    submitLabel: "Create issue",
+    title: tr("action.newIssue"),
+    submitLabel: tr("issue.create"),
     fields: [
-      { name: "title", label: "Title", required: true },
-      { name: "goal", label: "Goal", type: "textarea", rows: 2, required: true },
-      { name: "specId", label: "Spec", type: "select", options: specs, half: true },
-      { name: "parentId", label: "Parent", type: "select", options: parents, half: true },
-      { name: "priority", label: "Priority", type: "select", options: PRIORITIES, value: "p2", half: true },
-      { name: "assignee", label: "Assignee", half: true },
+      { name: "title", label: tr("field.title"), required: true },
+      { name: "goal", label: tr("field.goal"), type: "textarea", rows: 2, required: true },
+      { name: "specId", label: tr("field.spec"), type: "select", options: specs, half: true },
+      { name: "parentId", label: tr("field.parent"), type: "select", options: parents, half: true },
+      { name: "priority", label: tr("field.priority"), type: "select", options: PRIORITIES, value: "p2", half: true },
+      { name: "assignee", label: tr("field.assignee"), half: true },
       ...boundaryFields(),
     ],
     onSubmit: async (values) => {
+      checkNeeds(values);
       const issue = pick(await api("POST", "/api/issues", values), "issue");
+      // Saved: a list that fails to load after this must not offer the same form again.
+      toast(tr("issue.created", { id: issue.id }));
       go("board", issue.id);
-      await views.board.refresh();
     },
   });
 });
@@ -297,6 +420,7 @@ function route() {
   const active = TABS.includes(view) ? view : "specs";
   for (const name of TABS) {
     byId(`view-${name}`).hidden = name !== active;
+    if (name !== active) views[name].hide?.();
     const tab = document.querySelector(`[data-tab="${name}"]`);
     if (name === active) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
@@ -305,14 +429,75 @@ function route() {
   attempt(() => views[active].show(rawId ? decode(rawId) : undefined));
 }
 
+/** A link to the address already shown fires no `hashchange`, yet pressing it should load what was missing before. */
+function onLinkClick(event) {
+  const link = event.target.closest('a[href^="#/"]');
+  if (link?.getAttribute("href") === location.hash && !event.ctrlKey && !event.metaKey && !event.shiftKey) route();
+}
+
+/** The fragment is the router's, so the skip link must not change it. */
+function skipToContent(event) {
+  event.preventDefault();
+  byId("main").focus();
+  byId("main").scrollIntoView({ block: "start" });
+}
+
 /* ---------- Live events ---------- */
 
-const live = { lastSeq: 0, source: null, retryMs: RETRY_MIN_MS, recent: [], catchingUp: null };
+const live = { lastSeq: 0, state: "reconnecting", retryMs: RETRY_MIN_MS, retryTimer: undefined, recent: [], leads: false };
+const delayed = new Set(); // names of the reads that failed and wait for another try
 
-function setLive(state) {
-  const badge = byId("live");
-  badge.dataset.state = state;
-  badge.textContent = state === "live" ? "Live" : "Reconnecting";
+function showLive() {
+  const state = live.state === "live" && delayed.size ? "delayed" : live.state;
+  redraw(byId("live"), state, () => {
+    byId("live").dataset.state = state;
+    setChildren(byId("live"), label("live", state));
+  });
+}
+
+/**
+ * Runs `read` after a change, at most once per `wait` ms however many changes arrive, and again when one arrives
+ * during a run. A failed read is tried again. `soon` plans a run; `now` resolves after a run that began later than the call.
+ */
+function refresher(name, read, wait) {
+  let timer, running;
+  let again = false;
+  let retrying = false;
+  let retryMs = RETRY_MIN_MS;
+  const plan = (ms) => { clearTimeout(timer); timer = setTimeout(start, ms); };
+  const run = async () => {
+    try {
+      await read();
+      retryMs = RETRY_MIN_MS;
+      delayed.delete(name);
+    } catch (error) {
+      if (!(error instanceof HubProblem)) console.error(error); // a mistake in this page, not a failed request
+      delayed.add(name);
+      retrying = true;
+      plan(retryMs);
+      retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
+    }
+    showLive();
+    running = undefined;
+    if (again) plan(wait);
+  };
+  function start() {
+    clearTimeout(timer);
+    timer = undefined;
+    again = retrying = false;
+    running = run();
+    return running;
+  }
+  return {
+    soon() {
+      if (running) again = true;
+      else if (!timer || retrying) { retrying = false; plan(wait); }
+    },
+    async now() {
+      if (running) await running;
+      await (running ?? start());
+    },
+  };
 }
 
 function accept(event) {
@@ -322,34 +507,78 @@ function accept(event) {
   for (const view of Object.values(views)) view.onEvent(event);
 }
 
-/** Reads every event after the last one seen, page by page. Concurrent callers share one run. */
-function catchUp() {
-  live.catchingUp ??= (async () => {
-    for (;;) {
-      const before = live.lastSeq;
-      const page = pick(await api("GET", `/api/events?sinceSeq=${before}&limit=${EVENT_PAGE}`), "events");
-      [...page].sort((a, b) => a.seq - b.seq).forEach(accept);
-      if (page.length < EVENT_PAGE || live.lastSeq === before) return;
-    }
-  })().finally(() => { live.catchingUp = null; });
-  return live.catchingUp;
+/** Reads every event after the last one seen, page by page. */
+async function catchUp() {
+  for (;;) {
+    const before = live.lastSeq;
+    const page = pick(await api("GET", `/api/events?sinceSeq=${before}&limit=${EVENT_PAGE}`), "events");
+    [...page].sort((a, b) => a.seq - b.seq).forEach(accept);
+    if (page.length < EVENT_PAGE || live.lastSeq === before) return;
+  }
+}
+const missed = refresher("events", catchUp, 0);
+
+/** An event after a gap is not taken yet: that would move `lastSeq` past the missing ones. The read brings them all in order. */
+function receive(event) {
+  if (event.seq === live.lastSeq + 1) accept(event);
+  else if (event.seq > live.lastSeq) missed.soon();
 }
 
-async function onStreamMessage(message) {
+/* A browser allows six connections per server, and a stream holds one for as long as its tab is open. So one tab, the
+ * holder of the lock, reads the stream and passes it on. The browser hands the lock to the next tab when that one closes. */
+const SHARED_STREAM = "dotskills-hub-stream";
+const channel = window.BroadcastChannel && navigator.locks ? new BroadcastChannel(SHARED_STREAM) : null;
+const tell = (message) => { if (live.leads) channel?.postMessage(message); };
+
+function setLive(state) {
+  live.state = state;
+  showLive();
+  tell({ state, seq: live.lastSeq });
+}
+
+function onStreamMessage(message) {
   let event;
   try { event = JSON.parse(message.data); } catch { return; }
-  if (live.catchingUp || event.seq > live.lastSeq + 1) await catchUp().catch(() => {});
-  accept(event);
+  receive(event);
+  tell({ event });
+}
+
+function onChannelMessage({ data }) {
+  if (data.joined) {
+    if (!live.leads) return;
+    tell({ state: live.state, seq: live.lastSeq });
+    // A hidden tab's timers are slow, so a tab that just came into view does not wait for them.
+    if (live.retryTimer) connect();
+  } else if (data.event) receive(data.event);
+  else if (!live.leads) {
+    setLive(data.state);
+    if (data.seq > live.lastSeq) missed.soon();
+  }
+}
+
+function followStream() {
+  if (!channel) return connect();
+  channel.onmessage = onChannelMessage;
+  const join = () => channel.postMessage({ joined: true });
+  navigator.locks.request(SHARED_STREAM, () => {
+    live.leads = true;
+    connect();
+    return new Promise(() => {}); // held until this tab closes
+  }).catch(connect);
+  missed.now();
+  join();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) join(); });
 }
 
 async function connect() {
+  clearTimeout(live.retryTimer);
+  live.retryTimer = undefined;
   try {
     await catchUp();
   } catch {
     return retry();
   }
   const source = new EventSource(`/api/events/stream?sinceSeq=${live.lastSeq}`);
-  live.source = source;
   source.onopen = () => { live.retryMs = RETRY_MIN_MS; setLive("live"); };
   source.onmessage = onStreamMessage;
   for (const kind of EVENT_KINDS) source.addEventListener(kind, onStreamMessage);
@@ -359,7 +588,7 @@ async function connect() {
 
 function retry() {
   setLive("reconnecting");
-  setTimeout(connect, live.retryMs);
+  live.retryTimer = setTimeout(connect, live.retryMs);
   live.retryMs = Math.min(live.retryMs * 2, RETRY_MAX_MS);
 }
 
@@ -367,7 +596,7 @@ function retry() {
 
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  byId("theme").setAttribute("aria-label", `Switch to ${theme === "dark" ? "light" : "dark"} theme`);
+  setMessage(byId("theme"), "aria-label", theme === "dark" ? tr("app.themeLight") : tr("app.themeDark"));
   try { localStorage.setItem("hub-theme", theme); } catch { /* storage can be disabled; the toggle still works */ }
 }
 
@@ -377,29 +606,41 @@ function savedTheme() {
 
 const toggleTheme = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 
+/** Voice input types letters, so the one-letter keys can be switched off. Escape and Tab always work. */
+let singleKeys = true;
+try { singleKeys = localStorage.getItem("hub-single-keys") !== "off"; } catch { /* storage can be disabled; the keys stay on */ }
+
+function setSingleKeys(on) {
+  singleKeys = on;
+  try { localStorage.setItem("hub-single-keys", on ? "on" : "off"); } catch { /* the choice lasts until the page is closed */ }
+}
+
 const SHORTCUTS = [
-  ["1", "Specs", () => go("specs")],
-  ["2", "Board & Live", () => go("board")],
-  ["3", "Artifacts", () => go("artifacts")],
-  ["s", "New spec", () => views.specs.newSpec()],
-  ["n", "New issue", newIssue],
-  ["/", "Search the current view", () => document.querySelector(".view:not([hidden]) input[type=search]")?.focus()],
-  ["t", "Toggle theme", toggleTheme],
-  ["?", "Show shortcuts", showHelp],
+  ["1", tr("tab.specs"), () => go("specs")],
+  ["2", tr("tab.board"), () => go("board")],
+  ["3", tr("tab.artifacts"), () => go("artifacts")],
+  ["s", tr("action.newSpec"), () => views.specs.newSpec()],
+  ["n", tr("action.newIssue"), newIssue],
+  ["/", tr("shortcuts.search"), () => document.querySelector(".view:not([hidden]) input[type=search]")?.focus()],
+  ["t", tr("shortcuts.theme"), toggleTheme],
+  ["?", tr("shortcuts.help"), showHelp],
 ];
 
 function showHelp() {
   openDialog({
-    title: "Keyboard shortcuts",
-    content: h("dl.shortcuts", null, [...SHORTCUTS, ["Esc", "Close panel or dialog"]].map(([key, label]) =>
-      h("div", null, h("dt", null, h("kbd", null, key)), h("dd", null, label)))),
+    title: tr("shortcuts.title"),
+    content: [
+      h("dl.shortcuts", null, [...SHORTCUTS, ["Esc", tr("shortcuts.close")]].map(([key, text]) =>
+        h("div", null, h("dt", null, h("kbd", null, key)), h("dd", null, text)))),
+      h("label.toggle", null, h("input", { type: "checkbox", checked: singleKeys, onchange: (event) => setSingleKeys(event.target.checked) }), tr("shortcuts.single")),
+    ],
   });
 }
 
 function onKeydown(event) {
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]")) return;
   if (event.key === "Escape") return closeDrawer();
-  if (event.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (!singleKeys || event.target.closest("input, textarea, select, [contenteditable]")) return;
   const action = SHORTCUTS.find(([key]) => key === event.key)?.[2];
   if (action) {
     event.preventDefault();
@@ -407,15 +648,31 @@ function onKeydown(event) {
   }
 }
 
+/* ---------- Language ---------- */
+
+const languageSelect = byId("hub-lang-select");
+
+async function changeLanguage() {
+  await attempt(() => setLocale(languageSelect.value).catch(() => { throw problem(tr("error.language")); }));
+  languageSelect.value = locale();
+}
+
 /* ---------- Boot ---------- */
 
 const ctx = {
-  HUMAN, h, setChildren, empty, api, pick, seg, go, attempt, toast, errorText, copyText,
-  buildForm, formDialog, openDialog, openDrawer, closeDrawer, boundaryFields, specOptions, issueOptions, newIssue,
-  timeEl, formatBytes, statusLabel, statusBadge,
+  HUMAN, h, setChildren, redraw, keepFocus, empty, retryButton, supersededPill, api, pick, seg, go, attempt, toast, problem, errorText, errorLine, exclusive, copyText,
+  buildForm, formDialog, openDialog, openDrawer, closeDrawer, boundaryFields, checkNeeds, specOptions, issueOptions, newIssue,
+  timeEl, formatBytes, statusLabel, statusBadge, refresher,
   recentEvents: () => live.recent,
 };
 
+// English is built in, so a language file that fails to load still leaves a working page.
+await setLocale(resolveInitialLocale()).catch(() => {});
+applyStaticI18n(document);
+languageSelect.append(...LOCALES.map(([value, name]) => h("option", { value, lang: value }, name)));
+languageSelect.value = locale();
+languageSelect.addEventListener("change", changeLanguage);
+window.addEventListener("hub:locale-changed", () => relabel(document));
 setTheme(savedTheme());
 views.specs = createSpecsView(byId("view-specs"), ctx);
 views.board = createBoardView(byId("view-board"), ctx);
@@ -425,6 +682,10 @@ byId("new-issue").addEventListener("click", newIssue);
 byId("theme").addEventListener("click", toggleTheme);
 byId("help").addEventListener("click", showHelp);
 document.addEventListener("keydown", onKeydown);
+document.addEventListener("click", onLinkClick);
+byId("drawer").addEventListener("keydown", wrapDrawerFocus);
+coversPage.addEventListener("change", syncDrawer);
+document.querySelector(".skip-link").addEventListener("click", skipToContent);
 window.addEventListener("hashchange", route);
 route();
-connect();
+followStream();

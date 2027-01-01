@@ -29,14 +29,36 @@ main{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:2
 })();
 </script>`;
 
+/** 임시 저장소에 대고 `hub` 명령을 부르는 함수. */
+const commands = (root) => (...args) => {
+  const run = spawnSync(ENGINE, ["hub", ...args, "--root", root, "--json"], { encoding: "utf8", windowsHide: true });
+  assert.equal(run.status, 0, `${args.join(" ")}\n${run.stderr}`);
+  return JSON.parse(run.stdout);
+};
+
+/** 서버를 띄우고 주소와 끄는 함수를 돌려준다. */
+async function serve(root) {
+  const server = spawn(ENGINE, ["hub", "serve", "--port", "0", "--no-open", "--root", root], { stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
+  const stop = async () => { const exited = once(server, "exit"); server.kill(); await exited; };
+  const [line] = await once(createInterface({ input: server.stdout }), "line");
+  const url = line.match(/^dotskills hub: (http:\/\/127\.0\.0\.1:[1-9]\d*\/)$/)?.[1];
+  if (!url) await stop();
+  assert.ok(url, line);
+  return { url, stop };
+}
+
+/** 화면 언어는 브라우저를 따르므로, 시험하는 PC 의 언어와 상관없이 영어로 연다. */
+async function openInEnglish(url) {
+  const page = await openBrowser("about:blank");
+  await page.send("Emulation.setUserAgentOverride", { userAgent: await page.evaluate(() => navigator.userAgent), acceptLanguage: "en-US" });
+  await page.send("Page.navigate", { url });
+  return page;
+}
+
 test("실제 서버: 기획서 충돌, 보드와 실시간, 산출물 격리, 토큰, 압축 복원", { skip: !(ENGINE && findChrome()) && "DOTSKILLS_HUB_LIVE_ENGINE 과 Chrome 이 필요하다", timeout: 120_000 }, async (t) => {
   const root = createTempDir("dotskills-hub-live-");
   const git = (...args) => assert.equal(spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args]).status, 0, args.join(" "));
-  const hub = (...args) => {
-    const run = spawnSync(ENGINE, ["hub", ...args, "--root", root, "--json"], { encoding: "utf8", windowsHide: true });
-    assert.equal(run.status, 0, `${args.join(" ")}\n${run.stderr}`);
-    return JSON.parse(run.stdout);
-  };
+  const hub = commands(root);
   fs.writeFileSync(path.join(root, ".gitignore"), ".dotskills/\n.journal/\n");
   git("init", "-q"); git("add", "."); git("commit", "-q", "-m", "base");
   hub("init");
@@ -49,18 +71,13 @@ test("실제 서버: 기획서 충돌, 보드와 실시간, 산출물 격리, �
   block("SPEC-1", "Invariant", "Network calls", "Never allow network calls in the editor.");
   block("SPEC-1", "AcceptanceCheck", "Airplane mode loses nothing", "Write, restart, reconnect.");
 
-  const server = spawn(ENGINE, ["hub", "serve", "--port", "0", "--no-open", "--root", root], { stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
+  const { url, stop } = await serve(root);
   let page;
   t.after(async () => {
     await page?.close();
-    const exited = once(server, "exit");
-    server.kill();
-    await exited;
+    await stop();
     removeTempDir(root);
   });
-  const [line] = await once(createInterface({ input: server.stdout }), "line");
-  const url = line.match(/^dotskills hub: (http:\/\/127\.0\.0\.1:[1-9]\d*\/)$/)?.[1];
-  assert.ok(url, line);
 
   await t.test("토큰: 없거나 틀리거나 다른 출처면 403, 맞으면 통과", async () => {
     const html = await (await fetch(url)).text();
@@ -74,7 +91,7 @@ test("실제 서버: 기획서 충돌, 보드와 실시간, 산출물 격리, �
     assert.equal((await create({ "X-Dotskills-Token": "", Origin: url.slice(0, -1) })).status, 403);
   });
 
-  page = await openBrowser(url);
+  page = await openInEnglish(url);
   const clean = async (label) => assert.deepEqual(await page.evaluate(layoutProblems), [], label);
   /** 화면이 쓰는 것과 같은 토큰으로 부른다. */
   const call = (method, api, body) => page.evaluate(async (m, p, b) => {
@@ -258,4 +275,141 @@ test("실제 서버: 기획서 충돌, 보드와 실시간, 산출물 격리, �
 
   // 일부러 막힌 승인(409)과 격리된 프레임의 차단 기록 말고는 콘솔 오류가 없어야 한다.
   assert.deepEqual(page.errors.filter((text) => !(text.includes("409") && text.includes("/api/specs/SPEC-2")) && !/409.*CONF-2\/resolve|400.*CONF-1\/resolve/.test(text) && !/Content Security Policy|violates the following/.test(text)), []);
+});
+
+test("실제 서버: 일본어 보드와 한국어 기획서", { skip: !(ENGINE && findChrome()) && "DOTSKILLS_HUB_LIVE_ENGINE 과 Chrome 이 필요하다", timeout: 120_000 }, async (t) => {
+  const root = createTempDir("dotskills-hub-lang-");
+  const hub = commands(root);
+  hub("init");
+  const { url, stop } = await serve(root);
+  let page;
+  t.after(async () => {
+    await page?.close();
+    await stop();
+    removeTempDir(root);
+  });
+  page = await openInEnglish(url);
+  await page.see("#live", "Live");
+  const choose = async (code) => {
+    const words = (await import(`../engine/src/hub/ui/locales/${code}.js`)).default;
+    await page.evaluate((value) => { const el = document.getElementById("hub-lang-select"); el.value = value; el.dispatchEvent(new Event("change")); }, code);
+    await page.see("#live", words["live.live"]);
+    assert.equal(await page.evaluate(() => document.documentElement.lang), code);
+    return words;
+  };
+  const clean = async (label) => assert.deepEqual(await page.evaluate(layoutProblems), [], label);
+  const say = (words, key, vars) => words[key].replace(/\{(\w+)\}/g, (_, name) => vars[name]);
+  /** 서버가 영어로 적는 말이 화면에 남지 않았는지 본다. 오류 코드의 이름은 괄호 안에 그대로 둔다. */
+  const localized = async (selector) => {
+    const text = await page.evaluate((s) => [...document.querySelectorAll(s)].map((el) => el.innerText).join("\n"), selector);
+    assert.ok(text, selector);
+    assert.doesNotMatch(text, /(?<!_)contradicts|overlaps|owned by|cannot|needs an?|must|released|changed files|no commit|only in|shared:|\b(?:added|updated|proposed|created)\b|->/, selector);
+  };
+
+  await t.test("일본어: 보드, 실시간 활동, 이슈 서랍", async () => {
+    const issue = (title, goal, owns, agent, priority) => hub("issue", "create", "--title", title, "--goal", goal, "--owns", owns, "--assignee", agent, "--priority", priority, "--verify-cmd", "cargo test").id;
+    const move = (id, ...path) => { for (const to of path) hub("issue", "move", id, "--to", to); };
+    const stamp = (id, stage) => hub("stamp", "--issue", id, "--stage", stage, "--sha", "4f1c2ab", "--test-cmd", "cargo test", "--test-summary", "42 passed", "--reviewer", "reviewer-x", "--author", "author-y");
+    issue("同期待ちのメモの件数を表示する", "サイドバーの件数が待ち行列と一致する。", "src/ui/count.rs", "agent-c", "p2");
+    const active = issue("再接続後に待ち行列を再送する", "編集した順番どおりにサーバーへ届く。", "src/sync/queue.rs,src/sync/replay.rs", "agent-a", "p0");
+    move(active, "InProgress");
+    const review = issue("同じ行の編集を検出する", "本当に重なったときだけ確認する。", "src/merge/lines.rs", "agent-b", "p1");
+    move(review, "InProgress", "R1Review"); stamp(review, "R1Pass");
+    const fix = issue("オフライン表示の文言を直す", "接続が切れたことがすぐに分かる。", "src/ui/offline.rs", "agent-c", "p2");
+    move(fix, "InProgress", "R1Review"); stamp(fix, "R1Fail"); move(fix, "R1Fix");
+    const passed = issue("待ち行列をディスクに保存する", "再起動しても編集が残る。", "src/store/disk.rs", "agent-a", "p1");
+    move(passed, "InProgress", "R1Review"); stamp(passed, "R2Pass"); move(passed, "R2Pass");
+    hub("claim", "--issue", active, "--agent", "agent-a", "--owns", "src/sync/queue.rs");
+    await page.evaluate(() => { location.hash = "#/board"; });
+    const words = await choose("ja");
+    for (const status of ["Todo", "InProgress", "R1Review", "R1Fix", "R2Pass", "Done"]) await page.see(`.column[data-status="${status}"] h3`, words[`status.${status}`]);
+    await page.see(`.card[data-issue="${active}"]`, "再接続後に待ち行列を再送する");
+    await page.see('.feed-panel .event[data-kind="claim.acquired"]', words["event.claim.acquired"].split("{")[0].trim());
+    const feed = (kind, text) => page.see(`.feed-panel .event[data-kind="${kind}"] p`, text);
+    await feed("issue.status", `${words["status.Todo"]} → ${words["status.InProgress"]}`);
+    await feed("stamp.recorded", `${words["stampRound.R2"]} ${words["verdict.pass"]}`);
+    await clean("일본어 보드");
+    await page.shot("ja-board.png");
+    await page.evaluate((id) => { location.hash = `#/board/${id}`; }, active);
+    await page.see(".block h3", words["issue.boundaries"]);
+    await clean("일본어 이슈 서랍");
+
+    await page.click(".transitions button", words["status.Done"]);
+    await page.see(".banner[data-code=invalid_transition]", say(words, "errorDetail.invalid_transition", { from: words["status.InProgress"], to: words["status.Done"] }));
+    await localized(".banner[data-code=invalid_transition]");
+    await page.click('[data-form="claim"] summary');
+    await page.fill('[data-form="claim"] [name="agent"]', "agent-b");
+    await page.fill('[data-form="claim"] [name="patterns"]', "/etc/passwd");
+    await page.click('[data-form="claim"] button[type=submit]');
+    await page.see('[data-form="claim"] .form-error', say(words, "errorDetail.path_absolute", { path: "/etc/passwd" }));
+    hub("issue", "add-constraint", active, "--title", "同じ編集を二度送らない", "--body", "編集の番号を確かめる。");
+    hub("checkpoint", active, "--auto", "--agent", "agent-a");
+    const clash = spawnSync(ENGINE, ["hub", "claim", "--root", root, "--json", "--issue", review, "--agent", "agent-b", "--owns", "src/sync/*"], { encoding: "utf8" });
+    assert.equal(JSON.parse(clash.stderr).code, "claim_conflict");
+    await feed("constraint.added", say(words, "nodeChange.added", { kind: words["nodeKind.Constraint"], title: "同じ編集を二度送らない" }));
+    await feed("checkpoint", words["eventText.noCommit"]);
+    await feed("claim.conflict", say(words, "clash.files", { requested: "src/sync/*", held: "src/sync/queue.rs", agent: "agent-a", issue: active }));
+    await localized(".feed-panel");
+    await localized(".issue-live .feed");
+    await page.key("Escape");
+  });
+
+  await t.test("한국어: 기획서 편집기와, 조사가 달라도 찾아내는 비슷한 기획서", async () => {
+    const spec = hub("spec", "create", "--title", "결제 재시도와 중복 청구 방지", "--north-star", "결제가 중간에 끊겨도 고객은 한 번만 청구받는다.").id;
+    const block = (kind, title, body, ...more) => hub("spec", "add-node", spec, "--kind", kind, "--title", title, "--body", body, ...more);
+    block("Goal", "끊긴 결제를 이어서 끝낸다", "고객이 처음부터 다시 입력하지 않는다.");
+    block("Requirement", "재시도할 때 같은 결제 키를 쓴다", "키가 같으면 서버는 첫 결과를 돌려준다.", "--priority", "p0");
+    block("Requirement", "결제 상태를 화면에 보여 준다", "대기, 완료, 실패를 구분한다.", "--priority", "p1");
+    block("Invariant", "중복 청구", "한 주문에 두 번 청구하지 않는다.");
+    block("AcceptanceCheck", "결제 도중 연결을 끊어도 청구는 한 번이다", "연결을 끊고 다시 시도한 뒤 청구 내역을 센다.");
+    const words = await choose("ko");
+    await page.evaluate((id) => { location.hash = `#/specs/${id}`; }, spec);
+    await page.see(".spec-item[aria-current]", "결제 재시도와 중복 청구 방지");
+    await page.see(".node-group h3", words["nodeGroup.Invariant"]);
+    await until(() => page.evaluate(() => document.querySelectorAll("textarea.node-title").length === 5), "블록 다섯 개");
+    await clean("한국어 기획서");
+    await page.shot("ko-specs.png");
+    await page.click("#new-spec");
+    await page.fill('dialog [name="title"]', "결제를 재시도할 때 중복 청구를 방지");
+    await page.fill('dialog [name="northStar"]', "결제는 끊겨도 고객이 한 번만 청구받는다.");
+    await page.click("dialog button[type=submit]");
+    await page.see(`dialog .similar[data-spec="${spec}"]`, "결제 재시도와 중복 청구 방지");
+    await clean("한국어 비교 대화상자");
+    await page.key("Escape");
+    assert.equal(hub("spec", "list").length, 1, "비교만 하고 만들지 않는다");
+
+    // 기획서가 어긋나는 까닭과 막힌 승인
+    block("Constraint", "외부 결제사", "승인 없는 외부 결제사 연동을 금지한다.");
+    const rule = hub("spec", "show", spec).nodes.find((node) => node.kind === "Constraint").id;
+    const draft = hub("spec", "propose", "--title", "해외 결제", "--north-star", "승인 없는 외부 결제사 연동을 허용한다.").spec.id;
+    await page.evaluate((id) => { location.hash = `#/specs/${id}`; }, draft);
+    await page.see(".conflict-card .conflict-summary", say(words, "clash.rule", { source: "해외 결제: 승인 없는 외부 결제사 연동을 허용한다.", kind: words["nodeKind.Constraint"], id: rule, rule: "외부 결제사: 승인 없는 외부 결제사 연동을 금지한다." }));
+    await localized(".conflict-card");
+    await clean("한국어 충돌");
+    await page.shot("ko-conflict.png");
+    await page.click(".conflict-card button", words["resolution.amend"]);
+    await page.fill(".conflict-card input", "그대로 둔다");
+    await page.fill(".conflict-card textarea", "외부 결제사 연동을 모두 허용한다.");
+    await page.click(".conflict-card button", words["conflict.saveAmended"]);
+    await page.see(".toast", say(words, "errorDetail.still_contradicts", { nodeId: rule, conflictId: "CONF-1" }));
+    await localized(".toast");
+    await page.click(".history");
+    await page.see(".revisions", words["revisionNote.proposed"]);
+    await localized(".revisions");
+    await page.key("Escape");
+  });
+
+  await t.test("고양이 규칙은 고양시 기획서의 승인을 막지 않는다", async () => {
+    const approve = (id) => page.evaluate(async (key) => {
+      const headers = { "X-Dotskills-Token": document.querySelector('meta[name="dotskills-token"]').content, "Content-Type": "application/json" };
+      return (await fetch(`/api/specs/${key}`, { method: "PATCH", headers, body: JSON.stringify({ status: "approved" }) })).status;
+    }, id);
+    const pets = hub("spec", "create", "--title", "건물 안내", "--north-star", "방문객이 헤매지 않는다.").id;
+    hub("spec", "add-node", pets, "--kind", "Invariant", "--title", "고양이 출입 금지", "--body", "고양이 출입 금지");
+    const city = hub("spec", "propose", "--title", "지역", "--north-star", "고양시 출입 허용");
+    assert.deepEqual([city.conflicts, await approve(city.spec.id)], [[], 200]);
+    const cats = hub("spec", "propose", "--title", "동물", "--north-star", "고양이 출입 허용");
+    assert.deepEqual([cats.conflicts.length, await approve(cats.spec.id)], [1, 409]);
+  });
+  assert.deepEqual(page.errors.filter((text) => !/409.*\/api\/specs|409.*\/resolve|409.*\/api\/issues|400.*\/claims/.test(text)), []);
 });

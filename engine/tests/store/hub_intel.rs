@@ -209,3 +209,35 @@ fn words_that_only_look_like_a_ban_or_permission_do_not_conflict() {
         assert_eq!(against(rule, wish), ProposeAction::Created, "{rule} / {wish}");
     }
 }
+
+/// 화면은 `message`·`summary` 를 읽지 않고 이 값들로 여덟 언어의 글을 만든다.
+#[test]
+fn conflicts_events_and_errors_carry_fields_a_screen_can_translate() {
+    let (_dir, mut store) = hub();
+    let (rule, result) = clash(&mut store);
+    let (id, found) = (result.spec.unwrap().id, result.conflicts[0].clone());
+    let text = found.clash.clone().expect("판정이 만든 충돌은 언제나 나뉜다");
+    assert_eq!((text.rule_id, text.rule_kind), (rule, NodeKind::Decision));
+    assert_eq!(text.to_string(), found.summary);
+
+    let error = approve(&mut store, id).unwrap_err().to_json();
+    assert_eq!((&error["specId"], &error["conflictIds"]), (&json!(id), &json!([found.id])));
+    let _ = store.resolve_conflict(found.id, Resolution::Supersede, "새 규칙", "t").unwrap();
+    for kind in ["conflict.detected", "conflict.resolved"] {
+        let event = store.events_since(0, 100).unwrap().into_iter().find(|event| event.kind == kind).unwrap();
+        assert_eq!((&event.payload["clash"], &event.payload["conflictId"]), (&json!(text), &json!(found.id)), "{kind}");
+    }
+
+    let issue = store.create_issue(&serde_json::from_value(json!({ "title": "t", "goal": "g" })).unwrap()).unwrap().id;
+    let skipped = store.transition_issue(issue, IssueStatus::Done, "t").unwrap_err().to_json();
+    assert_eq!((&skipped["from"], &skipped["to"]), (&json!("Todo"), &json!("Done")));
+    for to in [IssueStatus::InProgress, IssueStatus::R1Review] {
+        let _ = store.transition_issue(issue, to, "t").unwrap();
+    }
+    let unproven = store.transition_issue(issue, IssueStatus::R2Pass, "t").unwrap_err().to_json();
+    assert_eq!((&unproven["code"], &unproven["reason"], &unproven["issueId"]), (&json!("proof_required"), &json!("needs_r2_pass"), &json!(issue)));
+    let outside = store.claim(issue, "t", &["../x".into()], ClaimMode::Own).unwrap_err().to_json();
+    assert_eq!((&outside["reason"], &outside["path"]), (&json!("path_parent_folder"), &json!("../x")));
+    let blank = store.add_constraint(issue, " ", "b", "t").unwrap_err().to_json();
+    assert_eq!((&blank["code"], &blank["reason"], &blank["field"]), (&json!("invalid_input"), &json!("empty_field"), &json!("title")));
+}

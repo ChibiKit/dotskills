@@ -1,150 +1,15 @@
-//! 허브의 값, 상태 전이, 소유권 경로, 오류. 데이터베이스에 접근하지 않는다.
+//! 허브의 값, 상태 전이, 소유권 경로. 데이터베이스에 접근하지 않는다.
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::fmt;
 use std::str::FromStr;
 
-pub type HubResult<T> = Result<T, HubError>;
+pub use super::clash::RuleClash;
+pub use super::error::{HubError, HubResult, InputProblem, MissingProof, PathProblem};
 
-#[must_use]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HubError {
-    InvalidTransition { from: IssueStatus, to: IssueStatus },
-    ProofRequired { issue_id: IssueId, to: IssueStatus, reason: &'static str },
-    ClaimConflict(Box<ClaimConflict>),
-    /// 처음과 끝이 같은 이슈인 경로.
-    CycleDetected { path: Vec<IssueId> },
-    ImmutableNode { id: NodeId },
-    OpenRuleConflict { spec_id: SpecId, conflict_ids: Vec<ConflictId> },
-    /// 이미 닫힌 충돌은 판단을 덮어쓰지 않는다.
-    AlreadyResolved { id: ConflictId },
-    /// 고쳐 쓴 글도 같은 규칙과 어긋난다.
-    StillContradicts { id: ConflictId, rule: NodeId },
-    /// 읽은 뒤에 이슈의 지시가 바뀌었다. `current` 는 지금의 `brief_hash`.
-    StaleBrief { current: String },
-    /// 엄격한 예산이 꼭 남겨야 하는 내용보다 작다.
-    BudgetTooSmall { minimum_tokens: usize, brief_hash: String },
-    /// 옮겨 온 내용이 원본과 다르다. `report` 는 개수와 다른 항목.
-    VerifyFailed { report: Value },
-    InvalidPath { path: String, reason: &'static str },
-    NotFound { entity: &'static str, id: String },
-    InvalidInput { message: String },
-    Io { message: String },
-    /// 다른 쓰기가 잠금을 놓지 않았다. 다시 시도하면 된다.
-    Busy { message: String },
-    Db { message: String },
-}
-
-impl HubError {
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::InvalidTransition { .. } => "invalid_transition",
-            Self::ProofRequired { .. } => "proof_required",
-            Self::ClaimConflict(_) => "claim_conflict",
-            Self::CycleDetected { .. } => "cycle_detected",
-            Self::ImmutableNode { .. } => "immutable_node",
-            Self::OpenRuleConflict { .. } => "open_rule_conflict",
-            Self::AlreadyResolved { .. } => "already_resolved",
-            Self::StillContradicts { .. } => "still_contradicts",
-            Self::StaleBrief { .. } => "STALE_BRIEF",
-            Self::BudgetTooSmall { .. } => "budget_too_small",
-            Self::VerifyFailed { .. } => "verify_failed",
-            Self::InvalidPath { .. } => "invalid_path",
-            Self::NotFound { .. } => "not_found",
-            Self::InvalidInput { .. } => "invalid_input",
-            Self::Io { .. } => "io_error",
-            Self::Busy { .. } => "busy",
-            Self::Db { .. } => "db_error",
-        }
-    }
-
-    pub fn invalid(message: impl Into<String>) -> Self {
-        Self::InvalidInput { message: message.into() }
-    }
-
-    pub fn not_found(entity: &'static str, id: impl fmt::Display) -> Self {
-        Self::NotFound { entity, id: id.to_string() }
-    }
-
-    /// API 와 `--json` 출력이 함께 쓰는 `error` 값.
-    pub fn to_json(&self) -> Value {
-        let mut value = json!({ "code": self.code(), "message": self.to_string() });
-        if let Self::ClaimConflict(conflict) = self {
-            value["conflict"] = json!(conflict);
-        }
-        if let Self::CycleDetected { path } = self {
-            value["cycle"] = json!(path);
-        }
-        if let Self::OpenRuleConflict { conflict_ids, .. } = self {
-            value["conflictIds"] = json!(conflict_ids);
-        }
-        if let Self::StaleBrief { current: brief_hash } | Self::BudgetTooSmall { brief_hash, .. } = self {
-            value["brief_hash"] = json!(brief_hash);
-        }
-        if let Self::BudgetTooSmall { minimum_tokens, .. } = self {
-            value["minimum_tokens"] = json!(minimum_tokens);
-        }
-        if let Self::VerifyFailed { report } = self {
-            value["report"] = report.clone();
-        }
-        value
-    }
-}
-
-fn join<T: fmt::Display>(items: &[T], separator: &str) -> String {
+pub(super) fn join<T: fmt::Display>(items: &[T], separator: &str) -> String {
     items.iter().map(ToString::to_string).collect::<Vec<_>>().join(separator)
-}
-
-impl fmt::Display for HubError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidTransition { from, to } => write!(f, "cannot move an issue from {from} to {to}"),
-            Self::ProofRequired { issue_id, to, reason } => write!(f, "{issue_id} cannot move to {to}: {reason}"),
-            Self::ClaimConflict(c) => write!(
-                f,
-                "{} overlaps {} owned by {} for {}",
-                c.requested_pattern, c.conflicting_pattern, c.conflicting_agent, c.conflicting_issue_id
-            ),
-            Self::CycleDetected { path } => write!(f, "dependency cycle: {}", join(path, " -> ")),
-            Self::ImmutableNode { id } => write!(f, "{id} is immutable"),
-            Self::OpenRuleConflict { spec_id, conflict_ids } => {
-                write!(f, "{spec_id} cannot be approved until these conflicts are resolved: {}", join(conflict_ids, ", "))
-            }
-            Self::AlreadyResolved { id } => write!(f, "{id} is already resolved"),
-            Self::StillContradicts { id, rule } => {
-                write!(f, "the amended text still contradicts {rule}, so {id} stays open and nothing was saved")
-            }
-            Self::StaleBrief { .. } => f.write_str("the brief changed; read it again before continuing"),
-            Self::BudgetTooSmall { minimum_tokens, .. } => {
-                write!(f, "the goal, rules and latest checkpoint need a budget of at least {minimum_tokens} tokens")
-            }
-            Self::VerifyFailed { .. } => f.write_str("imported content differs from the export; nothing was saved"),
-            Self::InvalidPath { path, reason } => write!(f, "invalid path {path:?}: {reason}"),
-            Self::NotFound { entity, id } => write!(f, "{entity} {id} not found"),
-            Self::InvalidInput { message } | Self::Io { message } | Self::Busy { message } | Self::Db { message } => {
-                f.write_str(message)
-            }
-        }
-    }
-}
-
-impl std::error::Error for HubError {}
-
-impl From<rusqlite::Error> for HubError {
-    fn from(e: rusqlite::Error) -> Self {
-        let message = e.to_string();
-        match e.sqlite_error_code() {
-            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => Self::Busy { message },
-            Some(_) | None => Self::Db { message },
-        }
-    }
-}
-
-impl From<std::io::Error> for HubError {
-    fn from(e: std::io::Error) -> Self {
-        Self::Io { message: e.to_string() }
-    }
 }
 
 /// `HUB-12` 꼴의 ID. 번호만 들고 있어 잘못된 ID 는 값으로 존재할 수 없다.
@@ -374,25 +239,20 @@ impl IssueStatus {
 
 impl Transition {
     pub fn authorize(self, issue_id: IssueId, stamps: &[Stamp]) -> HubResult<AuthorizedTransition> {
-        let (proven, reason) = match self.to {
-            IssueStatus::R2Pass => (
-                stamps.iter().any(Stamp::proves_r2),
-                "needs an R2Pass stamp with verdict pass, commit_sha, test_cmd and a reviewer_model other than author_model",
-            ),
-            IssueStatus::Done => (
-                stamps.iter().any(|s| s.proves_r2() || s.proves_done()),
-                "needs a valid R2Pass stamp, or a DoneProof stamp with verdict pass, commit_sha and test_cmd",
-            ),
+        let missing = match self.to {
+            IssueStatus::R2Pass => (!stamps.iter().any(Stamp::proves_r2)).then_some(MissingProof::R2Pass),
+            IssueStatus::Done => {
+                (!stamps.iter().any(|s| s.proves_r2() || s.proves_done())).then_some(MissingProof::Done)
+            }
             IssueStatus::Todo
             | IssueStatus::InProgress
             | IssueStatus::R1Review
             | IssueStatus::R1Fix
-            | IssueStatus::Canceled => (true, ""),
+            | IssueStatus::Canceled => None,
         };
-        if proven {
-            Ok(AuthorizedTransition(self))
-        } else {
-            Err(HubError::ProofRequired { issue_id, to: self.to, reason })
+        match missing {
+            None => Ok(AuthorizedTransition(self)),
+            Some(missing) => Err(HubError::ProofRequired { issue_id, to: self.to, missing }),
         }
     }
 }
@@ -442,35 +302,35 @@ impl fmt::Display for PathPattern {
 impl FromStr for PathPattern {
     type Err = HubError;
     fn from_str(text: &str) -> HubResult<Self> {
-        let fail = |reason| Err(HubError::InvalidPath { path: text.to_owned(), reason });
+        let fail = |problem| Err(HubError::InvalidPath { path: text.to_owned(), problem });
         let slashed = text.trim().replace('\\', "/");
         let bytes = slashed.as_bytes();
         if slashed.chars().any(char::is_control) {
-            return fail("control characters are not allowed");
+            return fail(PathProblem::ControlCharacter);
         }
         let drive =
             bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes.get(2) != Some(&b':');
         if slashed.starts_with('/') || drive {
-            return fail("must be relative to the repository root");
+            return fail(PathProblem::Absolute);
         }
         let (path, symbol) = split_symbol(&slashed);
         let mut parts = Vec::new();
         for part in path.split('/') {
             match part {
                 "" | "." => {}
-                ".." => return fail("'..' is not allowed"),
+                ".." => return fail(PathProblem::ParentFolder),
                 part if part.matches('{').count() != part.matches('}').count() => {
-                    return fail("braces must open and close within one path segment")
+                    return fail(PathProblem::SplitBraces)
                 }
                 part => parts.push(part),
             }
         }
         if parts.is_empty() {
-            return fail("is empty; use '**' for the whole repository");
+            return fail(PathProblem::Empty);
         }
         let path = parts.join("/");
         match symbol {
-            Some("") => fail("symbol is empty"),
+            Some("") => fail(PathProblem::EmptySymbol),
             Some(symbol) => Ok(Self(format!("{path}::{symbol}"))),
             None => Ok(Self(path)),
         }
@@ -694,6 +554,8 @@ model! {
         target_node_id: Option<NodeId>,
         kind: ConflictKind,
         summary: String,
+        /// `summary` 를 나눈 것. 손으로 쓴 글이면 없다.
+        clash: Option<RuleClash>,
         score: f64,
         status: ConflictStatus,
         /// 아직 풀지 않았으면 빈 글자로 나간다.

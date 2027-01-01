@@ -3,14 +3,16 @@ use super::types::{HubError, HubResult};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior};
 use std::time::{Duration, Instant};
 
-pub const SCHEMA_VERSION: &str = "1";
+pub const SCHEMA_VERSION: &str = "2";
+/// `hub_fts_trigram` 이 없던 v2.0.0 의 판. 열 때 지금 판으로 올린다.
+const BEFORE_TRIGRAM: &str = "1";
 const BUSY: Duration = Duration::from_millis(15_000);
 
 pub const DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS hub_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
-); -- schema_version = '1'
+); -- schema_version
 
 -- Structured Spec containers (Human Notion-like page, backed by typed nodes — NO markdown sprawl!)
 CREATE TABLE IF NOT EXISTS specs (
@@ -137,6 +139,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS hub_fts USING fts5(
   body,
   tokenize='unicode61'
 );
+-- The same rows cut into three-character pieces, because Chinese, Japanese and Korean compounds have no spaces
+CREATE VIRTUAL TABLE IF NOT EXISTS hub_fts_trigram USING fts5(
+  entity_type UNINDEXED,
+  entity_id UNINDEXED,
+  spec_id UNINDEXED,
+  kind UNINDEXED,
+  title,
+  body,
+  tokenize='trigram'
+);
 CREATE TABLE IF NOT EXISTS spec_conflicts (
   id TEXT PRIMARY KEY,              -- e.g. 'CONF-1'
   source_spec_id TEXT NOT NULL REFERENCES specs(id) ON DELETE CASCADE,
@@ -173,26 +185,67 @@ END;
 CREATE TRIGGER IF NOT EXISTS nodes_fts_delete AFTER DELETE ON nodes BEGIN
   DELETE FROM hub_fts WHERE entity_type='node' AND entity_id=old.id;
 END;
+
+CREATE TRIGGER IF NOT EXISTS specs_trigram_insert AFTER INSERT ON specs BEGIN
+  INSERT INTO hub_fts_trigram VALUES('spec',new.id,new.id,'',new.title,new.north_star);
+END;
+CREATE TRIGGER IF NOT EXISTS specs_trigram_update AFTER UPDATE OF title,north_star ON specs BEGIN
+  DELETE FROM hub_fts_trigram WHERE entity_type='spec' AND entity_id=old.id;
+  INSERT INTO hub_fts_trigram VALUES('spec',new.id,new.id,'',new.title,new.north_star);
+END;
+CREATE TRIGGER IF NOT EXISTS specs_trigram_delete AFTER DELETE ON specs BEGIN
+  DELETE FROM hub_fts_trigram WHERE entity_type='spec' AND entity_id=old.id;
+END;
+CREATE TRIGGER IF NOT EXISTS nodes_trigram_insert AFTER INSERT ON nodes BEGIN
+  INSERT INTO hub_fts_trigram SELECT 'node',new.id,new.spec_id,new.kind,new.title,new.body WHERE new.superseded=0;
+END;
+CREATE TRIGGER IF NOT EXISTS nodes_trigram_update AFTER UPDATE OF title,body,superseded ON nodes BEGIN
+  DELETE FROM hub_fts_trigram WHERE entity_type='node' AND entity_id=old.id;
+  INSERT INTO hub_fts_trigram SELECT 'node',new.id,new.spec_id,new.kind,new.title,new.body WHERE new.superseded=0;
+END;
+CREATE TRIGGER IF NOT EXISTS nodes_trigram_delete AFTER DELETE ON nodes BEGIN
+  DELETE FROM hub_fts_trigram WHERE entity_type='node' AND entity_id=old.id;
+END;
 "#;
 
-/// 연결마다 필요한 설정을 켜고, 처음 여는 파일이면 표를 만든다.
+/// 이미 있던 명세와 살아 있는 노드를 새 색인에 채운다. 원본 표는 읽기만 한다.
+const BACKFILL_TRIGRAM: &str = "
+DELETE FROM hub_fts_trigram;
+INSERT INTO hub_fts_trigram SELECT 'spec',id,id,'',title,north_star FROM specs;
+INSERT INTO hub_fts_trigram SELECT 'node',id,spec_id,kind,title,body FROM nodes WHERE superseded=0;
+";
+
+/// 연결마다 필요한 설정을 켜고, 처음 여는 파일이면 표를 만들고 옛 판이면 올린다. 모르는 판은 거절한다.
 pub fn initialize(conn: &mut Connection) -> HubResult<()> {
     conn.busy_timeout(BUSY)?;
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     enable_wal(conn)?;
-    if version(conn)?.is_none() {
-        // 표와 버전을 한 트랜잭션에 넣어, 버전이 보이면 표도 모두 있다.
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch(DDL)?;
-        tx.execute("INSERT OR IGNORE INTO hub_meta(key,value) VALUES('schema_version',?1)", [SCHEMA_VERSION])?;
-        tx.commit()?;
+    if version(conn)?.as_deref() != Some(SCHEMA_VERSION) {
+        upgrade(conn)?;
     }
-    match version(conn)? {
-        Some(found) if found == SCHEMA_VERSION => add_superseded_by(conn),
-        found => Err(HubError::Db {
-            message: format!("unsupported hub schema_version {found:?}, expected {SCHEMA_VERSION}"),
-        }),
+    add_superseded_by(conn)
+}
+
+/// 표·채우기·버전을 한 트랜잭션에 넣어, 버전이 보이면 색인까지 모두 있다. 중간에 멈추면 옛 판 그대로 남는다.
+fn upgrade(conn: &mut Connection) -> HubResult<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // 잠금을 기다리는 사이 다른 프로세스가 먼저 올렸을 수 있어 안에서 다시 읽는다.
+    match version(&tx)?.as_deref() {
+        Some(SCHEMA_VERSION) => return Ok(()),
+        None => tx.execute_batch(DDL)?,
+        Some(BEFORE_TRIGRAM) => {
+            tx.execute_batch(DDL)?;
+            tx.execute_batch(BACKFILL_TRIGRAM)?;
+        }
+        Some(found) => {
+            return Err(HubError::Db {
+                message: format!("unsupported hub schema_version {found:?}, expected {SCHEMA_VERSION}"),
+            })
+        }
     }
+    let sql = "INSERT INTO hub_meta(key,value) VALUES('schema_version',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value";
+    tx.execute(sql, [SCHEMA_VERSION])?;
+    Ok(tx.commit()?)
 }
 
 /// 이 열이 없던 파일에 열을 더하고, 이미 대체된 규칙은 충돌 기록에서 값을 채운다.
