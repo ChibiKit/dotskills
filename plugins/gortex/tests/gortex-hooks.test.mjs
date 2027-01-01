@@ -138,6 +138,9 @@ test("SessionStart: 디스크 opt-out 이 있으면 환경변수가 없어도 --
   const ctx = makeTempRepo();
   try {
     fs.writeFileSync(path.join(ctx.home, ".gortex", "config.yaml"), "repos: []\n");
+    // 빈 .git 은 등록 대상이 아니다. git 이 인정하는 모양이어야 끄기 설정만으로 결과가 갈린다.
+    for (const name of ["objects", "refs"]) fs.mkdirSync(path.join(ctx.repo, ".git", name));
+    fs.writeFileSync(path.join(ctx.repo, ".git", "HEAD"), "ref: refs/heads/main\n");
     const dotHome = path.join(ctx.root, "dot");
     const trackCalls = (files, { dir = dotHome, env = { DOTSKILLS_HOME: dotHome } } = {}) => {
       fs.rmSync(dir, { recursive: true, force: true });

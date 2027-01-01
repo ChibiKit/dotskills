@@ -166,6 +166,7 @@ if (isMain && process.env.DOTSKILLS_SKIP_HOOKS !== "1") {
   try {
     raw = await new Promise(resolve => {
       let buf = "";
+      process.stdin.setEncoding("utf8");   // 청크 경계에 걸린 한글 경로가 깨지지 않게 한다
       process.stdin.on("data", chunk => { buf += chunk; });
       process.stdin.on("end", () => resolve(buf));
       process.stdin.on("error", () => resolve(""));

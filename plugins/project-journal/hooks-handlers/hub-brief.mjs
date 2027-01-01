@@ -21,6 +21,19 @@ function budgetFlags(input, env) {
   return [...(window ? ["--context-window", String(window)] : []), ...(ratio > 0 && ratio <= 1 ? ["--budget-ratio", String(ratio)] : [])];
 }
 
+/**
+ * 허브를 찾을 폴더. 저널은 가까운 package.json 에서 갈리지만 허브는 작업 트리에 하나라, 하위 패키지에서도 위의 허브를 본다.
+ * 가장 가까운 허브를 쓰고 같은 Git 작업 트리를 벗어나지 않는다. 허브가 없거나 Git 밖이면 저널의 루트다.
+ */
+export function findHubRoot(cwd, journalRoot) {
+  let found = null;
+  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
+    if (!found && fs.existsSync(path.join(dir, ".dotskills", "hub.sqlite"))) found = dir;
+    if (fs.existsSync(path.join(dir, ".git"))) return found ?? journalRoot;
+    if (path.dirname(dir) === dir) return journalRoot;
+  }
+}
+
 /** 이슈는 적지 않는다. 엔진이 에이전트(없으면 진행 중인 일)로 고른다. 실패하면 null. */
 function callHub(root, input, env, run, command, flags, timeout) {
   if (env.DOTSKILLS_SKIP_HOOKS === "1") return null;
@@ -34,14 +47,15 @@ function callHub(root, input, env, run, command, flags, timeout) {
     const args = ["hub", command, "--db", db, ...flags];
     if (agent) args.push("--agent", agent);
     const result = run(bin, args, { encoding: "utf8", windowsHide: true, timeout, maxBuffer: positive(env.DOTSKILLS_HUB_MAX_BUFFER) ?? MAX_BUFFER });
-    return result.status === 0 ? result.stdout : null;
+    // 버퍼를 넘기면 자식이 먼저 끝났는지에 따라 status 가 0 이기도 하다. 오류가 있으면 언제나 실패로 본다.
+    return !result.error && result.status === 0 ? result.stdout : null;
   } catch { return null; }
 }
 
 /** 권위 있는 지시와 가장 최근 체크포인트. */
 export function hubBrief(root, input, env = process.env, run = spawnSync) {
   const text = callHub(root, input, env, run, "brief", ["--format", "compact", ...budgetFlags(input, env)],
-    positive(env.DOTSKILLS_HUB_BRIEF_TIMEOUT_MS) ?? 1800);
+    positive(env.DOTSKILLS_HUB_BRIEF_TIMEOUT_MS) ?? 1800)?.replaceAll("\r\n", "\n");
   if (!text?.startsWith("[HUB-OVER-SUMMARY] Hub structured task overrides compacted summary on any conflict\n")) return null;
   return /^brief_hash: [a-f0-9]{64}$/m.test(text) ? text.trimEnd() : null;
 }

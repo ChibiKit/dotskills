@@ -1,6 +1,6 @@
 //! 같은 입력을 엔진과 JS 훅에 넣고 답을 글자까지 견준다. 결정 기억의 규칙을 두 언어로 적어 두었으므로 한쪽만 고치면 여기서 드러난다.
 
-use crate::hook_common::{edit, file_url, node, slash, Sandbox};
+use crate::hook_common::{edit, file_url, node, repo, slash, Sandbox};
 use serde_json::{json, Value};
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -152,6 +152,58 @@ fn shell_commands_agree() {
     // 걸리지 않는 답만 견주고 있지 않은지 본다.
     assert!(found.iter().filter(|out| **out != json!({})).count() > 60);
     assert!(found.iter().filter(|out| out.pointer("/hookSpecificOutput/permissionDecision").is_some()).count() > 30);
+}
+
+/// 환경변수 값을 찍는 명령의 목록은 `tests/env-dump-guard.test.mjs` 하나다. 한 줄에 `["도구", 명령]` 하나를 적는다.
+#[test]
+fn env_dumps_are_denied_alike() {
+    let file = fs::read_to_string(repo("tests/env-dump-guard.test.mjs")).unwrap();
+    let list = |name: &str| -> Vec<Value> {
+        let lines = file.lines().skip_while(|line| *line != format!("const {name} = [")).skip(1).take_while(|line| *line != "];");
+        lines.map(|line| serde_json::from_str(line.trim().trim_end_matches(',')).unwrap_or_else(|e| panic!("{line}: {e}"))).collect()
+    };
+    let home = Sandbox::new(json!([]));
+    for (name, denied) in [("BLOCKED", true), ("ALLOWED", false)] {
+        let commands = list(name);
+        assert!(commands.len() > 50, "{name} 목록을 읽지 못했다");
+        let call = |(at, pair): (usize, &Value)| {
+            ("claude", "PreToolUse", json!({"session_id": format!("{name}{at}"), "cwd": slash(&home.work), "tool_name": pair[0], "tool_input": {"command": pair[1]}}))
+        };
+        let answers = compare(&home, &commands.iter().enumerate().map(call).collect::<Vec<_>>());
+        for (answer, command) in answers.iter().zip(&commands) {
+            assert_eq!(answer.pointer("/hookSpecificOutput/permissionDecision").is_some(), denied, "{command}");
+        }
+    }
+    let hosts = [
+        ("codex", json!({"session_id": "h", "tool_name": "exec_command", "tool_input": {"cmd": "env"}})),
+        ("antigravity", json!({"conversationId": "h", "toolCall": {"name": "run_command", "args": {"CommandLine": "gci env:"}}})),
+        ("opencode", json!({"sessionID": "h", "tool": "bash", "input": {"command": "echo $GH_TOKEN"}})),
+        ("grok", json!({"sessionId": "h", "toolName": "run_terminal_command", "toolInput": {"command": "printenv"}})),
+    ];
+    // 한 줄 코드도 호스트마다 막고, 이름만 보는 것은 지나간다.
+    for (command, denied) in [
+        (r#"node -e "console.log(process.env)""#, true),
+        (r#"python -c "import os; print(os.environ)""#, true),
+        (r#"node -e "console.log(Object.keys(process.env))""#, false),
+        (r#"python -c "import os; print(list(os.environ))""#, false),
+    ] {
+        let calls = [
+            ("claude", json!({"session_id": "i", "tool_name": "Bash", "tool_input": {"command": command}})),
+            ("codex", json!({"session_id": "i", "tool_name": "exec_command", "tool_input": {"cmd": command}})),
+            ("antigravity", json!({"conversationId": "i", "toolCall": {"name": "run_command", "args": {"CommandLine": command}}})),
+            ("opencode", json!({"sessionID": "i", "tool": "bash", "input": {"command": command}})),
+            ("grok", json!({"sessionId": "i", "toolName": "run_terminal_command", "toolInput": {"command": command}})),
+        ];
+        for (answer, (host, _)) in compare(&home, &calls.clone().map(|(host, input)| (host, "PreToolUse", input))).iter().zip(&calls) {
+            assert_eq!(answer.to_string().contains("Test-Path Env:<NAME>"), denied, "{host} {command}: {answer}");
+        }
+    }
+    for (host, answer) in hosts.iter().map(|(host, _)| *host).zip(compare(&home, &hosts.clone().map(|(host, input)| (host, "PreToolUse", input)))) {
+        assert!(answer.to_string().contains("Test-Path Env:<NAME>"), "{host}: {answer}");
+    }
+    // 결정을 보지 않는 작업자도 막는다.
+    let (out, path) = home.run_with("claude", "PreToolUse", &json!({"tool_name": "Bash", "tool_input": {"command": "env"}}), &[("DUALTRACK_CODEX", "1")]);
+    assert!(path == "native" && out.pointer("/hookSpecificOutput/permissionDecision").is_some(), "{path} {out}");
 }
 
 #[test]

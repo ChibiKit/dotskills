@@ -402,6 +402,7 @@ export async function jevChoiceAsync(instructions, options, state) {
 function readChoice({ failed, status, json: j, text }, options) {
   if (failed) return { error: failed };
   if (status === 3 || j?.degraded) return { unavailable: true, error: NO_KEY };
+  if (j?.formatError) return { error: `jev 답 형식이 맞지 않는다: ${j.error}` };
   if (status !== 0 || !j || !j.ok) return { error: `jev exit ${status}: ${(j && j.error) || text.trim().slice(0, 300)}` };
   const a = j.answers && j.answers.q;
   if (!a || typeof a.choice !== "string" || typeof a.confidence !== "number" || !(a.choice in options)) {

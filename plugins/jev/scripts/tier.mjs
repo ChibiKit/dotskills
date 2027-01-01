@@ -1,6 +1,7 @@
 /** tier — 명세의 선언·변경 경로·모델 답 순서로 작업 등급을 정한다. */
 import { confidenceSource, hasKey, noKeyMessage, redactKeys, validConfidence } from "./backend.mjs";
 import { askDecisions } from "./decisions.mjs";
+import { cleanupWarnings } from "./fallback.mjs";
 import { ask } from "./providers.mjs";
 import { conservativeTier, criticalByPath, criticalEvidence, declaredTier, deterministicTier } from "./tier-rules.mjs";
 import { TIER_DEFAULT, TIER_MIN_CONF, tierMinConfidence, TIERS } from "./tiers.mjs";
@@ -100,7 +101,7 @@ export async function tier(spec, callOpts = {}) {
 
   const first = await ask({ ...requestOpts, state: spec, questions }, { strict });
   if (first.degraded && degrade) {
-    return { ...defaults, ...deterministicTier(spec, { files, reason: first.fallback_reason, error: first.error, attempts: first.attempts }) };
+    return { ...defaults, ...deterministicTier(spec, { files, reason: first.fallback_reason, error: first.error, attempts: first.attempts }), ...cleanupWarnings(first) };
   }
   const { answer: original, error, formatError } = tierAnswer(first);
   const fb = first.fallback ? { fallback: first.fallback, notice: first.notice } : {};
@@ -110,10 +111,10 @@ export async function tier(spec, callOpts = {}) {
 
   let selected = first;
   let answer = original;
-  let reAsk = {};
+  let reAsk = {}, second;
   if (hasExtra && original.confidence < 0.5) {
     const reAskOpts = { ...requestOpts, state: `${spec}\n\n${extra}`, questions, retries: 0 };
-    const second = first.backend === "decisions"
+    second = first.backend === "decisions"
       ? await askDecisions(reAskOpts)
       : await ask(reAskOpts, { allowCreditFallback: false, strict });
     const { answer: candidate, error: reAskError } = tierAnswer(second);
@@ -139,7 +140,6 @@ export async function tier(spec, callOpts = {}) {
   const floor = calibrated ? answer.choice : maxTier(original.choice, answer.choice);
   const safe = calibrated ? null : conservativeTier(floor, { confidence: answer.confidence, threshold, evidence: criticalEvidence(spec, files) });
   const raised = safe?.raised ?? (floor !== answer.choice ? "first-answer" : null);
-  const cleanupWarning = first.cleanupWarning ?? selected.cleanupWarning;
   const limited = calibrated && !useDefault && hasFiles && answer.choice === "critical";
   const criticalThreshold = optionMode ? TIER_MIN_CONF : threshold;
   const capped = calibrated && !useDefault && !hasFiles && answer.choice === "critical" && answer.confidence < criticalThreshold;
@@ -155,7 +155,7 @@ export async function tier(spec, callOpts = {}) {
     ...(raised ? { raised } : {}),
     ...(selected.cli ? { cli: selected.cli } : {}),
     ...(selected.cached ? { cached: true } : {}),
-    ...(cleanupWarning ? { cleanupWarning } : {}),
+    ...cleanupWarnings(first, second),
     probabilities: tierProbabilities(answer.probabilities),
     size: Number.isInteger(score) && score >= 0 && score <= 3 ? score : null,
     usage: selected.usage,

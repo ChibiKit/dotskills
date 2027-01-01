@@ -6,7 +6,8 @@
 - 공개 인터페이스: `on-session-start.mjs` 와 `on-pretool.mjs` 가 표준 입력 JSON 을 받아 호스트별 포맷으로 응답하며, `gortex-env.mjs` 가 바이너리·저장소·줄 수 확인을 공유한다.
 - 의존: 세션 시작 훅은 `scripts/watchdog.mjs`에서 쿨다운과 기동 설정을 읽고 점검을 별도 프로세스로 실행한다. 로컬 `gortex` 바이너리와 `GORTEX_CONFIG` 또는 Gortex 홈의 `config.yaml`을 사용한다.
 - 금지: 빌드·테스트·문서(`.md`/`.json`/`.toml`)·줄 범위 지정 읽기를 막지 않는다. 훅에서 네트워크/색인을 기다리지 않는다.
-- 파일: `gortex-env.mjs`, `on-pretool.mjs`, `on-session-start.mjs`
+- 등록 판정: `trackingState` 는 등록됨·미등록·알 수 없음을 가른다. 설정을 읽지 못하면 미등록으로 보지 않고, 새 등록은 `isGitRepository` 가 인정한 폴더에만 요청한다. 설정의 `repos` 는 `yaml-lite.mjs` 가 읽는다.
+- 파일: `gortex-env.mjs`, `on-pretool.mjs`, `on-session-start.mjs`, `yaml-lite.mjs`
 
 ### `scripts` — 데몬 감시와 복구
 
@@ -24,4 +25,4 @@
 - 공개 인터페이스: `node --test`로 훅과 데몬 복구를 검증한다.
 - 의존: `hooks-handlers`, `scripts`.
 - 금지: 실제 사용자 홈이나 데몬을 건드리지 않는다.
-- 파일: `gortex-hooks.test.mjs`, `watchdog.test.mjs`
+- 파일: `gortex-hooks.test.mjs`, `tracking.test.mjs`, `watchdog.test.mjs`

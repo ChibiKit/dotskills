@@ -1,4 +1,5 @@
 /** providers — 판단 질문의 입구 ask(). 백엔드 선택·크레딧·Decisions 는 옆 파일에 있고, 여기서 다시 내보낸다. */
+import { checkJevAnswers } from "./answer-check.mjs";
 import { backend, CALIBRATED_BACKENDS, confidenceSource, forcedBackend, jevEndpoint, jevModel, mask, noKeyMessage, redactKeys } from "./backend.mjs";
 import { clearCreditState, CREDIT_NOTICE, creditFallbackEnabled, isCreditFailure, recordCreditState } from "./credit.mjs";
 import { askDecisions } from "./decisions.mjs";
@@ -73,7 +74,10 @@ async function askJev({ state, questions, model = jevModel(), timeoutMs = 30000,
       if (res.ok) {
         const data = JSON.parse(text);
         if (!data || typeof data !== "object" || Array.isArray(data)) return { ok: false, status: res.status, error: "응답이 객체가 아니다(답 형식 오류)", formatError: true, ms: Date.now() - t0 };
-        return { ok: true, answers: data.answers, usage: data.usage, model: data.model, ms: Date.now() - t0 };
+        const { answers, missing } = checkJevAnswers(questions, data.answers);
+        const out = { answers, usage: data.usage, model: data.model, ms: Date.now() - t0 };
+        if (missing.length) return { ok: false, status: res.status, ...out, missing, error: `Jev 답이 없거나 질문과 맞지 않는다(답 형식 오류): ${missing.join(", ")}`, formatError: true };
+        return { ok: true, ...out };
       }
       // 대체할 수 있을 때만 크레딧 실패를 재시도 없이 바로 넘긴다. 대체가 없으면 지금까지와 같다.
       if (creditShortCircuit && isCreditFailure(res.status, text)) {
