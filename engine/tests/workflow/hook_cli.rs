@@ -233,10 +233,11 @@ fn parallel_calls_deny_once_and_are_never_busy() {
 #[test]
 fn a_long_hub_brief_keeps_its_goal_next_to_the_decisions() {
     let home = home();
+    let owns: Vec<String> = (0..11).map(|at| format!("src/module-{at}/**")).collect();
     let brief = format!(
         "[HUB-OVER-SUMMARY] [GROUND-TRUTH]\nbrief_hash: {}\n{}",
         "b".repeat(64),
-        json!({"issue": {"id": "HUB-1", "goal": format!("{}GOAL_END", "목표".repeat(4_700))}, "nodes": [{"id": "N-1", "kind": "Constraint", "title": "규칙", "body": "RULE_ONE", "immutable": true}]}),
+        json!({"issue": {"id": "HUB-1", "goal": format!("{}GOAL_END", "목표".repeat(4_700)), "owns": owns}, "nodes": [{"id": "N-1", "kind": "Constraint", "title": "규칙", "body": "RULE_ONE", "immutable": true}]}),
     );
     let skills = home.dot.join("skills");
     for dir in [skills.join("project-journal"), skills.join("plugins/cache/dotskills/project-journal/1.0.0")] {
@@ -247,15 +248,16 @@ fn a_long_hub_brief_keeps_its_goal_next_to_the_decisions() {
         fs::write(dir.join("brief.mjs"), format!("process.stdout.write(JSON.stringify({answer}));")).unwrap();
     }
     fs::write(skills.join("config.toml"), "[plugins.\"project-journal@dotskills\"]\nenabled = true\n").unwrap();
-    for host in ["claude", "codex"] {
-        let input = json!({"session_id": format!("long-{host}"), "cwd": slash(&home.work), "hook_event_name": "SessionStart", "source": "startup"});
-        let (out, path) = home.run(host, "SessionStart", &input);
-        assert_eq!(path, "native", "{host}");
+    for (host, set) in [("claude", &[][..]), ("codex", &[][..]), ("claude", JS), ("codex", JS)] {
+        let input = json!({"session_id": format!("long-{host}{}", set.len()), "cwd": slash(&home.work), "hook_event_name": "SessionStart", "source": "startup"});
+        let (out, path) = home.run_with(host, "SessionStart", &input, set);
+        assert_eq!(path, if set.is_empty() { "native" } else { "js" }, "{host}");
         let text = out.pointer("/hookSpecificOutput/additionalContext").and_then(Value::as_str).unwrap();
         assert!(text.encode_utf16().count() <= 9_800, "{host}");
         assert!(text.contains("결제 금액은 서버에서만 정한다"), "{host}: 결정 목록이 빠졌다");
         let body: Value = text.lines().find(|line| line.starts_with("{\"issue\"")).and_then(|line| serde_json::from_str(line).ok()).unwrap_or_else(|| panic!("{host}: 브리프 본문이 없다\n{text}"));
         assert!(body["issue"]["goal"].as_str().unwrap().ends_with("GOAL_END"), "{host}");
         assert_eq!(body["nodes"][0]["body"], "RULE_ONE", "{host}");
+        assert_eq!(body["issue"]["owns"], json!(owns), "{host}: 자리가 남는데 경로를 줄였다");
     }
 }

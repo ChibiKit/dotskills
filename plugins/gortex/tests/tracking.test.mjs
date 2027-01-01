@@ -125,6 +125,16 @@ test("C06: git 이 인정하지 않는 .git 은 새로 등록하지 않는다", 
     assert.equal(isGitRepository(dir), false);
     assert.deepEqual(f.start(dir), { tracks: 0, text: null });
   }
+  const broken = f.repo("broken"), head = path.join(broken, ".git", "HEAD"), sha = "a1".repeat(20);
+  for (const text of ["", "\n", "garbage\n", "ref:\n", "ref: heads/main\n", sha.slice(1) + "\n"]) {
+    fs.writeFileSync(head, text);
+    assert.equal(isGitRepository(broken), false, JSON.stringify(text));
+    assert.equal(f.start(broken).tracks, 0, JSON.stringify(text));
+  }
+  for (const text of ["ref: refs/heads/main\n", "ref: refs/heads/main", sha + "\n", "b2".repeat(32) + "\n"]) {
+    fs.writeFileSync(head, text);
+    assert.equal(isGitRepository(broken), true, JSON.stringify(text));
+  }
   const main = f.repo("main");
   f.git(main, "worktree", "add", "-q", "--detach", f.at("linked"));
   f.git(f.root, "clone", "-q", "--separate-git-dir", f.at("meta"), main, f.at("separate"));

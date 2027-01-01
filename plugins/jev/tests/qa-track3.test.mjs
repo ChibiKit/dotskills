@@ -164,5 +164,13 @@ test("A09: 값이 빠진 옵션은 모델을 부르기 전에 사용법 오류�
     assert.deepEqual([r.status, r.stdout], [2, ""], flag);
     assert.match(r.stderr, new RegExp(`${flag} 에 값이 없다`));
   }
+  // 값 자리에 다른 옵션이 오면 그 옵션을 값으로 삼지 않는다.
+  for (const [flag, args] of [["--task", ["tier", "--security-audit", "--state", "x", "--task", "--no-cache"]], ["--state", ["tier", "--state", "--task", "T1"]],
+    ["--retries", [...noul, "--retries", "--strict"]], ["--root", reviewArgs("--root", "--after-approve")]]) {
+    const r = await ladder().jev(args);
+    assert.deepEqual([r.status, r.stdout], [2, ""], args.join(" "));
+    assert.match(r.stderr, new RegExp(`${flag} 에 값이 없다`));
+  }
   assert.equal((await ladder().jev([...noul, "--timeout-ms", "1000", "--retries", "0"])).status, 0);
+  assert.equal((await ladder().jev(["noul", "질문", "--state", "--unknown 은 그냥 글이다"])).status, 0);
 });

@@ -7,6 +7,7 @@
 //! `--target` 은 등록된 명령의 마지막 인자다. 세션 시작의 Claude·Codex 는 스킬 폴더나 Codex 홈, 나머지는 `hooks.json` 이다.
 //! 되돌리기: `dotskills hook-mode js`, 또는 환경변수 `DOTSKILLS_HOOK_ENGINE=js`.
 mod brief;
+mod env_dump;
 mod gate;
 mod js;
 pub mod normalize;
@@ -151,6 +152,8 @@ pub enum Work {
 #[derive(Debug)]
 pub enum Plan {
     Pass,
+    /// 기록과 상관없이 언제나 막는 사유.
+    Deny(&'static str),
     Native(NormalizedHookEvent, Work),
     Js,
 }
@@ -164,6 +167,9 @@ pub fn classify(host: Host, event: Event, raw: &[u8], env: Env) -> Plan {
         return Plan::Pass;
     }
     match event {
+        Event::PreToolUse if call.source.as_deref() != Some("poll_event") && call.tool.as_ref().is_some_and(env_dump::dumps_env) => {
+            Plan::Deny(env_dump::GUIDANCE)
+        }
         Event::PreToolUse if env.worker || call.source.as_deref() == Some("poll_event") => Plan::Pass,
         Event::PreToolUse => match call.tool.as_ref().and_then(target::call_target) {
             Some(target) => Plan::Native(call, Work::Gate(target)),
@@ -304,6 +310,7 @@ fn respond(host: Host, event: Event, target: Option<String>, raw: &[u8]) -> (Str
     let plan = classify(host, event, raw, Env::read());
     let (call, work) = match plan {
         Plan::Pass => return (pass(), "pass"),
+        Plan::Deny(reason) => return (render(host, event, &Answer::Deny(reason.to_owned())), "native"),
         Plan::Native(call, work) => (Some(call), Some(work)),
         Plan::Js => (None, None),
     };

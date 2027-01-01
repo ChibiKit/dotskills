@@ -16,6 +16,18 @@ import { modelTtlHours } from "./tiers.mjs";
 
 /** 값을 받는 옵션. 값 없이 끝나면 조용히 기본값으로 돌지 않고 사용법 오류로 끝낸다. */
 const VALUE_FLAGS = ["timeout-ms", "retries", "state", "state-file", "questions", "option", "level", "reason", "root", "task", "task-id", "effort", "codex-model", "security-codex-model"];
+const SWITCHES = ["refresh-models", "security-audit", "no-cache", "strict", "after-approve", "no-jev", "no-plan"];
+const KNOWN_FLAGS = new Set([...VALUE_FLAGS, ...SWITCHES].map(name => "--" + name));
+
+/** 값이 없거나 그 자리에 다른 옵션이 온 첫 옵션. 없으면 undefined. */
+function flagWithoutValue(args) {
+  for (let i = 0; i < args.length; i++) {
+    if (!VALUE_FLAGS.some(name => args[i] === "--" + name)) continue;
+    if (i + 1 >= args.length || KNOWN_FLAGS.has(args[i + 1])) return args[i];
+    i++;
+  }
+  return undefined;
+}
 
 function flagAll(args, name) {
   const out = [];
@@ -255,8 +267,8 @@ async function askCommand(cmd, args, callOpts, forced, strict) {
 export async function main(args = process.argv.slice(2)) {
   const cmd = args[0];
   if (!cmd) usage();
-  const last = args.at(-1);
-  if (VALUE_FLAGS.some(name => last === "--" + name)) usage(`${last} 에 값이 없다.`);
+  const incomplete = flagWithoutValue(args);
+  if (incomplete) usage(`${incomplete} 에 값이 없다.`);
 
   const forced = forcedBackend();
   if (forced && !BACKENDS.includes(forced)) {

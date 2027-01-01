@@ -101,10 +101,16 @@ function gitDirs(repoRoot) {
   } catch { return null; }
 }
 
-/** git 이 저장소로 인정하는 모양인가. 빈 .git 이나 사라진 gitdir 를 가리키는 파일은 아니다. 프로세스를 띄우지 않고 git 과 같은 세 가지를 본다. */
+/** git 이 읽는 HEAD: 브랜치를 가리키거나(ref: refs/…) 커밋 해시(SHA-1 40자, SHA-256 64자)다. */
+const GIT_HEAD = /^(?:ref:\s*refs\/\S+|[0-9a-f]{40}|[0-9a-f]{64})\s*$/i;
+function hasValidHead(dir) {
+  try { return GIT_HEAD.test(fs.readFileSync(path.join(dir, "HEAD"), "utf8")); } catch { return false; }
+}
+
+/** git 이 저장소로 인정하는 모양인가. 빈 .git, 비었거나 망가진 HEAD, 사라진 gitdir 를 가리키는 파일은 아니다. 프로세스를 띄우지 않고 git 과 같은 세 가지를 본다. */
 export function isGitRepository(repoRoot) {
   const git = gitDirs(repoRoot);
-  return Boolean(git) && fs.existsSync(path.join(git.dir, "HEAD")) && ["objects", "refs"].every((name) => fs.existsSync(path.join(git.common, name)));
+  return Boolean(git) && hasValidHead(git.dir) && ["objects", "refs"].every((name) => fs.existsSync(path.join(git.common, name)));
 }
 
 /** "tracked" | "untracked" | "unknown"(설정을 읽지 못해 알 수 없음). 연결된 작업 트리는 본 저장소의 등록과 표식을 따른다. */

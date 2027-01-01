@@ -196,6 +196,20 @@ test("B01: a brief over the host limit keeps its goal, constraints and checkpoin
   assert.ok(fitSessionStart("", sized(LIMIT) + journal) === sized(LIMIT));
 });
 
+test("B01: owns paths fill the remaining room and only a real overflow is summarized", () => {
+  const paths = count => Array.from({ length: count }, (_, i) => `src/module-${i}/**`), goal = "x".repeat(12_000) + "GOAL_END";
+  for (const used of [0, 2400]) for (const count of [10, 11, 60]) {
+    const text = fitSessionStart("", briefOf({ goal, owns: paths(count) }, { nodes: [rule(1, "RULE_ONE")] }), used), { issue } = parsed(text);
+    assert.deepEqual(issue.owns, paths(count), `${count} paths, used=${used}`);
+    assert.ok(issue.goal.endsWith("GOAL_END"));
+  }
+  const all = paths(3000), text = fitSessionStart("", briefOf({ goal, owns: all }, { nodes: [rule(1, "RULE_ONE")] })), { issue, nodes } = parsed(text);
+  const shown = issue.owns.length - 1;
+  assert.ok(text.length <= LIMIT && text.length + JSON.stringify(all[shown]).length + 1 > LIMIT, `${text.length}: one more path would have fitted`);
+  assert.deepEqual(issue.owns, [...all.slice(0, shown), `…(${all.length - shown} more)`]);
+  assert.ok(issue.goal.endsWith("GOAL_END") && nodes[0].body === "RULE_ONE");
+});
+
 test("B01: the Claude and Codex bridge entry points deliver the goal of a 9,801 character brief", t => {
   const root = fixture(t), skills = path.join(root, "skills"), codex = path.join(root, "codex");
   fs.writeFileSync(path.join(root, ".dotskills/hub.sqlite"), "");
