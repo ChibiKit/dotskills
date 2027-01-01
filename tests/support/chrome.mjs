@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { once } from "node:events";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createTempDir, removeTempDir } from "../../scripts/lib/tmp-cleanup.mjs";
 
@@ -28,6 +28,24 @@ export async function until(check, label, ms = 8000) {
 /** 운영체제가 준 빈 포트라도 6000, 6665 같은 번호는 fetch 와 Chrome 이 접속을 거부한다. */
 export const isBlockedPort = (port) => fetch(`http://127.0.0.1:${port}/json`).then(() => false, (error) => error.cause?.message === "bad port");
 
+/** Windows 에서는 본체만 끝내면 GPU·렌더러 프로세스가 몇 초 더 살아 프로필을 쥔다. 본체가 살아 있을 때 트리째 끝낸다. */
+async function killTree(child) {
+  if (process.platform === "win32") await new Promise((done) => execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], { timeout: 1500, windowsHide: true }, done));
+  child.kill("SIGKILL");
+}
+
+/** 끝난 프로세스의 파일 잠금은 조금 늦게 풀린다. 1.5초까지 다시 지우고, 그래도 남으면 removeTempDir 가 0.5초 더 해 본다. */
+async function removeProfile(profile) {
+  const end = Date.now() + 1500;
+  for (let wait = 25; process.env.DOTSKILLS_KEEP_TMP !== "1"; wait = Math.min(wait * 2, 200)) {
+    try { await fs.promises.rm(profile, { recursive: true, force: true }); break; } catch (error) {
+      if (!["EBUSY", "EPERM", "ENOTEMPTY"].includes(error.code) || Date.now() + wait > end) break;
+    }
+    await sleep(wait);
+  }
+  removeTempDir(profile);
+}
+
 /** 끝내 달라고 했는지와 상관없이 정해진 시간 안에 프로세스를 끝내고 프로필을 지운다. */
 async function dispose(child, profile, graceMs = 0) {
   const running = child?.pid && child.exitCode === null && child.signalCode === null;
@@ -37,10 +55,10 @@ async function dispose(child, profile, graceMs = 0) {
     const within = (ms) => Promise.race([exited, sleep(ms, undefined, { ref: false })]);
     await within(graceMs);
     if (child.exitCode !== null || child.signalCode !== null) return;
-    child.kill("SIGKILL");
-    await within(2000);
+    await killTree(child);
+    await within(1000);
   } finally {
-    removeTempDir(profile);
+    await removeProfile(profile);
   }
 }
 
