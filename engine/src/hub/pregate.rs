@@ -108,7 +108,9 @@ struct Privacy {
     secret: Regex,
     credential: Regex,
     drive: Regex,
-    home: Regex,
+    windows_home: Regex,
+    unix_home: Regex,
+    bare_credential: Regex,
     email: Regex,
     safe_email: Regex,
     contact: String,
@@ -128,7 +130,9 @@ static PRIVACY: LazyLock<Privacy> = LazyLock::new(|| {
         .unwrap(),
         credential: re("credential", "(?i)"),
         drive: re("drive", "(?i)"),
-        home: re("home", "(?i)"),
+        windows_home: re("windowsHome", "(?i)"),
+        unix_home: re("unixHome", "(?i)"),
+        bare_credential: re("bareCredential", "(?i)"),
         email: re("email", ""),
         safe_email: re("safeEmail", "(?i)"),
         contact: patterns["contact"].as_str().unwrap().into(),
@@ -139,12 +143,17 @@ static ENV_DUMP: LazyLock<Regex> =
 
 fn leaks(line: &str) -> bool {
     let p = &*PRIVACY;
+    let has_user = |m: regex::Match<'_>| line[m.end()..].starts_with(|c: char| c.is_alphanumeric() || c == '_');
     p.secret.is_match(line)
         || p.credential.is_match(line)
         || ENV_DUMP.is_match(line)
-        || p.home
+        || p.bare_credential
             .find_iter(line)
-            .any(|m| line[m.end()..].starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+            .any(|m| m.as_str().bytes().any(|c| c.is_ascii_digit()))
+        || p.windows_home.find_iter(line).any(has_user)
+        || p.unix_home.find_iter(line).any(|m| {
+            !line[..m.start()].ends_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.')) && has_user(m)
+        })
         || p.drive.find_iter(line).any(|m| {
             !line[..m.start()].ends_with(|c: char| c.is_ascii_alphanumeric())
                 && !m.as_str().replace('\\', "/").to_lowercase().starts_with("c:/windows")

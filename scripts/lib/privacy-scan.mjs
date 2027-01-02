@@ -20,13 +20,16 @@ const PUBLIC_CONTACT = patterns.contact;
 const contactStarts = (text) => [...text.matchAll(EMAIL)].filter(({ 0: found, index }) => found === PUBLIC_CONTACT && !/[\\/]/.test(text.charAt(index - 1) + text.charAt(index + found.length))).map((match) => match.index);
 
 const RULES = [
-  { id: "user-home", find: new RegExp(String.raw`(?<![\w.])${patterns.home}(?!${PLACEHOLDER})[\w.\-\u0080-\uffff]+`, "giu") },
+  { id: "user-home", find: new RegExp(String.raw`(?:${patterns.windowsHome}|(?<![\w.])${patterns.unixHome})(?!${PLACEHOLDER})[\w.\-\u0080-\uffff]+`, "giu") },
   // C:\Users 는 user-home 규칙이 본다. 시험은 합성 드라이브 경로를 쓴다. 실제 폴더 이름은 비공개 이름 목록이 잡는다.
   { id: "drive-path", skipTests: true, find: new RegExp(String.raw`(?<![A-Za-z0-9])(?!X:)(?!C:[\\/]+(?:Windows|Program Files|Users))(?![A-Z]:[\\/]+[nrt])` + patterns.drive, "gu") },
   { id: "email", find: EMAIL, allow: (text, options) => text === PUBLIC_CONTACT || SAFE_EMAIL.test(text) || options.allowEmails.includes(text) || !/\.[a-z]{2,}$/i.test(text) },
   { id: "secret", find: new RegExp(patterns.tokenPattern + "|" + patterns.keyHeader + String.raw`(?:\\[rn]|\s)*[A-Za-z0-9+/]{16}`, "gu"), allow: (text, { file }) => file !== "GUIDE.md" && isObviouslyFake(text) },
+  { id: "secret", find: new RegExp(patterns.bareCredential, "giu"), allow: text => !/[0-9]/.test(text) },
   { id: "secret", find: new RegExp(patterns.credential, "giu"),
-    allow: (text, { file }) => /(?:["':])\$?\{\w+\}["'@]/.test(text) || (isTest(file) && /@(?:[\w.-]+\.)?example(?:[./:]|$)/i.test(text)) },
+    allow: (text, { file }) => /(?:["':])\$?\{\w+\}["'@]/.test(text) ||
+      (isTest(file) && (/["'](?:dummy|mock|[a-z]{1,3})-(?:key|secret)["']$/i.test(text) ||
+        /@(?:[\w.-]+\.)?example(?:[./:]|$)/i.test(text))) },
   { id: "session-id", find: /\b(?:orca_session_id:|sessions?[\\/])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu, allow: isObviouslyFake },
 ];
 

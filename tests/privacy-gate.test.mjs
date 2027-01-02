@@ -133,6 +133,22 @@ test("공개판: 이 저장소의 package.json 과 README 는 공개판에서 �
   assert.deepEqual(JSON.parse(text["package.json"]).scripts, { test: "node scripts/test-all.mjs" });
   assert.doesNotMatch(text["README.md"], /privacy-gate|public-manifest/);
 });
+test("escaped Windows home after a literal newline escape", () => {
+  assert.deepEqual(rules(join("\\n", "C:", "\\\\Users\\\\", "realperson")), ["user-home"]);
+  assert.deepEqual(rules("https://example.com/home/page"), []);
+});
+
+test("credential suffixes and bare assignments", () => {
+  const value = "hunter2".repeat(2);
+  for (const prefix of ["DB_PASSWORD=", "PASSWORD=", "password: "]) assert.deepEqual(rules(prefix + value), ["secret"]);
+  for (const key of ["client_secret", "access_token"]) assert.deepEqual(rules(JSON.stringify({ [key]: value })), ["secret"]);
+  assert.deepEqual(rules(join("redis://:", value, "@host")), ["secret"]);
+  assert.deepEqual(rules(join('DB_PASSWORD="', value, '"')), ["secret"]);
+  for (const safe of ['DB_PASSWORD="$DB_PASSWORD_FROM_ENV"', "password: alphabet", "PASSWORD=abc1234", "let token = &found[0];"]) {
+    assert.deepEqual(rules(safe), []);
+  }
+});
+
 test("quoted credentials and URL credentials are private, identifiers are not", () => {
   assert.deepEqual(rules(join('{"password": "',"hunter2".repeat(2),'"}')),["secret"]);
   assert.deepEqual(rules(join("postgres://","u:pa55word99","@h/db")),["secret"]);

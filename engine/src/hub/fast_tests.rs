@@ -315,7 +315,15 @@ fn h2_commit_range() {
 #[test]
 fn h3_secret_literals() {
     let (_, issue) = fixture();
+    let value = "hunter2".repeat(2);
     let leaks = [
+        format!(r#"DB_PASSWORD="{value}""#),
+        format!("PASSWORD={value}"),
+        format!("DB_PASSWORD={value}"),
+        format!("password: {value}"),
+        format!(r#"{{"client_secret": "{value}"}}"#),
+        format!(r#"{{"access_token": "{value}"}}"#),
+        format!("redis://:{value}@host"),
         format!(r#"{{"password": "{}"}}"#, "hunter2".repeat(2)),
         ["postgres://", "u:pa55word99", "@h/db"].concat(),
         format!("xoxb-{}", "a1".repeat(14)),
@@ -335,7 +343,12 @@ fn h3_secret_literals() {
 #[test]
 fn h3_normal_identifiers() {
     let (_, issue) = fixture();
-    for text in ["let token = generate_token();", "token: CancellationToken,"] {
+    for text in [
+        "let token = generate_token();",
+        "token: CancellationToken,",
+        r#"DB_PASSWORD="$DB_PASSWORD_FROM_ENV""#,
+        "https://example.com/home/page",
+    ] {
         pregate::check(&issue, "src.txt", text).unwrap();
     }
 }

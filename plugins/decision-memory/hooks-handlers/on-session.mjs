@@ -9,6 +9,7 @@ import { removeOldStates } from '../lib/state-cleanup.mjs';
 const briefedBy = args => { const at = args.indexOf('--journal'); return at >= 0 && fs.existsSync(args[at + 1] ?? ''); };
 
 export const handle = defineHook(import.meta.url, async ({ input, cwd, session, args }) => {
+  if (['minimal', 'isolated'].includes(process.env.DOTSKILLS_PROFILE)) return;
   const journal = briefedBy(args);
   const found = await withStore(cwd, store => ({
     brief: journal ? '' : briefOf(store, { cwd, maxBytes: 2048, dmPath: DM }),

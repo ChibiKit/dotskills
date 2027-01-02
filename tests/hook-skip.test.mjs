@@ -129,10 +129,10 @@ test("DOTSKILLS_SKIP_HOOKS=1: OpenCode 플러그인은 훅을 하나도 등록�
   assert.ok((await names("0")).length > 3);
 });
 
-for (const plugin of ["project-journal","verify-harness"]) {
+for (const plugin of ["project-journal","verify-harness","decision-memory","gortex"]) {
   test("direct SessionStart respects worker profile: " + plugin, t => {
     const f = fixture(t);
-    const file = path.join(ROOT, "plugins", plugin, "hooks-handlers", "on-session-start.mjs");
+    const file = path.join(ROOT, "plugins", plugin, "hooks-handlers", plugin === "decision-memory" ? "on-session.mjs" : "on-session-start.mjs");
     const input = {hook_event_name:"SessionStart"};
     for (const profile of ["isolated","minimal"]) assert.ok(SILENT.has(f.run(file, [], input, "0", profile)));
     assert.ok(!SILENT.has(f.run(file, [], input, "0", "full")));

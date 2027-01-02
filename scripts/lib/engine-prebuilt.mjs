@@ -29,7 +29,7 @@ export function engineSourceHash(root) {
     if (!fs.existsSync(full)) return [];
     return fs.statSync(full).isDirectory() ? fs.readdirSync(full).flatMap((name) => walk(`${rel}/${name}`)) : [rel];
   };
-  for (const rel of ["Cargo.toml", "Cargo.lock", "build.rs", "src", "assets"].flatMap(walk).sort()) {
+  for (const rel of ["Cargo.toml", "Cargo.lock", "build.rs", "src", "assets", "../scripts/lib/privacy-patterns.json"].flatMap(walk).sort()) {
     hash.update(`${rel}\0`).update(fs.readFileSync(path.join(base, rel), "latin1").replaceAll("\r\n", "\n"), "latin1").update("\0");
   }
   return hash.digest("hex");
