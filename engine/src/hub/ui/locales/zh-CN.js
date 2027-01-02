@@ -376,6 +376,7 @@ export default {
   "event.conflict.resolved": "解决了规则冲突",
   "event.issue.created": "创建了任务",
   "event.issue.updated": "更新了任务",
+  "event.issue.claimed": "认领了任务",
   "event.issue.status": "更改了任务状态",
   "event.issue.imported": "导入了任务",
   "event.issue.deleted": "删除了任务",

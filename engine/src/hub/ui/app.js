@@ -18,7 +18,7 @@ const READ_TIMEOUT_MS = 30_000; // the next read waits for this one, so an answe
 const EVENT_KINDS = [
   "claim.acquired", "claim.released", "claim.conflict", "stamp.recorded", "artifact.added", "artifact.deleted", "agent.log", "checkpoint", "constraint.added",
   "spec.created", "spec.proposed", "spec.updated", "spec.approved", "spec.revised", "spec.deleted", "conflict.detected", "conflict.resolved",
-  "issue.created", "issue.updated", "issue.status", "issue.imported", "issue.deleted", "linear.project", "linear.issue", "linear.comment",
+  "issue.created", "issue.updated", "issue.claimed", "issue.status", "issue.imported", "issue.deleted", "linear.project", "linear.issue", "linear.comment",
 ];
 const PRIORITIES = ["p0", "p1", "p2", "p3"];
 

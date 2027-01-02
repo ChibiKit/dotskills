@@ -376,6 +376,7 @@ export default {
   "event.conflict.resolved": "解決了規則衝突",
   "event.issue.created": "建立了議題",
   "event.issue.updated": "更新了議題",
+  "event.issue.claimed": "認領了議題",
   "event.issue.status": "變更了議題狀態",
   "event.issue.imported": "匯入了議題",
   "event.issue.deleted": "刪除了議題",

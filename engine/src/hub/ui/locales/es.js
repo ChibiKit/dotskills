@@ -376,6 +376,7 @@ export default {
   "event.conflict.resolved": "resolvió un conflicto de reglas",
   "event.issue.created": "creó una tarea",
   "event.issue.updated": "actualizó una tarea",
+  "event.issue.claimed": "tomó una tarea",
   "event.issue.status": "movió una tarea",
   "event.issue.imported": "importó una tarea",
   "event.issue.deleted": "eliminó una tarea",

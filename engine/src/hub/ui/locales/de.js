@@ -376,6 +376,7 @@ export default {
   "event.conflict.resolved": "hat einen Regelkonflikt gelöst",
   "event.issue.created": "hat eine Aufgabe angelegt",
   "event.issue.updated": "hat eine Aufgabe geändert",
+  "event.issue.claimed": "hat eine Aufgabe übernommen",
   "event.issue.status": "hat eine Aufgabe verschoben",
   "event.issue.imported": "hat eine Aufgabe importiert",
   "event.issue.deleted": "hat eine Aufgabe gelöscht",

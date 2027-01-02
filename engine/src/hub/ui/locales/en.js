@@ -376,6 +376,7 @@ export default {
   "event.conflict.resolved": "resolved a rule conflict",
   "event.issue.created": "created an issue",
   "event.issue.updated": "updated an issue",
+  "event.issue.claimed": "claimed an issue",
   "event.issue.status": "moved an issue",
   "event.issue.imported": "imported an issue",
   "event.issue.deleted": "deleted an issue",

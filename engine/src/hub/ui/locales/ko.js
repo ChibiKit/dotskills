@@ -376,6 +376,7 @@ export default {
   "event.conflict.resolved": "규칙 충돌을 해결함",
   "event.issue.created": "이슈를 만듦",
   "event.issue.updated": "이슈를 고침",
+  "event.issue.claimed": "이슈를 맡음",
   "event.issue.status": "이슈 상태를 바꿈",
   "event.issue.imported": "이슈를 가져옴",
   "event.issue.deleted": "이슈를 삭제함",

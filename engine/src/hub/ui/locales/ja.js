@@ -376,6 +376,7 @@ export default {
   "event.conflict.resolved": "ルールの矛盾を解決",
   "event.issue.created": "課題を作成",
   "event.issue.updated": "課題を更新",
+  "event.issue.claimed": "課題を担当",
   "event.issue.status": "課題のステータスを変更",
   "event.issue.imported": "課題を取り込み",
   "event.issue.deleted": "課題を削除",
