@@ -1,7 +1,7 @@
 //! `tests/hook-golden-contract.json` 을 엔진의 정규화와 출력에 대 본다. JS 쪽은 `tests/hook-golden-contract.test.mjs` 다.
 use dotskills::hook::normalize::{Event, Host, NormalizedHookEvent};
 use dotskills::hook::render::{render, Answer};
-use dotskills::hook::target::GATED;
+use dotskills::hook::target::{GATED, KEY_READERS};
 use dotskills::hook::{classify, Env, Plan, Work};
 use serde_json::Value;
 use std::path::Path;
@@ -55,7 +55,7 @@ fn gated_names_follow_the_registered_matcher() {
     let hooks = repo_json("plugins/decision-memory/hooks/hooks.json");
     let matcher = hooks["hooks"]["PreToolUse"][0]["matcher"].as_str().unwrap();
     let mut registered: Vec<_> = matcher.trim_start_matches("^(").trim_end_matches(")$").split('|').collect();
-    let mut ours = GATED.to_vec();
+    let mut ours = [&GATED[..], &KEY_READERS[..]].concat();
     registered.sort_unstable();
     ours.sort_unstable();
     assert_eq!(ours, registered);

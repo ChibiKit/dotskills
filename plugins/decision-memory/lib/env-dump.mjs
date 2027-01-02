@@ -13,7 +13,7 @@ export const GUIDANCE = '환경변수 값이 그대로 출력되는 명령이라
 const SHELL_TOOLS = new Set(['bash', 'powershell', 'shell', 'shell_command', 'exec_command']);
 // 호스트에 따라 Bash 라는 이름으로 PowerShell 명령이 온다.
 const POWERSHELL = /\$env:|\$\{env:|\benv:|::GetEnv|\b(?:Write-(?:Output|Host)|Get-ChildItem)\b/i;
-const MAX_DEPTH = 8;
+export const MAX_DEPTH = 8;
 
 const SECRET = /(?:^|_)(?:API_?KEY|TOKEN|PRIVATE_KEY|PASSWD)$|PASSWORD$|(?:^|_)SECRET/i;
 // 일부만 적은 거르개는 비밀 이름까지 잡을 수 있다.
@@ -22,7 +22,7 @@ const VENDOR = /^(?:AWS|AZURE|ANTHROPIC|CLAUDE|OPENAI|GEMINI|GOOGLE|GITHUB|GITLA
 
 const isSpace = c => c !== undefined && /\s/.test(c);
 /** 역슬래시는 Windows 경로에도 쓰이므로 글자나 숫자 앞에서는 이스케이프로 보지 않는다. */
-const escapes = (text, i, ps) => i + 1 < text.length && (ps ? text[i] === '`' : text[i] === '\\' && !/[A-Za-z0-9]/.test(text[i + 1]));
+export const escapes = (text, i, ps) => i + 1 < text.length && (ps ? text[i] === '`' : text[i] === '\\' && !/[A-Za-z0-9]/.test(text[i + 1]));
 
 /** `<<` 자리의 heredoc 이 끝나는 표식. heredoc 이 아니면 null. */
 const heredocMark = (text, i) => /^<<-?[ \t]*(["']?)([A-Za-z_][A-Za-z0-9_]*)(["']?)/.exec(text.slice(i, i + 200));
@@ -38,7 +38,7 @@ function heredocEnd(text, from, mark) {
 }
 
 /** i 에서 시작하는 조각(따옴표·괄호·이스케이프·글자 하나) 다음 자리. 닫히지 않으면 글의 끝. */
-function skip(text, i, ps, depth = 0) {
+export function skip(text, i, ps, depth = 0) {
   const c = text[i], end = text.length;
   if (escapes(text, i, ps)) return i + 2;
   if (ps && c === '@' && (text[i + 1] === '"' || text[i + 1] === "'") && /^\r?\n/.test(text.slice(i + 2, i + 4))) {
@@ -66,7 +66,7 @@ function skip(text, i, ps, depth = 0) {
 }
 
 /** 따옴표를 벗긴 낱말. */
-function plain(word, ps) {
+export function plain(word, ps) {
   let out = '', quote = '';
   for (let i = 0; i < word.length; i++) {
     const c = word[i];
@@ -78,24 +78,26 @@ function plain(word, ps) {
 }
 
 /**
- * 명령을 파이프라인들로 나눈다. 단계마다 낱말(따옴표 그대로), 중괄호 안의 글, 표준 출력을 돌린 파일(to)을 적는다.
- * @returns {{words:string[], blocks:string[], to?:string}[][]}
+ * 명령을 파이프라인들로 나눈다. 단계마다 낱말(따옴표 그대로), 중괄호 안의 글, `<` 로 받는 파일(따옴표 그대로), 표준 입력으로 준 글(heredoc 의 본문과 `<<<` 뒤의 낱말), 표준 출력을 돌린 파일(to)을 적는다.
+ * @returns {{words:string[], blocks:string[], inputs:string[], texts:string[], to?:string}[][]}
  */
-function pipelines(text, ps) {
-  const all = [], marks = [];
-  let stages = [], stage = { words: [], blocks: [] }, start = -1, redirect = '', i = 0;
+export function pipelines(text, ps) {
+  const all = [], marks = [], empty = () => ({ words: [], blocks: [], inputs: [], texts: [] });
+  // line 은 이 줄에서 시작한 첫 파이프라인의 자리다.
+  let stages = [], stage = empty(), start = -1, redirect = '', line = 0, i = 0;
   const endWord = () => {
     if (start < 0) return;
     const word = text.slice(start, i);
     start = -1;
     if (redirect === 'out') stage.to = plain(word, ps); else if (!redirect) stage.words.push(word);
+    else if (redirect === 'in') stage.inputs.push(word); else if (redirect === 'text') stage.texts.push(plain(word, ps));
     redirect = '';
   };
   const endStage = () => {
     endWord();
     redirect = '';
-    if (stage.words.length) stages.push(stage);
-    stage = { words: [], blocks: [] };
+    if (stage.words.length || stage.inputs.length) stages.push(stage);
+    stage = empty();
   };
   const endPipeline = () => { endStage(); if (stages.length) all.push(stages); stages = []; };
   while (i < text.length) {
@@ -105,7 +107,12 @@ function pipelines(text, ps) {
       endWord();
       // 파이프 뒤의 줄바꿈은 파이프라인을 잇는다.
       if (stage.words.length || !stages.length) endPipeline();
-      for (const mark of marks.splice(0)) i = heredocEnd(text, i, mark);
+      for (const mark of marks.splice(0)) {
+        const end = heredocEnd(text, i, mark), body = text.slice(i, end);
+        for (const each of [...all.slice(line).flat(), ...stages]) each.texts.push(body);
+        i = end;
+      }
+      line = all.length;
       if (text[i] === '\n') i++;
     } else if (isSpace(c)) { endWord(); i++; }
     else if (c === '#' && start < 0) { while (i < text.length && text[i] !== '\n') i++; }
@@ -115,7 +122,7 @@ function pipelines(text, ps) {
     else if (c === '<') {
       endWord();
       const mark = !ps && next === '<' && text[i + 2] !== '<' && heredocMark(text, i);
-      if (mark) { marks.push(mark[2]); i += mark[0].length; } else { while (text[i] === '<') i++; redirect = 'in'; }
+      if (mark) { marks.push(mark[2]); i += mark[0].length; } else { const from = i; while (text[i] === '<') i++; redirect = { 1: 'in', 3: 'text' }[i - from] ?? 'err'; }
     } else if (c === '>') {
       const fd = start < 0 ? '' : text.slice(start, i);
       if (/^(?:\d|\*)$/.test(fd)) start = -1; else endWord();
@@ -138,13 +145,13 @@ const CONDITION = /^(?:if|elseif|while|until|switch|foreach|for|catch|param)$/i;
 const WRAPPERS = new Map([['sudo', ['-u', '-g']], ['nohup', []], ['time', ['-f', '-o']], ['timeout', ['-k', '-s']], ['command', []], ['exec', []], ['builtin', []], ['nice', ['-n']]]);
 
 /** 실행 파일 이름. env·printenv 는 시스템의 것일 때만 그 이름으로 본다. */
-function executable(word, ps) {
+export function executable(word, ps) {
   const file = plain(word, ps).toLowerCase(), base = file.split(/[\\/]/).at(-1).replace(/\.exe$/, '');
   return /^(?:env|printenv)$/.test(base) && /[\\/]/.test(file) && !/(?:^|[\\/])usr[\\/]bin[\\/]|^\/bin\//.test(file) ? '' : base;
 }
 
 /** 제어어·조건·대입·감싸는 명령을 건너뛴 자리부터. 값을 변수에 담는 PowerShell 문장은 출력하지 않으므로 빈 목록이다. */
-function commandStart(words, ps) {
+export function commandStart(words, ps) {
   if (/^\$[\w:]+$/.test(words[0] ?? '') && /^[+?]*=/.test(words[1] ?? '')) return [];
   let i = 0;
   for (; i < words.length; i++) {
@@ -610,15 +617,16 @@ function printed(text, after, ps, depth) {
   }));
 }
 
+/** 셸 도구 호출의 명령과, 그것을 PowerShell 로 읽을지(ps). 읽지 못할 입력이면 null. name 은 소문자로 적은 도구 이름이다. */
+export function shellCommand(name, input) {
+  const command = input?.command ?? input?.cmd, ps = name === 'powershell';
+  if (typeof command === 'string') return { command, ps: ps || POWERSHELL.test(command) };
+  if (!Array.isArray(command) || !command.every(word => typeof word === 'string')) return null;
+  return { command: command.map(word => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`)).join(' '), ps };
+}
+
 /** 셸 도구 호출이 환경변수 값을 그대로 내는지. */
 export function dumpsEnv(tool, input) {
-  const name = typeof tool === 'string' ? tool.toLowerCase() : '';
-  if (!SHELL_TOOLS.has(name)) return false;
-  let command = input?.command ?? input?.cmd, ps = name === 'powershell';
-  if (Array.isArray(command)) {
-    if (!command.every(word => typeof word === 'string')) return false;
-    command = command.map(word => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`)).join(' ');
-  } else if (typeof command === 'string') ps ||= POWERSHELL.test(command);
-  else return false;
-  return printed(command, [], ps, 0);
+  const name = typeof tool === 'string' ? tool.toLowerCase() : '', call = SHELL_TOOLS.has(name) ? shellCommand(name, input) : null;
+  return call !== null && printed(call.command, [], call.ps, 0);
 }

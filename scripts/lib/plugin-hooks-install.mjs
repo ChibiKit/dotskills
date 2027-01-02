@@ -22,10 +22,10 @@ const DECISIONS = "decision-memory";
 // 세션 시작 항목 하나를 설치 목록에 적을 때 쓰는 이름. 플러그인 하나의 것이 아니다.
 const SESSION_ENTRY = "hook-bridge";
 const SESSION_TIMEOUT_SEC = 20;
-// 결정 훅이 볼 도구만 적어, 읽기 도구마다 프로세스를 띄우지 않는다.
-const AGY_GATED = "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content";
+// 결정 훅이 볼 도구만 적는다. 읽기 도구는 개인키 파일을 막으려고 본다.
+const AGY_GATED = "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|view_file|read_file|read_many_files";
 // Grok 은 Claude 의 도구 이름을 자기 것으로 바꿔 견준다. write 는 이름표에 없어 따로 적는다.
-const GROK_GATED = "Edit|Write|write|MultiEdit|NotebookEdit|Task|Bash|Shell|run_terminal_command|run_terminal_cmd|StrReplace|search_replace|hashline_edit|EditNotebook|apply_patch";
+const GROK_GATED = "Edit|Write|write|MultiEdit|NotebookEdit|Task|Bash|Shell|run_terminal_command|run_terminal_cmd|StrReplace|search_replace|hashline_edit|EditNotebook|apply_patch|Read|read_file|hashline_read|Grep|grep";
 const slash = (file) => file.replaceAll("\\", "/");
 export const bridgeFile = (dotHome) => path.join(dotHome, "hooks", "hook-bridge.mjs");
 /** OpenCode plugins/ 에 만드는 폴더 이름. 사용자가 손으로 만든 같은 이름의 플러그인과 겹치지 않게 앞에 붙인다. */

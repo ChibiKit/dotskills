@@ -74,6 +74,9 @@ test("결정 훅이 네 호스트에 한 번씩 등록되고, 다시 설치해�
     assert.match(name, new RegExp("^(?:" + agy.PreToolUse[0].matcher + ")$"));
     assert.equal(agyRun("PreToolUse", { conversationId: name, toolCall: { name, args: { Path: "a.txt" } } }).decision, "deny");
   }
+  // 읽기 도구는 개인키 파일만 막는다. 등록된 matcher 에 없으면 훅이 불리지 않는다.
+  for (const [Path, decision] of [["id_rsa", "deny"], ["id_rsa.pub", undefined]]) assert.equal(agyRun("PreToolUse", { toolCall: { name: "view_file", args: { Path } } }).decision, decision);
+  assert.match("view_file", new RegExp("^(?:" + agy.PreToolUse[0].matcher + ")$"));
   assert.equal(agyRun("Stop", { terminationReason: "NO_TOOL_CALL" }).decision, "continue");
   assert.deepEqual(agyRun("Stop", { terminationReason: "USER_CANCELED" }), {});
   for (const [lastUserInput, decision] of [[mail({ from: "DISPATCH:CTX_1 (dispatch:ctx_1)", body: "정정 #1 반영, 앞으로 금지" }), undefined], [itemMail("그 서버는 건드리지 마"), "continue"]]) {

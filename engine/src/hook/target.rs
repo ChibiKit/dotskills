@@ -4,12 +4,15 @@ use super::text::{is_space, SPACE};
 use regex::Regex;
 use serde_json::Value;
 
-/// `plugins/decision-memory/hooks/hooks.json` 의 PreToolUse matcher 와 같은 이름들. `engine/tests/workflow/hook_cli.rs` 가 둘을 견준다.
+/// 결정을 확인하는 도구. [`KEY_READERS`] 와 합치면 `plugins/decision-memory/hooks/hooks.json` 의 PreToolUse matcher 와 같다. `engine/tests/workflow/hook_golden.rs` 가 견준다.
 pub const GATED: [&str; 19] = [
     "Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "Agent", "Task", "SendMessage", "spawn_agent",
     "send_input", "resume_agent", "followup_task", "send_message", "subagent", "Bash", "PowerShell", "shell",
     "shell_command", "exec_command",
 ];
+
+/// 개인키 파일을 여는지만 보는 읽기 도구. 결정은 확인하지 않는다.
+pub const KEY_READERS: [&str; 9] = ["Read", "read", "read_file", "read_many_files", "view", "view_file", "hashline_read", "Grep", "grep"];
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct CallTarget {

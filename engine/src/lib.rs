@@ -6,8 +6,6 @@ pub mod db;
 pub mod guard;
 pub mod hook;
 pub mod host;
-// shortcut: hub 의 스타일 경고 2건(import_linear.rs, request.rs)을 여기서 끈다. 두 곳을 고치면 이 줄을 지운다.
-#[allow(clippy::option_map_unit_fn, clippy::type_complexity)]
 pub mod hub;
 pub mod inject;
 pub mod kind;

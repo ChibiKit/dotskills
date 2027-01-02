@@ -22,7 +22,6 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 sha2 = "0.10"
 cap-std = "=4.0.3"
 cap-tempfile = "=4.0.3"
-png = "0.18"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }

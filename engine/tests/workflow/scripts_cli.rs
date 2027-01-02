@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 /// 엔진이 스스로 처리해 넘기지 않는 스크립트 명령.
-const NATIVE: [&str; 2] = ["map", "hub"];
+const NATIVE: [&str; 4] = ["map", "hub", "context", "tmp-clean"];
 
 struct Home(tempfile::TempDir);
 
@@ -137,7 +137,7 @@ fn every_script_command_is_forwarded_with_its_arguments() {
         assert_eq!((out.status.code(), text(&out.stdout)), (Some(7), format!("script [\"{name}\",\"--flag\",\"두 낱말\"]\n")), "{name}: {}", text(&out.stderr));
     }
     // 엔진의 명령과 모르는 명령은 스크립트에 가지 않는다.
-    for name in NATIVE.into_iter().chain(["--version", "hook", "db", "runtime", "context", "tmp-clean", "check", "apply", "guard", "project", "vendor", "required-block", "alert-block", "active", "nope"]) {
+    for name in NATIVE.into_iter().chain(["--version", "hook", "db", "runtime", "check", "apply", "guard", "project", "vendor", "required-block", "alert-block", "active", "nope"]) {
         let args: &[&str] = if name == "--version" { &["--version"] } else { &[name, "--no-such-flag"] };
         assert!(!text(&home.run(args).stdout).starts_with("script "), "{name}");
     }

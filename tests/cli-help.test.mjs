@@ -92,9 +92,10 @@ test("context·hub 는 -x 와 남는 낱말을 엔진에 넘기지 않고 2 로 
 }));
 
 test("엔진이 받는 호출은 인자 그대로 넘긴다. 검색어는 -h 나 -x 여도 검색어다", () => sandbox(async ({ env, work }) => {
-  for (const name of ["context", "map", "tmp-clean"]) write(path.join(work, name), ECHO);
+  for (const name of ["context", "map", "tmp-clean", "hub"]) write(path.join(work, name), ECHO);
   const good = [["context", "search", "-h"], ["context", "search", "-x", "two words", "--limit", "3"], ["context", "stats", "--json"], ["context", "prune", "--max-age-hours", "-1"], ["map", "query", "a", "b", "--root", ".", "--json", "--with-guide", "--limit", "2"],
-    ["map", "index", "--root", ".", "--db", "x"], ["tmp-clean"], ["tmp-clean", "--list-prefixes"], ["tmp-clean", "--list-protected"], ["tmp-clean", "--check-protect", "."], ["tmp-clean", "--dry-run", "--json", "--auto", "--root", "a", "--root", "b", "--days", "3"]];
+    ["map", "index", "--root", ".", "--db", "x"], ["tmp-clean"], ["tmp-clean", "--list-prefixes"], ["tmp-clean", "--list-protected"], ["tmp-clean", "--check-protect", "."], ["tmp-clean", "--dry-run", "--json", "--auto", "--root", "a", "--root", "b", "--days", "3"],
+    ...[["revise", "--note", "n"], ["approve"], ["add-node", "--kind", "Goal", "--title", "t"]].map(([action, ...rest]) => ["hub", "spec", action, "SPEC-1", ...rest, "--base-version", "3", "--base-nodes", "{\"N-1\":\"2026-01-01\"}"])];
   const results = await runAll(good.map((args) => ({ args })), { env: { ...env, DOTSKILLS_ENGINE: process.execPath }, cwd: work });
   results.forEach((r, index) => { assert.equal(r.code, 0, `${r.name}: ${r.err}`); assert.deepEqual(JSON.parse(r.out), good[index].slice(1), r.name); });
 }));

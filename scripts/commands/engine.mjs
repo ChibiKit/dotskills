@@ -31,7 +31,7 @@ export const HUB = {
   values: ["--root", "--db", "--issue", "--spec", "--agent", "--title", "--north-star", "--author", "--created-by", "--kind", "--body", "--priority", "--position",
     "--goal", "--parent", "--assignee", "--owns", "--reads", "--fails", "--needs", "--verify-cmd", "--to", "--status", "--brief-hash", "--summary", "--payload", "--stage", "--sha",
     "--test-cmd", "--test-summary", "--reviewer", "--artifact-sha256", "--verdict", "--notes", "--file", "--mime", "--format", "--budget-tokens", "--host", "--port", "--nodes-json",
-    "--note", "--action", "--add-node", "--amended-text", "--context-window", "--budget-ratio"],
+    "--note", "--action", "--add-node", "--amended-text", "--context-window", "--budget-ratio", "--base-version", "--base-nodes"],
 };
 
 /** hub — 명세·이슈·소유권·증거를 한 파일에 두는 작업 허브. */
