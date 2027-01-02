@@ -78,7 +78,7 @@ test("명령 꼴이 어떻든 다시 설치해도 한 번만 등록되고, 설�
     UserPromptSubmit: [run('node "${CLAUDE_PLUGIN_ROOT}"/hooks-handlers/p.mjs'), run("node ${CLAUDE_PLUGIN_ROOT}/hooks-handlers/p.mjs")],
     Stop: [run("echo one"), run("echo two"), run("echo shared"), { matcher: "x", ...run("echo three") }],
   }, { "hooks-handlers/p.mjs": "" });
-  const ours = (event) => commandsOf(json(files.codex).hooks ?? {}, event).filter((command) => !/decision-memory|push-worktree-cleanup/.test(command));
+  const ours = (event) => commandsOf(json(files.codex).hooks ?? {}, event).filter((command) => !/decision-memory|push-worktree-cleanup|verify-harness/.test(command));
   const installed = { UserPromptSubmit: 2, Stop: ["echo mine", "echo shared", "echo one", "echo two", "echo three"] };
   const check = (label) => {
     assert.equal(ours("UserPromptSubmit").length, installed.UserPromptSubmit, label);
