@@ -3,7 +3,7 @@
 //! 가장 새 증거 하나만 보고, 다음을 모두 지켜야 한다.
 //! - 판정: 그 뒤로 풀리지 않은 실패가 없다. 실패는 같은 단계의 새 통과나, 다른 모델이 한 새 `R2Pass` 로만 풀린다(`clears`).
 //! - 커밋: 그 뒤의 스탬프가 모두 같은 커밋을 가리킨다. 다른 커밋이면 그 커밋은 아직 그 검수를 받지 않았다.
-//!   커밋이 아닌 값이거나, 줄여 적은 값이 이 이슈에 적힌 서로 다른 커밋에 맞으면 같은 커밋인지 알 수 없어 새 증거를 받는다.
+//!   허브가 Git 저장소 안에 있으면 그 저장소에서 찾은 커밋만 센다(`commit`). 커밋이 아닌 값이거나, 줄여 적은 값이 이 이슈에 적힌 서로 다른 커밋에 맞으면 같은 커밋인지 알 수 없어 새 증거를 받는다.
 //! - 내용: 스탬프에 적힌 내용의 해시(`brief_scope_hash`)가 지금과 같다.
 //!
 //! 옛 스탬프(v2.0.2 까지)에는 해시가 없다. 지어내 채우지 않고 `None` 으로 두며, 그 스탬프를 기록한 뒤로
@@ -14,6 +14,7 @@
 //!
 //! 판정과 커밋은 옛 스탬프도 똑같이 지킨다.
 use super::brief;
+use super::commit::CommitSource;
 use super::sql::stamps;
 use super::types::*;
 use rusqlite::{params, Connection};
@@ -27,9 +28,11 @@ pub struct Evidence {
 }
 
 impl Evidence {
-    pub(super) fn of(conn: &Connection, issue: &Issue) -> HubResult<Self> {
+    pub(super) fn of(conn: &Connection, issue: &Issue, source: &CommitSource) -> HubResult<Self> {
         let stamps = stamps(conn, issue.id)?;
-        let holds = |proves: fn(&Stamp) -> bool| match standing(&stamps, proves) {
+        // 기록할 때 확인한 커밋도 다시 찾는다. 확인하지 않던 허브가 남겼거나 그사이 저장소에서 사라졌을 수 있다.
+        let commits = source.confirm(&stamps.iter().map(Stamp::commit).collect::<Vec<_>>())?;
+        let holds = |proves: fn(&Stamp) -> bool| match standing(&stamps, &commits, proves) {
             Some(stamp) => fits(conn, issue, stamp),
             None => Ok(false),
         };
@@ -37,17 +40,17 @@ impl Evidence {
     }
 }
 
-/// 오래된 것부터 놓인 스탬프에서, 뒤의 기록에 밀려나지 않은 가장 새 증거.
-fn standing(stamps: &[Stamp], proves: fn(&Stamp) -> bool) -> Option<&Stamp> {
-    let proof = stamps.iter().rfind(|stamp| proves(stamp))?;
+/// 오래된 것부터 놓인 스탬프에서, 뒤의 기록에 밀려나지 않은 가장 새 증거. `commits` 는 스탬프마다 확인한 커밋이다.
+fn standing<'a>(stamps: &'a [Stamp], commits: &[Option<CommitId>], proves: fn(&Stamp) -> bool) -> Option<&'a Stamp> {
+    let at = stamps.iter().rposition(proves)?;
     let after = |stamp: &Stamp| stamps.iter().filter(move |other| other.id > stamp.id).collect::<Vec<_>>();
     // 증거보다 앞선 실패도 본다. `DoneProof` 는 그 전에 실패한 검수를 대신하지 못한다.
     let failed = stamps.iter().filter(|s| s.verdict == StampVerdict::Fail).any(|fail| !after(fail).into_iter().any(|s| clears(s, fail.stage)));
-    let commits: Vec<CommitId> = stamps.iter().filter_map(Stamp::commit).collect();
-    let proven = proof.commit()?;
-    let proven = proven.resolve(&commits)?;
-    let moved = after(proof).into_iter().any(|later| later.commit().as_ref().and_then(|commit| commit.resolve(&commits)) != Some(proven));
-    (!failed && !moved).then_some(proof)
+    let known: Vec<CommitId> = commits.iter().flatten().cloned().collect();
+    let resolve = |commit: &'_ Option<CommitId>| commit.as_ref().and_then(|commit| commit.resolve(&known)).cloned();
+    let proven = resolve(&commits[at])?;
+    let moved = commits[at + 1..].iter().any(|later| resolve(later).as_ref() != Some(&proven));
+    (!failed && !moved).then_some(&stamps[at])
 }
 
 /// `pass` 가 앞선 `failed` 단계의 실패를 푸는가.

@@ -147,9 +147,14 @@ fn repository(cwd: &str) -> Option<Repository> {
     ancestors(cwd).take(64).find_map(repository_at)
 }
 
+/// 저장소의 작업 폴더. 저장소 밖이면 없다. `cwd` 는 절대 경로다.
+pub fn git_root(cwd: &str) -> Option<PathBuf> {
+    repository(cwd).map(|repo| repo.root)
+}
+
 /// 저장소의 작업 폴더. 저장소 밖이면 `cwd`. `cwd` 는 절대 경로다.
 pub fn repo_root(cwd: &str) -> String {
-    repository(cwd).map_or_else(|| cwd.to_owned(), |repo| repo.root.to_string_lossy().into_owned())
+    git_root(cwd).map_or_else(|| cwd.to_owned(), |root| root.to_string_lossy().into_owned())
 }
 
 fn git_common_dir(cwd: &str) -> Option<String> {

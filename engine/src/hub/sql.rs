@@ -1,5 +1,6 @@
 //! 행 읽기와 한 트랜잭션 안에서 여러 저장 연산이 함께 쓰는 조각. 이벤트 기록과 번호 발급도 여기 있다.
 use super::brief;
+use super::commit::CommitSource;
 use super::store::{ImportIssue, IssueFilter, IssuePatch, IssueSummary, NewEvent, NewIssue, NewNode, NewSpec, NodePatch};
 use super::dag::Dag;
 use super::types::*;
@@ -342,8 +343,8 @@ pub(super) fn edit_issue(tx: &Connection, mut issue: Issue, patch: &IssuePatch, 
 }
 
 /// 상태를 바꾸는 유일한 길. 허용된 이동이고 필요한 증거가 있어야 한다. 끝나거나 취소되면 잡고 있던 경로를 놓는다.
-pub(super) fn move_issue(tx: &Connection, mut issue: Issue, to: IssueStatus, agent: &str) -> HubResult<Issue> {
-    let step = issue.status.transition(to)?.authorize(issue.id, Evidence::of(tx, &issue)?)?;
+pub(super) fn move_issue(tx: &Connection, mut issue: Issue, to: IssueStatus, agent: &str, commits: &CommitSource) -> HubResult<Issue> {
+    let step = issue.status.transition(to)?.authorize(issue.id, || Evidence::of(tx, &issue, commits))?;
     issue.status = step.to();
     issue.updated_at = timestamp(None)?;
     tx.execute("UPDATE issues SET status=?2,updated_at=?3 WHERE id=?1", params![issue.id, issue.status, issue.updated_at])?;

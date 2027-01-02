@@ -3,6 +3,7 @@
 //! 연결 하나는 스레드 하나가 쓴다. 여러 스레드는 저마다 `HubStore::open` 을 부른다.
 use super::artifacts;
 use super::base::Base;
+use super::commit::CommitSource;
 use super::brief;
 use super::intel::{self, Bump};
 use super::dag::Dag;
@@ -238,6 +239,11 @@ impl HubStore {
         folder.and_then(Path::parent).unwrap_or(Path::new("")).into()
     }
 
+    /// 스탬프의 커밋을 확인할 곳. 작업하는 폴더가 저장소 밖이면 데이터베이스가 놓인 폴더를 본다.
+    fn commits(&self) -> CommitSource {
+        CommitSource::new([self.root(), self.path.parent().unwrap_or(Path::new("")).into()])
+    }
+
     // 명세
 
     pub fn create_spec(&mut self, new: &NewSpec) -> HubResult<Spec> {
@@ -413,6 +419,7 @@ impl HubStore {
         agent: &str,
         brief_hash: Option<&str>,
     ) -> HubResult<Issue> {
+        let commits = self.commits();
         self.write(|tx| {
             brief::guard(tx, id, brief_hash)?;
             let mut issue = issue(tx, id)?;
@@ -420,7 +427,7 @@ impl HubStore {
                 issue = edit_issue(tx, issue, patch, agent)?;
             }
             match patch.status {
-                Some(to) => move_issue(tx, issue, to, agent),
+                Some(to) => move_issue(tx, issue, to, agent, &commits),
                 None if patch.edits() => Ok(issue),
                 None => Err(HubError::invalid("nothing to change")),
             }
@@ -585,13 +592,11 @@ impl HubStore {
         if !new.artifact_sha256.is_empty() && !is_sha256(&new.artifact_sha256) {
             return Err(InputProblem::BadArtifactHash.into());
         }
-        // 비워 두면 기록으로만 남고 증거가 되지 않는다.
-        if !new.commit_sha.trim().is_empty() {
-            let _: CommitId = new.commit_sha.parse()?;
-        }
         if !new.stage.accepts(new.verdict) {
             return Err(HubError::invalid(format!("{} records a failed check, so its verdict must be fail", new.stage)));
         }
+        // 비워 두면 기록으로만 남고 증거가 되지 않는다.
+        let commit = if new.commit_sha.trim().is_empty() { None } else { Some(self.commits().find(new.commit_sha.parse()?)?) };
         self.write(|tx| {
             brief::guard(tx, id, brief_hash)?;
             let issue = issue(tx, id)?;
@@ -599,7 +604,7 @@ impl HubStore {
                 "INSERT INTO stamps(issue_id,stage,commit_sha,test_cmd,test_summary,reviewer_model,author_model,
                  artifact_sha256,verdict,notes,created_at,brief_scope_hash) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) RETURNING *",
                 params![
-                    id, new.stage, new.commit_sha, new.test_cmd, new.test_summary, new.reviewer_model, new.author_model,
+                    id, new.stage, commit.as_ref().map_or("", CommitId::as_str), new.test_cmd, new.test_summary, new.reviewer_model, new.author_model,
                     new.artifact_sha256, new.verdict, new.notes, timestamp(None)?, brief::scope_hash(tx, &issue)?
                 ],
                 stamp_row,

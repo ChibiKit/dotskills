@@ -261,10 +261,11 @@ impl IssueStatus {
 }
 
 impl Transition {
-    pub fn authorize(self, issue_id: IssueId, evidence: Evidence) -> HubResult<AuthorizedTransition> {
+    /// `evidence` 는 증거가 필요한 이동에서만 부른다.
+    pub fn authorize(self, issue_id: IssueId, evidence: impl FnOnce() -> HubResult<Evidence>) -> HubResult<AuthorizedTransition> {
         let missing = match self.to {
-            IssueStatus::R2Pass => (!evidence.r2).then_some(MissingProof::R2Pass),
-            IssueStatus::Done => (!evidence.done).then_some(MissingProof::Done),
+            IssueStatus::R2Pass => (!evidence()?.r2).then_some(MissingProof::R2Pass),
+            IssueStatus::Done => (!evidence()?.done).then_some(MissingProof::Done),
             IssueStatus::Todo
             | IssueStatus::InProgress
             | IssueStatus::R1Review

@@ -64,6 +64,8 @@ pub enum InputProblem {
     NorthStarChanged { id: ConflictId },
     BadArtifactHash,
     BadCommit,
+    /// 허브가 든 Git 저장소에 없거나 커밋이 아니다.
+    UnknownCommit { commit: String },
     ArtifactTooLarge { max_bytes: usize },
     Other(String),
 }
@@ -127,6 +129,7 @@ impl InputProblem {
             Self::NorthStarChanged { id } => ("north_star_changed", json!({ "conflictId": id })),
             Self::BadArtifactHash => ("bad_artifact_hash", json!({})),
             Self::BadCommit => ("bad_commit", json!({ "min": CommitId::MIN, "max": CommitId::MAX })),
+            Self::UnknownCommit { commit } => ("unknown_commit", json!({ "commit": commit })),
             Self::ArtifactTooLarge { max_bytes } => ("artifact_too_large", json!({ "maxBytes": max_bytes })),
             Self::Other(_) => return None,
         })
@@ -144,7 +147,8 @@ impl fmt::Display for InputProblem {
                 write!(f, "the North Star no longer causes {id}; resolve it with keep-existing or pass the current northStar")
             }
             Self::BadArtifactHash => f.write_str("artifactSha256 must be 64 hex digits"),
-            Self::BadCommit => write!(f, "the commit must be a Git SHA of {} to {} hex digits", CommitId::MIN, CommitId::MAX),
+            Self::BadCommit => write!(f, "the commit must be a Git SHA of {} to {} hex digits that are not all zeros", CommitId::MIN, CommitId::MAX),
+            Self::UnknownCommit { commit } => write!(f, "{commit} is not one commit in this Git repository"),
             Self::ArtifactTooLarge { max_bytes } => write!(f, "an artifact must not exceed {max_bytes} bytes"),
             Self::Other(message) => f.write_str(message),
         }

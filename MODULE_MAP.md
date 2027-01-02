@@ -45,7 +45,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 공개: `HubStore`(`store.rs`, 명세 판정은 `intel.rs`, 충돌을 설명하는 글은 `clash.rs`, 여덟 언어의 금지·허용 어휘는 `lexicon.rs`, 지시 요약은 `brief.rs`, 압축 직전 상태는 `checkpoint.rs`, 첨부 파일은 `artifacts.rs`, 옮겨 오기는 `import_linear.rs`), `cli::run_cli_with_serve`(서버는 콜백으로 받는다), `server::start`·`serve`(127.0.0.1 에서만 연다).
 - 의존: `cli` 와 `server` → `api`·`sse` 가 같은 `store`·`intel`·`brief`·`checkpoint`·`artifacts` 를 부른다 → `sql` → `dag`·`types`·`error`. 표는 `schema.rs` 에만 있다.
 - 낱말 견주기: 비슷한 명세 찾기는 조사를 넉넉히 떼고, 승인을 막는 규칙 충돌은 뜻이 분명한 조사만 떼어 통째로 견준다(`lexicon.rs` 의 `related` 와 `same_rule_word`). 둘을 합치지 않는다. 글은 `nfc.rs` 로 유니코드 전체에서 완성형(NFC)으로 바꾼 뒤(표는 `nfc_tables.rs`) 낱말로 나누고, 저장한 글은 적은 그대로 둔다.
-- 검수 증거: `R2Pass` 와 `Done` 으로 옮길 수 있는지는 `proof.rs` 가 정한다. 가장 새 증거 뒤에 풀리지 않은 실패나 다른 커밋의 스탬프가 없고, 검수한 내용의 해시(`brief.rs` 의 `scope_hash`, 상태·담당·소유 같은 진행 상황은 뺀다)가 지금과 같아야 한다. 실패한 2차 검수는 새 `R2Pass` 로만 풀린다. 커밋은 16진수 7~64자리만 기록하고, 줄여 적은 값이 그 이슈에 적힌 서로 다른 커밋에 맞으면 새 증거를 받는다(`commit.rs`). 해시가 없는 옛 스탬프는 기록한 뒤로 이슈와 명세를 고친 이벤트가 없을 때만 받는다. 이슈 편집은 `issue.updated` 의 `scopeChanged` 가 거짓이면 세지 않는다. 그 칸이 없는 v2.0.2 까지의 편집과 이어진 명세의 편집은 담당자나 체크 표시만 바꿨어도 다시 검수해야 한다.
+- 검수 증거: `R2Pass` 와 `Done` 으로 옮길 수 있는지는 `proof.rs` 가 정한다. 가장 새 증거 뒤에 풀리지 않은 실패나 다른 커밋의 스탬프가 없고, 검수한 내용의 해시(`brief.rs` 의 `scope_hash`, 상태·담당·소유 같은 진행 상황은 뺀다)가 지금과 같아야 한다. 실패한 2차 검수는 새 `R2Pass` 로만 풀린다. 커밋은 `commit.rs` 가 확인한다. 16진수 7~64자리여야 하고 0 만 이어지면 안 된다. 허브의 작업 폴더나 데이터베이스가 Git 저장소 안에 있으면 그 저장소의 커밋만 받아 온전한 SHA 로 기록하고, 증거가 필요한 이동마다 다시 찾는다. Git 으로 확인하지 못하면 받지 않는다. 저장소 밖에서는 줄여 적은 값이 그 이슈에 적힌 서로 다른 커밋에 맞으면 새 증거를 받는다. 해시가 없는 옛 스탬프는 기록한 뒤로 이슈와 명세를 고친 이벤트가 없을 때만 받는다. 이슈 편집은 `issue.updated` 의 `scopeChanged` 가 거짓이면 세지 않는다. 그 칸이 없는 v2.0.2 까지의 편집과 이어진 명세의 편집은 담당자나 체크 표시만 바꿨어도 다시 검수해야 한다.
 - 트랜잭션: `store_tx.rs` 에만 둔다. 실패하면 언제나 되돌리고, `together` 안의 실패는 묶음 전체를 되돌린다.
 - 비슷한 명세: `intel.rs` 의 `similar` 는 보관하지 않은 명세를 모두 견준다. 색인은 순위에만 쓴다.
 - 검색: 낱말 색인 `hub_fts` 와 세 글자 색인 `hub_fts_trigram` 을 트리거가 함께 채운다. 표를 바꾸면 `SCHEMA_VERSION` 을 올리고 `schema.rs` 의 `upgrade` 한 트랜잭션에서 옮긴다. 모르는 버전은 열지 않는다. 더하기만 하는 것(`idempotency` 표, 색인, `superseded_by`·`brief_scope_hash` 열)은 버전을 올리지 않고 열 때 확인한다.
@@ -161,7 +161,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `mod.rs`
 
 ### `engine/tests/workflow`
-- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `hub_artifacts.rs`, `hub_base_cli.rs`, `hub_brief.rs`, `hub_cli.rs`, `hub_contract.rs`, `hub_feed.rs`, `hub_guardrails.rs`, `hub_http.rs`, `hub_import.rs`, `hub_lifecycle.rs`, `hub_server.rs`, `hub_writes.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
+- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `hub_artifacts.rs`, `hub_base_cli.rs`, `hub_brief.rs`, `hub_cli.rs`, `hub_commit.rs`, `hub_contract.rs`, `hub_feed.rs`, `hub_guardrails.rs`, `hub_http.rs`, `hub_import.rs`, `hub_lifecycle.rs`, `hub_server.rs`, `hub_writes.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
 - 크레이트 하나. 훅·점검표·프로젝트 시작.
 
 ### `engine/tests/workflow/gitrepo`
