@@ -123,9 +123,10 @@ dotskills instructions --restore <ID>
   见[引擎安装](../reference/troubleshooting.md#engine-installation)。
 - **工作流防护。** 在使用 hub 的项目中，`hub-workflow-guard` 会在智能体工作前检查四件事：议题、已批准的规格、最新的简报和路径归属。
   其他项目不受影响。见[防护规则](../reference/guardrails.md#hub-workflow-guard)。
-- **英文和韩文 CLI。** 每个命令都有 `--help`，错误的选项以退出码 2 结束。见 [CLI 参考](../reference/cli.md)。
+- **英文和韩文 CLI。** 每个命令都有 `--help`。只运行 `dotskills` 会显示帮助，退出码为 0。缺少参数、命令未知或选项未知时，退出码为 2。
+  `hub` 和直接运行的引擎有[例外](../reference/cli.md#exit-codes)。见 [CLI 参考](../reference/cli.md)。
 - **来自真实提交的证据。** `R2Pass` 和 `Done` 需要仓库中真实存在的提交，以及针对当前内容的评审。
-  见[证据](../reference/hub.md#evidence)。
+  在 Git 仓库之外，只检查提交 ID 的格式。见[证据](../reference/hub.md#evidence)。
 
 ### 技能
 
@@ -316,7 +317,7 @@ dotskills hub serve --port 4317
 - `--nodes-json` 和 `--add-node` 接受 JSON 或 JSON 文件路径。
 - 使用 `--base-version` 和 `--base-nodes` 时，如果你读取之后有人改了规格，`spec revise`、`spec approve` 和 `spec add-node` 会以 `STALE_BRIEF` 失败。见[同时编辑](../reference/hub.md#editing-a-spec-at-the-same-time)。
 - 除 `brief` 和 `serve` 外，结果都是 JSON。`--json` 将其输出在一行。
-- `--help` 的退出码为 0。缺少子命令或选项未知时为 2。hub 操作失败时，会把带 `code` 的 JSON 写到 stderr，退出码为 1。直接运行引擎程序时，错误的 hub 选项也以 1 退出。见[退出码](../reference/cli.md#exit-codes)。
+- 只运行 `dotskills` 或使用 `--help` 会显示帮助，退出码为 0。缺少子命令或参数、命令未知或选项未知时为 2。hub 操作失败时，会把带 `code` 的 JSON 写到 stderr，退出码为 1；缺少 hub 的必需选项（`missing_argument`）时也是如此。直接运行引擎程序时，没有命令以 2 退出，错误的 hub 选项以 1 退出。见[退出码](../reference/cli.md#exit-codes)。
 - 议题状态为 `Todo`、`InProgress`、`R1Review`、`R1Fix`、`R2Pass`、`Done` 或 `Canceled`。
 - `import-linear` 按 Linear ID 匹配项目，按标识符匹配议题。再次导入时，只更新导出文件中有变化的内容，其余跳过。带 `--verify` 时会将 hub 与导出文件比对，若有差异则什么都不保存。不比对 `updatedAt`，因为在 hub 中编辑议题也会改变它。
 

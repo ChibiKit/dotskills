@@ -126,9 +126,10 @@ dotskills instructions --restore <ID>
   See [engine installation](docs/reference/troubleshooting.md#engine-installation).
 - **Workflow guard.** In projects that use the hub, `hub-workflow-guard` checks four things before an agent works: issue, approved spec,
   current brief and path ownership. Other projects are not affected. See [guardrails](docs/reference/guardrails.md#hub-workflow-guard).
-- **CLI in English and Korean.** Every command has `--help`, and wrong options exit with code 2. See the [CLI reference](docs/reference/cli.md).
+- **CLI in English and Korean.** Every command has `--help`. `dotskills` alone prints the help and exits 0. Missing arguments, unknown commands and unknown options exit 2.
+  The `hub` and the engine binary have [exceptions](docs/reference/cli.md#exit-codes). See the [CLI reference](docs/reference/cli.md).
 - **Evidence from real commits.** `R2Pass` and `Done` need a commit that exists in the repository and a review of the current content.
-  See [evidence](docs/reference/hub.md#evidence).
+  Outside a Git repository, only the format of the commit ID is checked. See [evidence](docs/reference/hub.md#evidence).
 
 ### Skills
 
@@ -336,7 +337,7 @@ The web page is available in English, 한국어, 日本語, 简体中文, 繁體
 - `--nodes-json` and `--add-node` take JSON or the path of a JSON file.
 - `--base-version` and `--base-nodes` make `spec revise`, `spec approve` and `spec add-node` fail with `STALE_BRIEF` if someone changed the spec after you read it. See [concurrent edits](docs/reference/hub.md#editing-a-spec-at-the-same-time).
 - Results are JSON, except for `brief` and `serve`. `--json` prints them on one line.
-- `--help` exits 0. A missing subcommand or an unknown option exits 2. If a hub operation fails, it writes JSON with a `code` to stderr and exits 1. If you start the engine binary directly, wrong hub options also exit 1. See [exit codes](docs/reference/cli.md#exit-codes).
+- `dotskills` alone and `--help` print the help and exit 0. A missing subcommand or argument, an unknown command and an unknown option exit 2. If a hub operation fails, it writes JSON with a `code` to stderr and exits 1. This includes a required hub option that you left out (`missing_argument`). If you start the engine binary directly, it exits 2 without a command, and wrong hub options exit 1. See [exit codes](docs/reference/cli.md#exit-codes).
 - An issue is `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done` or `Canceled`.
 - `import-linear` matches projects by their Linear ID and issues by their identifier. A repeated import updates the items that changed in the export and skips the rest. With `--verify` it compares the hub with the export, and saves nothing if they differ. It does not compare `updatedAt`, which also changes when you edit an issue in the hub.
 

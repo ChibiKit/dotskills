@@ -32,9 +32,9 @@ Todo -> InProgress -> R1Review -> R1Fix -> R2Pass -> Done
 Moving to `R2Pass` or `Done` needs evidence that is valid now. A stamp that passed once is not enough.
 
 ```sh
-dotskills hub stamp --issue HUB-1 --stage R2Pass --sha <commit> --test-cmd "npm test" \
+dotskills hub stamp --issue <issue-id> --stage R2Pass --sha <commit> --test-cmd "npm test" \
   --test-summary "42 passed" --reviewer <reviewer-model> --author <author-model> --brief-hash <brief_hash>
-dotskills hub issue move HUB-1 --to R2Pass
+dotskills hub issue move <issue-id> --to R2Pass
 ```
 
 `R2Pass` needs a passing `R2Pass` stamp with a commit, a test command and a reviewer other than the named author.

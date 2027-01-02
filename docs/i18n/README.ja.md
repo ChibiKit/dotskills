@@ -128,9 +128,10 @@ dotskills instructions --restore <ID>
   [エンジンのインストール](../reference/troubleshooting.md#engine-installation)を参照してください。
 - **ワークフローガード。** hub を使うプロジェクトで、`hub-workflow-guard` がエージェントの作業前に四つの点を確認します。課題、承認済みの仕様、
   最新のブリーフ、パスの所有権です。ほかのプロジェクトには影響しません。[ガードレール](../reference/guardrails.md#hub-workflow-guard)を参照してください。
-- **英語と韓国語の CLI。** すべてのコマンドに `--help` があり、誤ったオプションは終了コード 2 になります。[CLI リファレンス](../reference/cli.md)を参照してください。
+- **英語と韓国語の CLI。** すべてのコマンドに `--help` があります。`dotskills` だけを実行するとヘルプを表示して 0 で終わります。引数の不足、不明なコマンド、不明なオプションは 2 で終わります。
+  `hub` とエンジンの直接実行には[例外](../reference/cli.md#exit-codes)があります。[CLI リファレンス](../reference/cli.md)を参照してください。
 - **実在するコミットによる根拠。** `R2Pass` と `Done` には、リポジトリに実在するコミットと、現在の内容に対するレビューが必要です。
-  [根拠](../reference/hub.md#evidence)を参照してください。
+  Git リポジトリの外では、コミット ID の形式だけを確認します。[根拠](../reference/hub.md#evidence)を参照してください。
 
 ### スキル
 
@@ -332,7 +333,7 @@ Web ページは English、한국어、日本語、简体中文、繁體中文�
 - `--nodes-json` と `--add-node` には JSON か JSON ファイルのパスを渡します。
 - `--base-version` と `--base-nodes` を指定すると、読んだ後にほかの人が仕様を変えていた場合、`spec revise`、`spec approve`、`spec add-node` は `STALE_BRIEF` で失敗します。[同時編集](../reference/hub.md#editing-a-spec-at-the-same-time)を参照してください。
 - `brief`、`serve` 以外の結果は JSON です。`--json` を付けると 1 行で出力します。
-- `--help` は 0 で終わります。サブコマンドがない場合や不明なオプションがある場合は 2 で終わります。hub の操作が失敗すると、`code` を持つ JSON を stderr に出し、1 で終わります。エンジンの実行ファイルを直接呼ぶと、誤った hub のオプションも 1 で終わります。[終了コード](../reference/cli.md#exit-codes)を参照してください。
+- `dotskills` だけの実行と `--help` は、ヘルプを表示して 0 で終わります。サブコマンドや引数が足りない場合、コマンドやオプションが不明な場合は 2 で終わります。hub の操作が失敗すると、`code` を持つ JSON を stderr に出し、1 で終わります。hub の必須オプションが足りない場合（`missing_argument`）も同じです。エンジンの実行ファイルを直接呼ぶと、コマンドなしでは 2、誤った hub のオプションでは 1 で終わります。[終了コード](../reference/cli.md#exit-codes)を参照してください。
 - 課題の状態は `Todo`、`InProgress`、`R1Review`、`R1Fix`、`R2Pass`、`Done`、`Canceled` のいずれかです。
 - `import-linear` はプロジェクトを Linear の ID で、課題を識別子で照合します。もう一度取り込むと、エクスポートで変わった項目だけを更新し、残りは飛ばします。`--verify` を付けると hub をエクスポートと比較し、違いがあれば何も保存しません。`updatedAt` は hub で課題を編集しても変わるため、比較しません。
 

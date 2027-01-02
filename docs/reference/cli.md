@@ -37,18 +37,20 @@ After `dm search` and `context search`, `-h` is a search word. Use `--help` ther
 
 | Code | Meaning |
 |---:|---|
-| 0 | Success, or help was printed |
+| 0 | Success, or help was printed. `dotskills` without a command prints the help too |
 | 1 | The command ran and failed: a check found a problem, a file could not be written, the engine is missing |
-| 2 | The command was written wrongly: unknown command, unknown option, missing value or missing subcommand |
+| 2 | The command was written wrongly: unknown command, unknown option, missing subcommand, argument or value |
 
 - `dotskills hub`, `map`, `context`, `dm`, `guide`, `enable` and `disable` need a subcommand or a name. Without one they exit 2.
+- `hub` has one exception. If a required option is left out, for example `--stage` for `hub stamp`, the hub itself refuses the command: JSON with
+  the code `missing_argument` on stderr, exit code 1. An option without its value exits 2 as usual.
 - Usage errors name the wrong part and print the usage on stderr. They are found before anything is changed.
 - `install` also exits 2 when `config.json` is invalid. It changes nothing in that case.
 - `test-affected` exits 0 for every plan, including a full run. Read `mode` to see what it chose.
 - Commands that reach the engine return the engine's own exit code.
 
-The engine has its own argument checks. When you start it directly, a wrong `hub` command or option is reported as
-JSON on stderr with exit code 1, `context` ignores options it does not know, and its help is shorter.
+The engine, for example `~/.dotskills/bin/dotskills`, has its own argument checks. When you start it directly, it exits 2 without a message if there is
+no command or the command is unknown. A wrong `hub` command or option is reported as JSON on stderr with exit code 1, `context` ignores options it does not know, and its help is shorter.
 
 ## Output language
 

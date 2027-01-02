@@ -130,9 +130,10 @@ dotskills instructions --restore <ID>
   Consulta la [instalación del motor](../reference/troubleshooting.md#engine-installation).
 - **Control del flujo de trabajo.** En los proyectos que usan el hub, `hub-workflow-guard` comprueba cuatro cosas antes de que un agente trabaje: la issue, la
   especificación aprobada, el resumen al día y a quién pertenecen las rutas. No afecta a otros proyectos. Consulta las [protecciones](../reference/guardrails.md#hub-workflow-guard).
-- **CLI en inglés y coreano.** Todos los comandos tienen `--help` y las opciones incorrectas terminan con el código 2. Consulta la [referencia de la CLI](../reference/cli.md).
+- **CLI en inglés y coreano.** Todos los comandos tienen `--help`. `dotskills` sin nada más muestra la ayuda y termina con 0. Si falta un argumento o un comando u opción es desconocido, el código es 2.
+  El `hub` y el binario del motor tienen [excepciones](../reference/cli.md#exit-codes). Consulta la [referencia de la CLI](../reference/cli.md).
 - **Pruebas basadas en commits reales.** `R2Pass` y `Done` exigen un commit que exista en el repositorio y una revisión del contenido actual.
-  Consulta las [pruebas de revisión](../reference/hub.md#evidence).
+  Fuera de un repositorio Git solo se comprueba el formato del ID del commit. Consulta las [pruebas de revisión](../reference/hub.md#evidence).
 
 ### Skills
 
@@ -340,7 +341,7 @@ La interfaz web está disponible en English, 한국어, 日本語, 简体中文,
 - `--nodes-json` y `--add-node` aceptan JSON o la ruta de un archivo JSON.
 - Con `--base-version` y `--base-nodes`, `spec revise`, `spec approve` y `spec add-node` fallan con `STALE_BRIEF` si alguien cambió la especificación después de que la leyeras. Consulta la [edición simultánea](../reference/hub.md#editing-a-spec-at-the-same-time).
 - Salvo `brief` y `serve`, los comandos devuelven JSON. Con `--json` se imprime en una sola línea.
-- `--help` termina con 0. Si falta un subcomando o una opción es desconocida, el código es 2. Si falla una operación del hub, escribe en stderr un JSON con un campo `code` y termina con 1. Si ejecutas directamente el binario del motor, las opciones incorrectas del hub también terminan con 1. Consulta los [códigos de salida](../reference/cli.md#exit-codes).
+- `dotskills` sin nada más y `--help` muestran la ayuda y terminan con 0. Si falta un subcomando o un argumento, o si un comando o una opción es desconocido, el código es 2. Si falla una operación del hub, escribe en stderr un JSON con un campo `code` y termina con 1. También ocurre si falta una opción obligatoria del hub (`missing_argument`). Si ejecutas directamente el binario del motor, termina con 2 cuando no indicas un comando y con 1 cuando una opción del hub es incorrecta. Consulta los [códigos de salida](../reference/cli.md#exit-codes).
 - Los estados de una issue son `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done` y `Canceled`.
 - `import-linear` identifica los proyectos por su ID de Linear y las issues por su identificador. Al repetir la importación, actualiza lo que ha cambiado en la exportación y omite el resto. Con `--verify` compara el hub con la exportación y, si hay diferencias, no guarda nada. No compara `updatedAt`, que también cambia al editar una issue en el hub.
 

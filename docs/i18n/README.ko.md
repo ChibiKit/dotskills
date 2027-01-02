@@ -128,9 +128,10 @@ dotskills instructions --restore <ID>
   [엔진 설치](../reference/troubleshooting.md#engine-installation)를 보십시오.
 - **작업 흐름 가드.** hub를 쓰는 프로젝트에서 `hub-workflow-guard`가 에이전트의 작업 전에 네 가지를 확인합니다. 이슈, 승인된 명세,
   최신 브리프, 경로 소유권입니다. 다른 프로젝트에는 영향이 없습니다. [가드레일](../reference/guardrails.md#hub-workflow-guard)을 보십시오.
-- **영어와 한국어 CLI.** 모든 명령에 `--help`가 있고, 잘못된 옵션은 종료 코드 2로 끝납니다. [CLI 참조](../reference/cli.md)를 보십시오.
+- **영어와 한국어 CLI.** 모든 명령에 `--help`가 있습니다. `dotskills`만 실행하면 도움말을 보여 주고 0으로 끝납니다. 인자가 빠졌거나 모르는 명령·옵션이면 2로 끝납니다.
+  `hub` 명령과 직접 실행한 엔진에는 [예외](../reference/cli.md#exit-codes)가 있습니다. [CLI 참조](../reference/cli.md)를 보십시오.
 - **실제 커밋으로 남기는 근거.** `R2Pass`와 `Done`에는 저장소에 실제로 있는 커밋과 현재 내용에 대한 검수가 필요합니다.
-  [근거](../reference/hub.md#evidence)를 보십시오.
+  Git 저장소 밖에서는 커밋 ID의 형식만 확인합니다. [근거](../reference/hub.md#evidence)를 보십시오.
 
 ### 스킬
 
@@ -331,7 +332,7 @@ dotskills hub serve --port 4317
 - `--nodes-json`과 `--add-node`는 JSON이나 JSON 파일 경로를 받습니다.
 - `--base-version`과 `--base-nodes`를 주면, 읽은 뒤에 다른 사람이 명세를 바꿨을 때 `spec revise`, `spec approve`, `spec add-node`가 `STALE_BRIEF`로 실패합니다. [동시 편집](../reference/hub.md#editing-a-spec-at-the-same-time)을 보십시오.
 - `brief`와 `serve`를 뺀 결과는 JSON입니다. `--json`을 주면 한 줄로 출력합니다.
-- `--help`는 0으로 끝납니다. 하위 명령이 빠졌거나 모르는 옵션이 있으면 2로 끝납니다. hub 작업이 실패하면 `code`가 담긴 JSON을 stderr에 쓰고 1로 끝납니다. 엔진 실행 파일을 직접 부르면 잘못된 hub 옵션도 1로 끝납니다. [종료 코드](../reference/cli.md#exit-codes)를 보십시오.
+- `dotskills`만 실행하거나 `--help`를 주면 도움말을 보여 주고 0으로 끝납니다. 하위 명령이나 인자가 빠졌거나, 모르는 명령이나 옵션이 있으면 2로 끝납니다. hub 작업이 실패하면 `code`가 담긴 JSON을 stderr에 쓰고 1로 끝납니다. hub의 필수 옵션이 빠졌을 때(`missing_argument`)도 같습니다. 엔진 실행 파일을 직접 부르면 명령이 없을 때는 2로, hub 옵션이 잘못됐을 때는 1로 끝납니다. [종료 코드](../reference/cli.md#exit-codes)를 보십시오.
 - 이슈 상태는 `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done`, `Canceled` 중 하나입니다.
 - `import-linear`는 프로젝트를 Linear ID로, 이슈를 식별자로 찾습니다. 다시 가져오면 내보내기 파일에서 바뀐 항목만 갱신하고 나머지는 건너뜁니다. `--verify`를 주면 hub를 내보내기 파일과 비교하고, 다르면 아무것도 저장하지 않습니다. `updatedAt`은 hub에서 이슈를 고쳐도 바뀌므로 비교하지 않습니다.
 

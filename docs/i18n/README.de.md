@@ -129,9 +129,10 @@ dotskills instructions --restore <ID>
   Siehe [Installation der Engine](../reference/troubleshooting.md#engine-installation).
 - **Workflow-Schutz.** In Projekten mit Hub prüft `hub-workflow-guard` vier Dinge, bevor ein Agent arbeitet: Issue, freigegebene Spezifikation,
   aktuelles Briefing und Zuordnung der Pfade. Andere Projekte sind nicht betroffen. Siehe [Leitplanken](../reference/guardrails.md#hub-workflow-guard).
-- **CLI auf Englisch und Koreanisch.** Jeder Befehl kennt `--help`, und falsche Optionen enden mit Exitcode 2. Siehe [CLI-Referenz](../reference/cli.md).
+- **CLI auf Englisch und Koreanisch.** Jeder Befehl kennt `--help`. `dotskills` allein zeigt die Hilfe und endet mit 0. Fehlende Argumente, unbekannte Befehle und unbekannte Optionen enden mit 2.
+  Für `hub` und die direkt gestartete Engine gibt es [Ausnahmen](../reference/cli.md#exit-codes). Siehe [CLI-Referenz](../reference/cli.md).
 - **Nachweise mit echten Commits.** `R2Pass` und `Done` verlangen einen Commit, der im Repository existiert, und ein Review des aktuellen Inhalts.
-  Siehe [Nachweise](../reference/hub.md#evidence).
+  Außerhalb eines Git-Repositorys wird nur das Format der Commit-ID geprüft. Siehe [Nachweise](../reference/hub.md#evidence).
 
 ### Skills
 
@@ -340,7 +341,7 @@ Die Weboberfläche gibt es in English, 한국어, 日本語, 简体中文, 繁�
 - `--nodes-json` und `--add-node` akzeptieren JSON oder den Pfad zu einer JSON-Datei.
 - Mit `--base-version` und `--base-nodes` schlagen `spec revise`, `spec approve` und `spec add-node` mit `STALE_BRIEF` fehl, wenn jemand die Spezifikation geändert hat, nachdem du sie gelesen hast. Siehe [gleichzeitiges Bearbeiten](../reference/hub.md#editing-a-spec-at-the-same-time).
 - Bis auf `brief` und `serve` geben die Befehle JSON aus. Mit `--json` steht alles in einer Zeile.
-- `--help` endet mit 0. Fehlt ein Unterbefehl oder ist eine Option unbekannt, ist der Exitcode 2. Schlägt eine Hub-Aktion fehl, schreibt sie JSON mit dem Feld `code` auf stderr und endet mit 1. Startest du die Engine direkt, enden auch falsche Hub-Optionen mit 1. Siehe [Exitcodes](../reference/cli.md#exit-codes).
+- `dotskills` allein und `--help` zeigen die Hilfe und enden mit 0. Fehlt ein Unterbefehl oder ein Argument oder ist ein Befehl oder eine Option unbekannt, ist der Exitcode 2. Schlägt eine Hub-Aktion fehl, schreibt sie JSON mit dem Feld `code` auf stderr und endet mit 1. Das gilt auch, wenn eine nötige Hub-Option fehlt (`missing_argument`). Startest du die Engine direkt, endet sie ohne Befehl mit 2 und bei falschen Hub-Optionen mit 1. Siehe [Exitcodes](../reference/cli.md#exit-codes).
 - Ein Issue hat den Status `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done` oder `Canceled`.
 - `import-linear` ordnet Projekte über ihre Linear-ID und Issues über ihre Kennung zu. Ein erneuter Import aktualisiert, was sich im Export geändert hat, und überspringt den Rest. Mit `--verify` vergleicht der Befehl den Hub mit dem Export und speichert bei Abweichungen nichts. `updatedAt` wird nicht verglichen, weil es sich auch ändert, wenn du ein Issue im Hub bearbeitest.
 

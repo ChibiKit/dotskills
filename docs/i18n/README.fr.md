@@ -130,9 +130,10 @@ Par défaut, `instructions` ne produit qu’un aperçu. Pour appliquer les chang
   Voir l’[installation du moteur](../reference/troubleshooting.md#engine-installation).
 - **Contrôle du flux de travail.** Dans les projets qui utilisent le hub, `hub-workflow-guard` vérifie quatre points avant qu’un agent travaille : l’issue, la
   spécification approuvée, le brief à jour et l’appartenance des chemins. Les autres projets ne sont pas concernés. Voir les [garde-fous](../reference/guardrails.md#hub-workflow-guard).
-- **CLI en anglais et en coréen.** Chaque commande accepte `--help`, et une option incorrecte donne le code de sortie 2. Voir la [référence de la CLI](../reference/cli.md).
+- **CLI en anglais et en coréen.** Chaque commande accepte `--help`. `dotskills` seul affiche l’aide et se termine avec le code 0. Un argument manquant, une commande inconnue ou une option inconnue donne le code 2.
+  Le `hub` et le binaire du moteur ont des [exceptions](../reference/cli.md#exit-codes). Voir la [référence de la CLI](../reference/cli.md).
 - **Justificatifs liés à de vrais commits.** `R2Pass` et `Done` exigent un commit présent dans le dépôt et une revue du contenu actuel.
-  Voir les [justificatifs](../reference/hub.md#evidence).
+  Hors d’un dépôt Git, seul le format de l’identifiant du commit est vérifié. Voir les [justificatifs](../reference/hub.md#evidence).
 
 ### Skills
 
@@ -342,7 +343,7 @@ L’interface web existe en English, 한국어, 日本語, 简体中文, 繁體�
 - `--nodes-json` et `--add-node` acceptent du JSON ou le chemin d’un fichier JSON.
 - Avec `--base-version` et `--base-nodes`, `spec revise`, `spec approve` et `spec add-node` échouent avec `STALE_BRIEF` si quelqu’un a modifié la spécification après votre lecture. Voir les [modifications simultanées](../reference/hub.md#editing-a-spec-at-the-same-time).
 - À l’exception de `brief` et `serve`, les commandes renvoient du JSON. `--json` l’affiche sur une seule ligne.
-- `--help` se termine avec le code 0. Une sous-commande manquante ou une option inconnue donne le code 2. Si une opération du hub échoue, elle écrit du JSON avec un champ `code` sur stderr et se termine avec le code 1. Si vous lancez directement le binaire du moteur, une option incorrecte du hub donne aussi le code 1. Voir les [codes de sortie](../reference/cli.md#exit-codes).
+- `dotskills` seul et `--help` affichent l’aide et se terminent avec le code 0. Une sous-commande ou un argument manquant, une commande inconnue ou une option inconnue donne le code 2. Si une opération du hub échoue, elle écrit du JSON avec un champ `code` sur stderr et se termine avec le code 1. C’est aussi le cas s’il manque une option obligatoire du hub (`missing_argument`). Si vous lancez directement le binaire du moteur, il donne le code 2 sans commande et le code 1 pour une option incorrecte du hub. Voir les [codes de sortie](../reference/cli.md#exit-codes).
 - Une issue peut avoir l’un des états suivants — `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done` ou `Canceled`.
 - `import-linear` reconnaît les projets à leur ID Linear et les issues à leur identifiant. Un nouvel import met à jour ce qui a changé dans l’export et ignore le reste. Avec `--verify`, la commande compare le hub à l’export et n’enregistre rien en cas d’écart. Elle ne compare pas `updatedAt`, qui change aussi quand vous modifiez une issue dans le hub.
 

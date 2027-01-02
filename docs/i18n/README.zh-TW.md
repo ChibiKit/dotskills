@@ -123,9 +123,10 @@ dotskills instructions --restore <ID>
   請見[引擎安裝](../reference/troubleshooting.md#engine-installation)。
 - **工作流程防護。** 在使用 hub 的專案中，`hub-workflow-guard` 會在代理工作前檢查四件事：議題、已核准的規格、最新的簡報和路徑歸屬。
   其他專案不受影響。請見[防護規則](../reference/guardrails.md#hub-workflow-guard)。
-- **英文和韓文 CLI。** 每個指令都有 `--help`，錯誤的選項以結束代碼 2 結束。請見 [CLI 參考](../reference/cli.md)。
+- **英文和韓文 CLI。** 每個指令都有 `--help`。只執行 `dotskills` 會顯示說明，結束代碼為 0。缺少引數、指令不明或選項不明時，結束代碼為 2。
+  `hub` 和直接執行的引擎有[例外](../reference/cli.md#exit-codes)。請見 [CLI 參考](../reference/cli.md)。
 - **來自真實提交的證據。** `R2Pass` 和 `Done` 需要儲存庫中真實存在的提交，以及針對目前內容的審查。
-  請見[證據](../reference/hub.md#evidence)。
+  在 Git 儲存庫之外，只檢查提交 ID 的格式。請見[證據](../reference/hub.md#evidence)。
 
 ### 技能
 
@@ -316,7 +317,7 @@ dotskills hub serve --port 4317
 - `--nodes-json` 和 `--add-node` 接受 JSON 或 JSON 檔案路徑。
 - 使用 `--base-version` 和 `--base-nodes` 時，如果你讀取之後有人改了規格，`spec revise`、`spec approve` 和 `spec add-node` 會以 `STALE_BRIEF` 失敗。請見[同時編輯](../reference/hub.md#editing-a-spec-at-the-same-time)。
 - 除了 `brief` 和 `serve`，結果都是 JSON。`--json` 會印成一行。
-- `--help` 的結束代碼為 0。缺少子指令或選項不明時為 2。hub 操作失敗時，會把帶有 `code` 的 JSON 寫到 stderr，結束代碼為 1。直接執行引擎程式時，錯誤的 hub 選項也以 1 結束。請見[結束代碼](../reference/cli.md#exit-codes)。
+- 只執行 `dotskills` 或使用 `--help` 會顯示說明，結束代碼為 0。缺少子指令或引數、指令不明或選項不明時為 2。hub 操作失敗時，會把帶有 `code` 的 JSON 寫到 stderr，結束代碼為 1；缺少 hub 的必要選項（`missing_argument`）時也一樣。直接執行引擎程式時，沒有指令以 2 結束，錯誤的 hub 選項以 1 結束。請見[結束代碼](../reference/cli.md#exit-codes)。
 - 議題狀態為 `Todo`、`InProgress`、`R1Review`、`R1Fix`、`R2Pass`、`Done` 或 `Canceled`。
 - `import-linear` 以 Linear ID 比對專案，以識別碼比對議題。再次匯入時，只更新匯出檔中有變動的內容，其餘略過。加上 `--verify` 會把 hub 和匯出檔比對，若有差異就什麼都不儲存。不比對 `updatedAt`，因為在 hub 中編輯議題也會改變它。
 
