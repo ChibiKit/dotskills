@@ -1,7 +1,6 @@
 //! node·bun·deno 의 -e·-p 와 python 의 -c 에 적은 한 줄 코드가 환경변수 값을 출력하는지 읽는다. 코드를 돌리지 않는다.
 //! JS 쪽 짝은 `plugins/decision-memory/lib/env-dump.mjs` 의 `Code` 와 `inlineShows` 다. 규칙의 까닭과 한계는 거기에 적는다.
 use super::env_dump::{is_secret, re};
-use regex::Regex;
 use std::collections::HashMap;
 
 /// 한 줄 코드의 식이 내는 것. 뒤로 갈수록 많이 낸다. Mapping 은 환경변수 객체 자체라 이름으로 고르거나 이름만 돌 수 있다.
