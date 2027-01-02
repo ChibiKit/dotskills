@@ -197,8 +197,6 @@ fn check_rejects_the_same_options_as_the_js_checker() {
     };
     assert_eq!(both(&[]).0, 0);
     assert_eq!(both(&["--root", "../drifted"]).0, 1);
-    // 여러 번 적으면 마지막 것을 쓴다.
-    assert_eq!(both(&["--root", ".", "--root", "../drifted"]).0, 1);
     for (args, word) in [
         (&["--root=../drifted"][..], "--root=../drifted"),
         (&["--strict=true"], "--strict=true"),
@@ -208,11 +206,32 @@ fn check_rejects_the_same_options_as_the_js_checker() {
         (&["--root"], "--root"),
         (&["--root", ""], "--root"),
         (&["--root", "--strict"], "--root"),
+        (&["--root", ".", "--root", "../drifted"], "--root"),
+        (&["--root", "../drifted", "--root", "."], "--root"),
+        (&["--root", ".", "--strict", "--root", "."], "--root"),
     ] {
         let (code, out, err) = both(args);
         assert_eq!((code, out.as_str()), (2, ""), "{args:?}: {err}");
         assert!(err.contains(word) && err.contains("사용법: map check"), "{args:?}: {err}");
     }
+}
+
+/// 색인과 검색도 값을 받는 옵션을 두 번 받지 않는다.
+#[test]
+fn index_and_query_reject_repeated_value_options() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("a.rs"), "pub fn lookup() {}").unwrap();
+    for (args, code) in [
+        (&["index", "--db", "a.sqlite"][..], 0),
+        (&["query", "lookup", "--db", "a.sqlite", "--limit", "1", "--root", "."], 0),
+        (&["index", "--db", "a.sqlite", "--root", ".", "--root", "."], 2),
+        (&["index", "--db", "a.sqlite", "--db", "b.sqlite"], 2),
+        (&["query", "lookup", "--db", "a.sqlite", "--limit", "1", "--limit", "2"], 2),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_dotskills")).arg("map").args(args).current_dir(tmp.path()).output().unwrap();
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {out:?}");
+    }
+    assert!(!tmp.path().join("b.sqlite").exists());
 }
 
 /// `src` 아래의 vendor 는 프로젝트의 모듈이고, 그 밖의 vendor 는 받아 온 의존성이다.

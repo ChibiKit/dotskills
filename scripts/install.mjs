@@ -42,7 +42,7 @@ import { installStandaloneSkill } from "./lib/standalone-skill-install.mjs";
 import { installTierGuardHooks } from "./lib/tier-guard-install.mjs";
 
 const SCRIPT = fileURLToPath(import.meta.url), ROOT = path.resolve(path.dirname(SCRIPT), "..");
-const FLAGS = ["--dry-run", "--force", "--env", "--skip-gortex-download", "--prune-project-rules"];
+const FLAGS = ["--dry-run", "--force", "--skip-gortex-download", "--prune-project-rules"];
 const LISTS = ["--with", "--without", "--host"];
 
 // 커서 호스트마다 복사하지 않고 링크로 함께 쓰는 스킬.
@@ -175,8 +175,6 @@ async function run(args, env, home) {
   if (copied.newer) console.log(`로컬이 더 새것이라 건너뛴 파일 ${copied.newer}개 (덮어쓰려면 --force)`);
   for (const n of copied.notes.slice(0, 12)) console.log(`  ${n}`);
   if (copied.notes.length > 12) console.log(`  … 외 ${copied.notes.length - 12}건`);
-
-  if (flags.has("--env")) (await privateModule("env-restore.mjs"))?.restoreEnv({ root: ROOT, retiredPlugins, dry });
 
   const codex = hosts.includes("codex") ? findCodex(env.DOTSKILLS_CODEX_BIN) : null;
   const codexDirs = hosts.includes("codex") ? codexHomes({ home, env }) : [];

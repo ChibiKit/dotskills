@@ -90,6 +90,14 @@ fn query(db: &Connection, words: &[&str], limit: usize, json: bool) -> Result<St
         .join("\n"))
 }
 
+/// Store an option's value. Repeating the option is a usage error, so no value is silently dropped.
+fn once<T>(slot: &mut Option<T>, value: T) -> Result<()> {
+    if slot.replace(value).is_some() {
+        return Err(USAGE.into());
+    }
+    Ok(())
+}
+
 fn execute(args: &[String]) -> Result<String> {
     let mut args = args.iter().map(String::as_str);
     let cmd = args.next().ok_or(USAGE)?;
@@ -98,23 +106,24 @@ fn execute(args: &[String]) -> Result<String> {
         "index" => false,
         _ => return Err(USAGE.into()),
     };
-    let mut root = PathBuf::from(".");
+    let mut root = None;
     let mut db_path = None;
     let mut words = Vec::new();
-    let mut limit = 3usize;
+    let mut limit = None;
     let mut json = false;
     let mut with_guide = false;
     while let Some(arg) = args.next() {
         match arg {
-            "--root" => root = args.next().ok_or(USAGE)?.into(),
-            "--db" => db_path = Some(PathBuf::from(args.next().ok_or(USAGE)?)),
+            "--root" => once(&mut root, PathBuf::from(args.next().ok_or(USAGE)?))?,
+            "--db" => once(&mut db_path, PathBuf::from(args.next().ok_or(USAGE)?))?,
             "--json" if searching => json = true,
             "--with-guide" if searching => with_guide = true,
             "--limit" if searching => {
-                limit = args.next().ok_or(USAGE)?.parse()?;
-                if !(1..=100).contains(&limit) {
+                let count = args.next().ok_or(USAGE)?.parse::<usize>()?;
+                if !(1..=100).contains(&count) {
                     return Err(USAGE.into());
                 }
+                once(&mut limit, count)?;
             }
             word if searching && !word.starts_with('-') => words.push(word),
             _ => return Err(USAGE.into()),
@@ -123,6 +132,7 @@ fn execute(args: &[String]) -> Result<String> {
     if searching && words.is_empty() {
         return Err(USAGE.into());
     }
+    let (root, limit) = (root.unwrap_or_else(|| PathBuf::from(".")), limit.unwrap_or(3));
     if index::linked(&root.symlink_metadata()?) || !root.is_dir() {
         return Err("expected a regular root directory".into());
     }

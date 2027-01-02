@@ -41,6 +41,10 @@ test("--version 은 package.json 의 판이고, 모르는 명령과 잘못 쓴 �
     assert.match(r.stderr, /^dotskills <command>$/m);
   }
   assert.equal(run(["install", "--bad"], { env, cwd: work }).status, 1);
+  // 공개판에서 아무 일도 하지 않던 옵션. 받아들이면 무언가 한 것처럼 보인다.
+  const retired = run(["install", "--dry-run", "--env"], { env, cwd: work });
+  assert.equal(retired.status, 1, retired.stdout);
+  assert.match(retired.stderr, /옵션: --env/);
   assert.equal(run(["migrate", "--rollback", "none"], { env, cwd: work }).status, 1);
 }));
 

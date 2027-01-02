@@ -12,7 +12,7 @@
  *   node module-map.mjs sync  [--root DIR]   지도의 `- 파일:` 줄만 디스크 기준으로 재생성 (산문은 그대로)
  *
  * 종료 코드: 0 성공, 1 드리프트·엄격 모드 미분류·읽기 실패·지도 없음(check·sync)·lang-map/ext 오류,
- *           2 사용법 오류(알 수 없는 명령·옵션, 값 없는 --root)·.modular-build.json 파싱 실패·init 대상 지도가 이미 있음·init 할 소스 없음.
+ *           2 사용법 오류(알 수 없는 명령·옵션, 값이 없거나 두 번 적은 --root)·.modular-build.json 파싱 실패·init 대상 지도가 이미 있음·init 할 소스 없음.
  *
  * 설정(선택): 프로젝트 루트의 .modular-build.json
  *   { "soft": 400, "hard": 800, "ignore": ["legacy/**"], "ext": [".py",".ts"] }
@@ -87,17 +87,19 @@ let readFailures = 0, unclassifiedCount = 0;
 
 /** 옵션을 읽어 검사할 폴더를 돌려준다. 잘못 적었으면 까닭을 던진다. `check` 의 규칙과 글은 엔진의 `map/check.rs` 와 같다. */
 function parseOptions(args) {
-  let root = ".";
+  let root;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--root") {
-      root = args[++i];
-      if (!root || root.startsWith("-")) throw new Error("--root 에 폴더를 적어야 합니다");
+      const dir = args[++i];
+      if (!dir || dir.startsWith("-")) throw new Error("--root 에 폴더를 적어야 합니다");
+      if (root !== undefined) throw new Error("--root 는 한 번만 적어야 합니다");
+      root = dir;
     } else if (cmd === "check" && arg === "--recursive") recursiveCheck = true;
     else if (cmd === "check" && arg === "--strict") strict = true;
     else throw new Error(`알 수 없는 옵션: ${arg}`);
   }
-  return path.resolve(root);
+  return path.resolve(root ?? ".");
 }
 
 function loadConfig(root) {

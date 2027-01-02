@@ -161,9 +161,15 @@ fn the_engine_alone_answers_help_and_runs_native_commands() {
             let (code, out, err) = run(args);
             assert_eq!((code, err.as_str()), (Some(0), ""), "{args:?}: {out}");
             assert!(out.starts_with("dotskills <command>"), "{args:?}: {out}");
-            for name in ["map", "hub", "context", "tmp-clean", "--version"] {
-                assert!(out.lines().any(|line| line.trim_start().starts_with(name)), "{name}: {out}");
-            }
+            // 안내한 두 목록이 실제로 혼자 되는 명령, 저장소가 필요한 명령과 꼭 같다.
+            let alone: Vec<&str> = out.lines().skip(2).take_while(|line| !line.is_empty()).filter_map(|line| line.split_whitespace().next()).collect();
+            assert_eq!(alone, ["--help", "--version", "hub", "context", "map", "tmp-clean"], "{out}");
+            let mut scripts: Vec<&str> = out.lines().find_map(|line| line.trim_start().strip_prefix("저장소와 node 가 필요한 명령: ")).expect(&out).split(", ").collect();
+            let mut expected = listed(&script());
+            expected.retain(|name| !NATIVE.contains(&name.as_str()));
+            scripts.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(scripts, expected, "{out}");
         }
         assert_eq!(run(&["--version"]), (Some(0), format!("dotskills {}\n", env!("CARGO_PKG_VERSION")), String::new()));
         for name in ["map", "hub", "context", "tmp-clean"] {
@@ -183,9 +189,11 @@ fn the_engine_alone_answers_help_and_runs_native_commands() {
             assert_eq!(code, Some(0), "{args:?}: {out}{err}");
         }
         // 저장소의 스크립트가 꼭 필요한 명령은 여전히 까닭을 알리고 실패한다.
-        let (code, _, err) = run(&["doctor"]);
-        assert_eq!(code, Some(1), "{err}");
-        assert!(err.contains("error[scripts]"), "{err}");
+        for name in listed(&script()).iter().filter(|name| !NATIVE.contains(&name.as_str())) {
+            let (code, _, err) = run(&[name]);
+            assert_eq!(code, Some(1), "{name}: {err}");
+            assert!(err.contains("error[scripts]"), "{name}: {err}");
+        }
     }
 }
 

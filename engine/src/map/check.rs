@@ -246,20 +246,24 @@ struct Options {
 impl Options {
     /// `parseOptions` in module-map.mjs takes the same options and rejects the rest with the same words.
     fn parse(args: &[String]) -> std::result::Result<Self, String> {
-        let mut options = Self { root: ".".into(), recursive: false, strict: false };
+        let (mut root, mut recursive, mut strict) = (None, false, false);
         let mut args = args.iter().map(String::as_str);
         while let Some(arg) = args.next() {
             match arg {
-                "--recursive" => options.recursive = true,
-                "--strict" => options.strict = true,
+                "--recursive" => recursive = true,
+                "--strict" => strict = true,
                 "--root" => match args.next() {
-                    Some(dir) if !dir.is_empty() && !dir.starts_with('-') => options.root = dir.into(),
+                    Some(dir) if !dir.is_empty() && !dir.starts_with('-') => {
+                        if root.replace(dir).is_some() {
+                            return Err("--root 는 한 번만 적어야 합니다".into());
+                        }
+                    }
                     _ => return Err("--root 에 폴더를 적어야 합니다".into()),
                 },
                 _ => return Err(format!("알 수 없는 옵션: {arg}")),
             }
         }
-        Ok(options)
+        Ok(Self { root: root.unwrap_or(".").into(), recursive, strict })
     }
 }
 

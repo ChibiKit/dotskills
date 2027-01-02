@@ -42,7 +42,7 @@ test("check 가 아닌 명령도 모르는 옵션을 거절하고 지도를 쓰�
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "map-options-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(path.join(root, "a.js"), "// A");
-  for (const command of ["init", "stat", "sync"]) for (const args of [["--root"], [`--root=${root}`], ["--strict"], ["--recursive"]]) {
+  for (const command of ["init", "stat", "sync"]) for (const args of [["--root"], ["--root", root, "--root", root], [`--root=${root}`], ["--strict"], ["--recursive"]]) {
     const result = spawnSync(process.execPath, [path.resolve("plugins/modular-build/scripts/module-map.mjs"), command, ...args], { cwd: root, encoding: "utf8" });
     assert.deepEqual([result.status, result.stdout], [2, ""], `${command} ${args}: ${result.stderr}`);
     assert.match(result.stderr, new RegExp(`^map ${command}: .*--`));

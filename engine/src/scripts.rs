@@ -10,20 +10,26 @@ const COMMANDS: [&str; 14] = [
     "install", "enable", "disable", "doctor", "uninstall", "migrate", "instructions", "guide", "test-affected", "eval-gate", "hook-mode", "--help", "-h", "help",
 ];
 
-/// 저장소나 node 가 없을 때의 도움말. 이 엔진만으로 되는 명령만 적는다.
+/// 저장소나 node 가 없을 때의 도움말. 이 엔진만으로 되는 명령을 적고, 저장소가 필요한 명령은 `COMMANDS` 에서 가져와 잇는다.
 const STANDALONE: &str = "dotskills <command>
 
-  map        index | query <keywords...> | check   모듈 지도
+  --help     이 도움말
+  --version  엔진의 판
   hub        명세·이슈·소유권·증거를 두는 작업 허브
   context    search | stats | prune   줄여 둔 출력
+  map        index | query <keywords...> | check   모듈 지도
   tmp-clean  임시 폴더 정리
-  --version
 
-  상세 옵션은 각 명령의 --help 참조.
-  install·doctor 등 나머지 명령은 dotskills 저장소와 node 가 필요합니다. 저장소에서 node scripts/install.mjs 를 실행하십시오.";
+  위 명령은 이 엔진만으로 됩니다. 상세 옵션은 hub·context·map·tmp-clean 의 --help 참조.
+  저장소를 이으려면 dotskills 저장소에서 node scripts/install.mjs 를 실행하십시오.";
 
 fn is_help(command: &OsStr) -> bool {
     ["--help", "-h", "help"].iter().any(|name| command == OsStr::new(name))
+}
+
+fn print_standalone_help() {
+    let scripts: Vec<&str> = COMMANDS.into_iter().filter(|name| !is_help(OsStr::new(name))).collect();
+    println!("{STANDALONE}\n  저장소와 node 가 필요한 명령: {}", scripts.join(", "));
 }
 
 fn repository() -> Option<PathBuf> {
@@ -47,7 +53,7 @@ pub fn run(args: &[std::ffi::OsString]) -> Option<i32> {
         .filter(|file| file.is_file())
     else {
         if is_help(command) {
-            println!("{STANDALONE}");
+            print_standalone_help();
             return Some(0);
         }
         eprintln!("error[scripts]: dotskills 저장소를 찾지 못했습니다. 저장소에서 node scripts/install.mjs 를 실행하십시오");
@@ -56,7 +62,7 @@ pub fn run(args: &[std::ffi::OsString]) -> Option<i32> {
     match Command::new("node").arg(cli).args(args).status() {
         Ok(status) => Some(status.code().unwrap_or(1)),
         Err(_) if is_help(command) => {
-            println!("{STANDALONE}");
+            print_standalone_help();
             Some(0)
         }
         Err(e) => {

@@ -70,13 +70,13 @@ Git 목록 조회가 실패하면 표준 오류에 사유를 한 줄로 출력�
 종료 1을 반환합니다. 읽기 오류가 발생하면 `sync`와 `init`은 지도를 쓰지 않습니다.
 쓰기가 끝난 뒤 `check`로 파일 목록의 드리프트를 확인합니다. 쓰기 훅은 분류 파일 읽기 오류를 훅 메시지로 알립니다.
 
-옵션은 `--root DIR`, `check`의 `--recursive`·`--strict`뿐입니다. `--root=DIR`·`--strict=true`처럼 `=`로 붙여 쓰거나 잘못 적으면
+옵션은 `--root DIR`, `check`의 `--recursive`·`--strict`뿐입니다. `--root=DIR`·`--strict=true`처럼 `=`로 붙여 쓰거나 잘못 적으면, 또는 `--root`를 두 번 적으면
 검사하지 않고 종료 2를 반환합니다. `dotskills map check`도 같은 글과 종료 코드로 거절합니다.
 
 `ext`는 문자열 배열이어야 합니다. 값이 잘못되면 검사 명령은 종료 1을 반환하고 쓰기 훅은 설정 오류를 알립니다.
 
 `module-map.mjs` 종료 코드: 0 성공, 1 드리프트·엄격 모드 미분류·읽기 실패·지도 없음(`check`·`sync`)·lang-map 및 `ext` 오류,
-2 알 수 없는 명령·옵션·값 없는 `--root`·`.modular-build.json` 파싱 실패·`init` 대상 지도가 이미 있음·`init` 할 소스 없음.
+2 알 수 없는 명령·옵션·값이 없거나 두 번 적은 `--root`·`.modular-build.json` 파싱 실패·`init` 대상 지도가 이미 있음·`init` 할 소스 없음.
 
 ## §D. 신규 도입
 
