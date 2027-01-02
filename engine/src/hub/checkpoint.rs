@@ -5,6 +5,7 @@ use super::{
     sql::*,
     store::{HubStore, NewEvent},
     types::*,
+    workflow::{fingerprint::TreePrint, freshness::{SpecBasis, SyncV1}},
 };
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -18,6 +19,8 @@ pub struct Worktree {
     pub head_sha: String,
     /// `git status --short` 의 줄 그대로.
     pub dirty_files: Vec<String>,
+    /// `--auto` 로 남길 때만 있다. 훅(`hub guard-check`)은 이것이 있는 기록만 증거로 본다.
+    pub evidence: Option<TreePrint>,
 }
 
 impl Worktree {
@@ -31,6 +34,7 @@ impl Worktree {
         Self {
             head_sha: git(&["rev-parse", "--short", "HEAD"]).trim().to_owned(),
             dirty_files: git(&["status", "--short"]).lines().map(str::to_owned).collect(),
+            evidence: None,
         }
     }
 }
@@ -46,6 +50,10 @@ impl HubStore {
             });
             if kept < tree.dirty_files.len() {
                 payload["dirtyFilesOmitted"] = json!(tree.dirty_files.len() - kept);
+            }
+            if let Some(print) = &tree.evidence {
+                let spec = issue.spec_id.map(|id| SpecBasis::of(tx, &spec(tx, id)?)).transpose()?;
+                payload["syncV1"] = json!(SyncV1 { spec, tree: print.clone() });
             }
             let head = if tree.head_sha.is_empty() { "no commit" } else { &tree.head_sha };
             let mut summary = format!("{head}, {} changed files", tree.dirty_files.len());
@@ -81,6 +89,10 @@ pub(super) fn latest(conn: &Connection, id: IssueId) -> HubResult<Option<Value>>
             }
             (Note::Unreadable, payload) => json!({ "note": event.summary, "payload": payload }),
         };
+        // 훅이 견주는 지문이다. 에이전트가 읽을 지시가 아니므로 브리프의 자리를 쓰지 않는다.
+        if let Some(fields) = restored.as_object_mut() {
+            fields.remove("syncV1");
+        }
         restored["createdAt"] = json!(event.created_at);
         restored
     }))

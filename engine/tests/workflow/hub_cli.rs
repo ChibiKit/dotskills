@@ -426,8 +426,11 @@ fn checkpoint_is_an_event_that_the_next_brief_restores() {
     let hash = h.ok("brief HUB-1")["brief_hash"].clone();
     let saved = h.ok("checkpoint HUB-1 --auto --note halfway --agent dev");
     assert_eq!((&saved["kind"], &saved["issueId"], &saved["agent"]), (&json!("checkpoint"), &json!("HUB-1"), &json!("dev")));
+    let mut payload = saved["payload"].clone();
+    let sync = payload.as_object_mut().unwrap().remove("syncV1").unwrap();
+    assert_eq!((&sync["headOid"], sync.get("specId")), (&json!(git("rev-parse HEAD")), None));
     assert_eq!(
-        saved["payload"],
+        payload,
         json!({ "issueId": "HUB-1", "headSha": git("rev-parse --short HEAD"), "dirtyFiles": ["?? 작업.rs"], "note": "halfway", "agent": "dev", "briefHash": hash })
     );
     let stored: i64 = h.db().query_row("SELECT count(*) FROM events WHERE kind='checkpoint'", [], |r| r.get(0)).unwrap();
@@ -436,6 +439,7 @@ fn checkpoint_is_an_event_that_the_next_brief_restores() {
     let brief = h.ok("brief HUB-1 --budget-tokens 9000");
     assert_eq!(brief["brief_hash"], hash, "체크포인트는 지시가 아니므로 해시를 바꾸지 않는다");
     assert_eq!((&brief["latestCheckpoint"]["note"], &brief["latestCheckpoint"]["createdAt"]), (&json!("halfway"), &saved["createdAt"]));
+    assert_eq!(brief["latestCheckpoint"].get("syncV1"), None, "훅이 쓰는 지문은 지시에 싣지 않는다");
     assert!(brief["events"].as_array().unwrap().iter().all(|e| e["kind"] != "checkpoint"));
     let compact = run_cli(&h.args("brief HUB-1")).unwrap();
     let lines: Vec<&str> = compact.lines().collect();

@@ -26,7 +26,8 @@ test("사전: 가드레일의 키와 자리표시가 여덟 언어에서 같다"
     assert.deepEqual(own(code), own("en"), code);
     for (const key of own("en")) {
       assert.deepEqual(holes(dictionaries[code][key]), holes(dictionaries.en[key]), `${code} ${key}`);
-      if (code !== "en") assert.notEqual(dictionaries[code][key], dictionaries.en[key], `${code} ${key}: 번역하지 않았다`);
+      // 훅이 내는 한 줄의 틀이라 옮길 말이 없다.
+      if (code !== "en" && key !== "guardrails.workflow.block.line") assert.notEqual(dictionaries[code][key], dictionaries.en[key], `${code} ${key}: 번역하지 않았다`);
     }
     for (const mode of MODES) for (const group of ["guardrailsMode", "guardrailsHint"]) assert.ok(dictionaries[code][`${group}.${mode}`], `${code} ${mode}`);
   }
@@ -36,6 +37,21 @@ test("mode 의 이름이 화면과 훅에서 같다", () => {
   const names = (text) => text.match(/"[a-z-]+"/g).map((name) => JSON.parse(name));
   assert.deepEqual(names(read("guardrails.js").match(/const MODES = \[([^\]]+)\]/)[1]), MODES);
   assert.deepEqual(names(fs.readFileSync(new URL("../plugins/verify-harness/scripts/py-guard.mjs", import.meta.url), "utf8").match(/const MODES = new Set\(\[([^\]]+)\]/)[1]), MODES);
+});
+
+const ON = { enabled: true, gates: { issue: true, spec: true, freshness: true, conflict: true } };
+/** 허브 스위치에 보이는 값과, 누를 수 있는 칸. */
+const hubForm = (page) => page.evaluate(() => {
+  const all = [...document.querySelectorAll('dialog input[name^="workflow"]')];
+  return { on: all.filter((el) => el.checked).map((el) => el.name), usable: all.filter((el) => !el.disabled).map((el) => el.name) };
+});
+const GATE_NAMES = ["workflow-issue", "workflow-spec", "workflow-freshness", "workflow-conflict"];
+const words = (name) => dictionaries.en[`guardrails.workflow.${name}`];
+
+test("게이트의 이름과 순서가 화면과 엔진에서 같다", () => {
+  const ui = read("guardrails.js").match(/const GATES = \[([^\]]+)\]/)[1].match(/\w+/g);
+  const engine = fs.readFileSync(new URL("../engine/src/hub/workflow/config.rs", import.meta.url), "utf8").match(/take\(map, \["issue"([^\]]+)\]/)[0].match(/"(\w+)"/g).map((name) => JSON.parse(name));
+  assert.deepEqual(ui, engine);
 });
 
 const open = async (page) => { await page.click("#guardrails"); await page.see("dialog h2", "Guardrails"); };
@@ -80,7 +96,7 @@ scenario("열기·고치기·저장", async ({ hub, page, sent, clean }) => {
   await closed(page);
   const expected = { mode: "always", blockPythonExec: true, allowPaths: ["apps/example-app", XSS, "not/added/yet"] };
   const { baseVersion, ...body } = sent("PUT", API).body;
-  assert.deepEqual(body, expected, "Add 를 누르지 않은 글도 저장한다");
+  assert.deepEqual(body, { ...expected, hubWorkflowGuard: ON }, "Add 를 누르지 않은 글도 저장한다");
   assert.match(baseVersion, /^[0-9a-f]{64}$/, "무엇을 보고 고쳤는지 밝힌다");
 
   await open(page);
@@ -118,7 +134,7 @@ scenario("저장하는 동안에는 아무 칸도 고칠 수 없다", async ({ h
   const edited = { mode: "rust-only", blockPythonExec: false, allowPaths: ["apps/a", "apps/b"] };
   await open(page);
   const all = (await enabled()).length;
-  assert.equal(all, MODES.length + 5, "mode 넷, 실행 차단, 경로 칸, Remove, Add, Save");
+  assert.equal(all, MODES.length + 5 + 5, "mode 넷, 실행 차단, 경로 칸, Remove, Add, Save, 허브 스위치 다섯");
   await page.click("dialog label.guard-mode", "Rust only");
   await page.fill("#guard-path", "apps/b"); // Add 를 누르지 않은 글: 저장할 때 목록이 다시 그려진다
 
@@ -143,7 +159,7 @@ scenario("저장하는 동안에는 아무 칸도 고칠 수 없다", async ({ h
   await page.see(".toast", "Guardrails saved");
   await closed(page);
   const { baseVersion, ...body } = sent("PUT", API).body;
-  assert.deepEqual(body, edited);
+  assert.deepEqual(body, { ...edited, hubWorkflowGuard: ON });
 });
 
 scenario("서버와 같은 단위로 경로의 상한을 보고, 넘으면 글을 남긴 채 까닭을 알린다", async ({ hub, page, sent }) => {
@@ -202,6 +218,40 @@ scenario("다른 창이 먼저 저장했으면 알리고, 두 창의 수정을 �
   assert.deepEqual([hub.db.guardrails.mode, hub.db.guardrails.blockPythonExec, hub.db.guardrails.allowPaths], Object.values(merged));
 });
 
+scenario("허브 스위치: 마스터를 꺼도 고른 값은 남고, 다른 창의 수정과 하나씩 합친다", async ({ hub, page, sent, expectedRefusals }) => {
+  expectedRefusals.push(API);
+  await open(page);
+  assert.deepEqual(await hubForm(page), { on: ["workflowEnabled", ...GATE_NAMES], usable: ["workflowEnabled", ...GATE_NAMES] });
+  await page.see("dialog [role=status]", words("active"));
+  await page.see("dialog [role=status]", words("unverified"));
+  await page.click("dialog label.guard-mode", words("issue"));
+  await page.see("dialog [role=status]", words("noTarget"));
+  await page.click("dialog label.guard-mode", words("enabled"));
+  await page.see("dialog [role=status]", words("disabled"));
+  assert.deepEqual(await hubForm(page), { on: GATE_NAMES.slice(1), usable: ["workflowEnabled"] });
+
+  const elsewhere = { enabled: true, gates: { ...ON.gates, spec: false } };
+  hub.db.guardrails.hubWorkflowGuard = elsewhere;
+  await page.click("dialog button", "Save guardrails");
+  await page.see("dialog .form-error", "changed in another window");
+  assert.deepEqual(hub.db.guardrails.hubWorkflowGuard, elsewhere);
+  assert.deepEqual(await hubForm(page), { on: ["workflow-freshness", "workflow-conflict"], usable: ["workflowEnabled"] });
+  await page.click("dialog button", "Save guardrails");
+  await closed(page);
+  assert.deepEqual(sent("PUT", API).body.hubWorkflowGuard, { enabled: false, gates: { issue: false, spec: false, freshness: true, conflict: true } });
+});
+
+scenario("이 칸을 모르는 옛 서버에서는 읽기만 하고 보내지 않는다", async ({ hub, page, sent }) => {
+  delete hub.db.guardrails.hubWorkflowGuard;
+  await open(page);
+  assert.deepEqual(await hubForm(page), { on: [], usable: [] });
+  await page.see("dialog [role=status]", words("unsupported"));
+  await page.click("dialog label.guard-mode", "Rust only");
+  await page.click("dialog button", "Save guardrails");
+  await closed(page);
+  assert.equal("hubWorkflowGuard" in sent("PUT", API).body, false);
+});
+
 scenario("여덟 언어와 좁은 화면에서 잘리지 않는다", async ({ hub, page, clean }) => {
   hub.db.guardrails.allowPaths = ["apps/example-app", "a-folder-with-a-very-long-name/".repeat(6)];
   for (const width of [1440, 390]) {
@@ -247,7 +297,7 @@ test("실제 서버: 화면에서 저장한 예외를 파일과 훅이 그대로
   await page.fill("#guard-path", "apps/example-app");
   await page.click("dialog button", "Save guardrails");
   await page.see(".toast", "Guardrails saved");
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { scope: "auto", mode: "auto", blockPythonExec: false, allowPaths: ["apps/example-app"], allowModules: ["pip"], approvedBy: "user" });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { scope: "auto", mode: "auto", blockPythonExec: false, allowPaths: ["apps/example-app"], hubWorkflowGuard: ON, allowModules: ["pip"], approvedBy: "user" });
   assert.equal(denied(), false);
 
   fs.writeFileSync(file, "{broken");

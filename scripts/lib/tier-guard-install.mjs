@@ -6,11 +6,12 @@ import { codexHomes, hasCodexPlugin } from "./codex-homes.mjs";
 import { discoverAgyConfigDirs, grokHome, hookNameIn, placeGrokHooks, placeHooks, syncFile } from "./hook-files.mjs";
 import { patching } from "./host-config-patch.mjs";
 import { ALL_HOSTS, findCommand } from "./machine.mjs";
+import { AGY_BLOCK, agyHubBlock, codexHubHooks, GROK_DELEGATES, HUB_HANDLERS } from "./workflow-hooks.mjs";
 
 export { discoverAgyConfigDirs };
 
 // 같은 파일 이름을 쓰는 jev 와 blind-audit 을 폴더로 가린다. 폴더를 모르는 옛 등록은 뒤의 파일 이름에 걸려 빠진다.
-const guardName = hookNameIn(["jev/hooks-handlers/on-pre-dispatch.mjs", "blind-audit/hooks-handlers/on-pre-dispatch.mjs", "on-pre-dispatch.mjs", "on-pre-write.mjs", "on-pre-shell-py.mjs"]);
+const guardName = hookNameIn(["jev/hooks-handlers/on-pre-dispatch.mjs", "blind-audit/hooks-handlers/on-pre-dispatch.mjs", "on-pre-dispatch.mjs", "on-pre-write.mjs", "on-pre-shell-py.mjs", ...HUB_HANDLERS]);
 
 function syncDirRecursive(src, dst, dry) {
   if (!fs.existsSync(src)) return 0;
@@ -40,7 +41,7 @@ function syncDirRecursive(src, dst, dry) {
  * 설치된 호스트의 훅 등록에 실패하거나 위치를 못 찾으면 ok: false 를 반환한다.
  */
 export const installTierGuardHooks = patching(function registerTierGuard({ root, home = os.homedir(), env = process.env, dry = false, hosts = ALL_HOSTS, plugins = ["jev", "verify-harness", "blind-audit"], configs }) {
-  const notes = [];
+  const notes = [], slash = (file) => file.replace(/\\/g, "/"), bridge = path.join(dotskillsHome({ home, env }), "hooks", "hook-bridge.mjs");
   let ok = true;
   const [jevSrc, vhSrc, baSrc] = ["jev", "verify-harness", "blind-audit"].map((name) => {
     const dir = path.join(root, "plugins", name);
@@ -66,6 +67,7 @@ export const installTierGuardHooks = patching(function registerTierGuard({ root,
       if (updated) notes.push(`Antigravity jev 스킬 갱신(${dir}): ${updated}개 파일`);
       if (vhSrc) {
         const vhUpdated = syncDirRecursive(vhSrc, vhDest, dry);
+        syncFile(path.join(root, "scripts", "hook-bridge.mjs"), bridge, dry);
         if (vhUpdated) notes.push(`Antigravity verify-harness 스킬 갱신(${dir}): ${vhUpdated}개 파일`);
       }
       if (baSrc) {
@@ -98,6 +100,7 @@ export const installTierGuardHooks = patching(function registerTierGuard({ root,
             },
           ],
         };
+        hooksObj[AGY_BLOCK] = agyHubBlock(vhDest, bridge, hooksObj[AGY_BLOCK]);
       }
       if (baSrc) {
         const baCmd = `node "${path.join(baDest, "hooks-handlers", "on-pre-dispatch.mjs").replace(/\\/g, "/")}"`;
@@ -134,6 +137,7 @@ export const installTierGuardHooks = patching(function registerTierGuard({ root,
         const hasVhPluginCache = hasCodexPlugin(codexDir, "verify-harness");
         const hasBaPluginCache = hasCodexPlugin(codexDir, "blind-audit");
         const wanted = [];
+        let hub = { PreToolUse: [], Stop: [] };
         const want = (matcher, command) => wanted.push({ matcher, hooks: [{ type: "command", command, timeout: 5 }] });
         // 이 홈에서 Codex 플러그인으로 이미 돌면 중복 등록하지 않는다.
         if (jevSrc && !hasJevPluginCache) want("Agent|Task|Bash|shell", codexCmd);
@@ -143,6 +147,7 @@ export const installTierGuardHooks = patching(function registerTierGuard({ root,
           if (!hasVhPluginCache) {
             want("Write|Edit|MultiEdit|NotebookEdit|apply_patch", `node "${path.join(vhCodexDest, "hooks-handlers", "on-pre-write.mjs").replace(/\\/g, "/")}"`);
             want("Bash|PowerShell|shell|shell_command|exec_command", `node "${path.join(vhCodexDest, "hooks-handlers", "on-pre-shell-py.mjs").replace(/\\/g, "/")}"`);
+            hub = codexHubHooks(vhCodexDest, vhSrc);
           }
         }
         if (baSrc) {
@@ -152,7 +157,10 @@ export const installTierGuardHooks = patching(function registerTierGuard({ root,
         }
         const { changed } = configs.editJson(codexHooksPath, (value) => {
           value.hooks = value.hooks && typeof value.hooks === "object" ? value.hooks : {};
-          value.hooks.PreToolUse = placeHooks(value.hooks.PreToolUse, wanted, guardName);
+          value.hooks.PreToolUse = placeHooks(value.hooks.PreToolUse, [...wanted, ...hub.PreToolUse], guardName);
+          // 남의 Stop 만 있거나 아무것도 없으면 그대로 둔다.
+          const stop = placeHooks(value.hooks.Stop, hub.Stop, guardName);
+          if (stop.length) value.hooks.Stop = stop; else delete value.hooks.Stop;
         });
         if (changed) notes.push(`Codex 가드 훅 ${hasJevPluginCache ? "중복 정리" : "등록"}: ${codexHooksPath}`);
     } catch (e) {
@@ -164,16 +172,16 @@ export const installTierGuardHooks = patching(function registerTierGuard({ root,
   // 3) Grok: 도구 이름과 입력 칸이 달라 훅 다리를 거친다.
   if (hosts.includes("grok")) {
     try {
-      const slash = (file) => file.replace(/\\/g, "/"), bridge = path.join(dotskillsHome({ home, env }), "hooks", "hook-bridge.mjs");
       syncFile(path.join(root, "scripts", "hook-bridge.mjs"), bridge, dry);
       // jev 의 하위 에이전트 검사는 Claude 모델 이름을 견주므로 Antigravity 처럼 셸만 본다.
-      const guards = [["jev", jevSrc, "Bash"], ["verify-harness", vhSrc, "Edit|Write|write|MultiEdit|NotebookEdit|Bash|Shell|run_terminal_command|run_terminal_cmd|StrReplace|search_replace|hashline_edit|EditNotebook|apply_patch"], ["blind-audit", baSrc, "Bash"]].filter(([, src]) => src);
+      const guards = [["jev", jevSrc, "Bash"], ["verify-harness", vhSrc, `Edit|Write|write|MultiEdit|NotebookEdit|Bash|Shell|run_terminal_command|run_terminal_cmd|StrReplace|search_replace|hashline_edit|EditNotebook|apply_patch|${GROK_DELEGATES}`], ["blind-audit", baSrc, "Bash"]].filter(([, src]) => src);
+      const command = (event, dest) => `node "${slash(bridge)}" grok ${event} "${slash(path.join(dest, "hooks", "hooks.json"))}"`, skill = (name) => path.join(grokHome({ home, env }), "skills", name);
       const wanted = guards.map(([name, src, matcher]) => {
-        const dest = path.join(grokHome({ home, env }), "skills", name), updated = syncDirRecursive(src, dest, dry);
+        const dest = skill(name), updated = syncDirRecursive(src, dest, dry);
         if (updated) notes.push(`Grok ${name} 스킬 갱신: ${updated}개 파일`);
-        return { matcher, hooks: [{ type: "command", command: `node "${slash(bridge)}" grok PreToolUse "${slash(path.join(dest, "hooks", "hooks.json"))}"`, timeout: 10 }] };
+        return { matcher, hooks: [{ type: "command", command: command("PreToolUse", dest), timeout: 10 }] };
       });
-      const file = placeGrokHooks({ home, env, configs, events: { PreToolUse: wanted }, nameOf: hookNameIn(guards.map(([name]) => `${name}/hooks/hooks.json`)) });
+      const file = placeGrokHooks({ home, env, configs, events: { PreToolUse: wanted, ...(vhSrc && { Stop: [{ hooks: [{ type: "command", command: command("Stop", skill("verify-harness")), timeout: 10 }] }] }) }, nameOf: hookNameIn(guards.map(([name]) => `${name}/hooks/hooks.json`)) });
       if (file) notes.push(`Grok 가드 훅 등록: ${file}`);
     } catch (e) {
       notes.push(`오류: Grok 가드 훅 등록 실패: ${e?.message || e}`);

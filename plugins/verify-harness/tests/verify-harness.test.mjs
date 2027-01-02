@@ -508,3 +508,25 @@ test("호스트별 쓰기와 셸 입력에 같은 정책을 적용한다", t => 
   assert.equal(reason(tool("Write", { file_path: "plugins/verify-harness/py-guard.json" })), "");
   assert.equal(reason(tool("Edit", { file_path: "plugins/jev/hooks-handlers/on-pre-dispatch.mjs" })), "");
 });
+
+test("hub-workflow-guard: 허브가 있으면 엔진이 없을 때 편집과 완료를 막고, 허브가 없으면 조용하다", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "vh-hub-"));
+  try {
+    fs.mkdirSync(path.join(tmp, ".git"));
+    const env = { ...process.env, DOTSKILLS_HOME: path.join(tmp, "home"), DOTSKILLS_BIN: path.join(tmp, "none") };
+    for (const name of ["GUARD_OFF", "CLAUDE_PROJECT_DIR", "DOTSKILLS_SKIP_HOOKS"]) delete env[name];
+    const run = (name, input) => {
+      const res = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "hooks-handlers", `${name}.mjs`)], { input: JSON.stringify({ cwd: tmp, ...input }), env, encoding: "utf8" });
+      assert.equal(res.status, 0, res.stderr);
+      return res.stdout;
+    };
+    const edit = { tool_name: "Edit", tool_input: { file_path: "a.js" } }, done = { stop_hook_active: false, dotskills_turn_work: [{ name: "Edit", input: {} }] };
+    assert.deepEqual([run("on-hub-pretool", edit), run("on-hub-stop", done)], ["", ""]);
+    fs.mkdirSync(path.join(tmp, ".dotskills"));
+    fs.writeFileSync(path.join(tmp, ".dotskills", "hub.sqlite"), "");
+    assert.equal(JSON.parse(run("on-hub-pretool", edit)).hookSpecificOutput.permissionDecision, "deny");
+    assert.equal(JSON.parse(run("on-hub-stop", done)).decision, "block");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

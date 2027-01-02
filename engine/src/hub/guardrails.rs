@@ -1,10 +1,11 @@
-//! `py-guard` 훅의 예외 설정(`<DOTSKILLS_HOME>/py-allow.json`)을 화면에서 읽고 쓴다. 이 파일이 단일 원천이고 데이터베이스에는 두지 않는다.
+//! `py-guard` 훅의 예외와 `hub-workflow-guard` 훅의 스위치(`<DOTSKILLS_HOME>/py-allow.json`)를 화면에서 읽고 쓴다. 이 파일이 단일 원천이고 데이터베이스에는 두지 않는다.
 //! 읽는 규칙은 `plugins/verify-harness/scripts/py-guard.mjs` 의 `loadPyGuardConfig` 와 같아야 한다.
 //! 토큰·Origin·Host·본문 크기는 `server` 가 먼저 본다. 여기서는 값만 본다.
 use super::{
     reply::Response,
     request::{Method, Request},
     server::{bad, not_found, ApiError, ApiResult, ErrorKind},
+    workflow::config::WorkflowGuard,
 };
 use serde::{de::IgnoredAny, Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -43,10 +44,10 @@ struct Member {
 
 /// JSON 객체의 맨 바깥 칸들. 적힌 순서를 지킨다.
 #[derive(Debug, Default)]
-struct Members(Vec<Member>);
+pub(super) struct Members(Vec<Member>);
 
 impl Members {
-    fn parse(text: &str) -> serde_json::Result<Self> {
+    pub(super) fn parse(text: &str) -> serde_json::Result<Self> {
         // 모양은 여기서 모두 검사한다. 아래는 칸의 경계만 찾는다.
         serde_json::from_str::<HashMap<String, IgnoredAny>>(text)?;
         let mut rest = text.trim_start().strip_prefix('{').unwrap_or_default();
@@ -58,14 +59,21 @@ impl Members {
         Ok(Self(members))
     }
 
-    /// 같은 이름이 여럿이면 훅의 `JSON.parse` 처럼 뒤의 것이 이긴다.
+    /// 적힌 글자 그대로의 값. 같은 이름이 여럿이면 훅의 `JSON.parse` 처럼 뒤의 것이 이긴다.
+    pub(super) fn raw(&self, name: &str) -> Option<&str> {
+        self.0.iter().rfind(|member| member.name == name).map(|member| member.raw.as_str())
+    }
+
     fn get(&self, name: &str) -> serde_json::Result<Option<Value>> {
-        self.0.iter().rfind(|member| member.name == name).map(|member| serde_json::from_str(&member.raw)).transpose()
+        self.raw(name).map(serde_json::from_str).transpose()
     }
 
     /// 있던 자리에 쓰고, 없으면 끝에 붙인다.
     fn set(&mut self, name: &str, value: &impl Serialize) -> serde_json::Result<()> {
-        let raw = serde_json::to_string_pretty(value)?.replace('\n', "\n  ");
+        self.set_raw(name, serde_json::to_string_pretty(value)?.replace('\n', "\n  "))
+    }
+
+    pub(super) fn set_raw(&mut self, name: &str, raw: String) -> serde_json::Result<()> {
         let member = Member { name: name.to_owned(), key: serde_json::to_string(name)?, raw };
         let at = self.0.iter().position(|member| member.name == name).unwrap_or(self.0.len());
         self.0.retain(|member| member.name != name);
@@ -73,9 +81,15 @@ impl Members {
         Ok(())
     }
 
-    fn to_text(&self) -> String {
-        let lines: Vec<_> = self.0.iter().map(|Member { key, raw, .. }| format!("  {key}: {raw}")).collect();
-        format!("{{\n{}\n}}\n", lines.join(",\n"))
+    /// `depth` 겹 안에 놓일 글.
+    pub(super) fn render(&self, depth: usize) -> String {
+        let pad = "  ".repeat(depth);
+        let lines: Vec<_> = self.0.iter().map(|Member { key, raw, .. }| format!("{pad}  {key}: {raw}")).collect();
+        format!("{{\n{}\n{pad}}}", lines.join(",\n"))
+    }
+
+    pub(super) fn to_text(&self) -> String {
+        self.render(0) + "\n"
     }
 }
 
@@ -92,16 +106,24 @@ fn next_token<'a>(rest: &mut &'a str) -> serde_json::Result<Option<&'a str>> {
     Ok(found.map(|_| token))
 }
 
-/// 화면이 보내는 값. 세 칸을 모두 적어야 하고 모르는 칸은 받지 않는다.
+/// 화면이 보내는 값. 앞의 세 칸을 모두 적어야 하고 모르는 칸은 받지 않는다.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Save {
     mode: Mode,
     block_python_exec: bool,
     allow_paths: Vec<String>,
+    /// 이 칸을 모르는 옛 화면은 보내지 않는다. 그때는 저장된 값을 그대로 둔다.
+    #[serde(default, deserialize_with = "given")]
+    hub_workflow_guard: Option<WorkflowGuard>,
     /// 어느 값을 보고 고쳤는지(`version`). 없으면 견주지 않고 바꾼다.
     #[serde(default)]
     base_version: Option<String>,
+}
+
+/// 적었으면 값이어야 한다. `Option` 은 `null` 을 적지 않은 것으로 읽는다.
+fn given<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<WorkflowGuard>, D::Error> {
+    WorkflowGuard::deserialize(d).map(Some)
 }
 
 impl Save {
@@ -118,6 +140,18 @@ struct Guardrails {
     mode: Mode,
     block_python_exec: bool,
     allow_paths: Vec<String>,
+    hub_workflow_guard: WorkflowGuard,
+}
+
+/// 설정 파일 한 판. 명세의 판 번호(`SpecVersion`)와 섞이지 않는다.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+struct SettingsVersion(String);
+
+impl SettingsVersion {
+    fn of(settings: &Value) -> Self {
+        Self(format!("{:x}", Sha256::digest(settings.to_string())))
+    }
 }
 
 impl Guardrails {
@@ -130,6 +164,7 @@ impl Guardrails {
             mode: modes.iter().flatten().find_map(|value| Mode::deserialize(value).ok()).unwrap_or_default(),
             block_python_exec: file.get("blockPythonExec")?.and_then(|value| value.as_bool()).unwrap_or_default(),
             allow_paths: paths.map(str::trim).filter(|path| !path.is_empty()).map(str::to_owned).collect(),
+            hub_workflow_guard: WorkflowGuard::read(file),
         })
     }
 
@@ -160,12 +195,19 @@ impl Guardrails {
         Ok(self)
     }
 
-    /// 화면이 고치는 세 값만 견준다. 다른 칸이 바뀐 것은 저장할 때 그대로 남으므로 충돌이 아니다.
-    fn version(&self) -> String {
-        format!("{:x}", Sha256::digest(json!(self).to_string()))
+    /// 화면이 고치는 값만 견준다. 다른 칸이 바뀐 것은 저장할 때 그대로 남으므로 충돌이 아니다.
+    fn version(&self) -> SettingsVersion {
+        SettingsVersion::of(&json!(self))
     }
 
-    /// 여기서 다루지 않는 칸(`allowModules`, 사람이 적은 메모 등)은 그대로 둔다.
+    /// `seen` 을 읽은 뒤로 바뀌지 않았는가. 업데이트 전에 연 화면의 판에는 `hubWorkflowGuard` 가 없어, 그 값이 기본값일 때만 같은 것으로 본다.
+    fn is(&self, seen: &str) -> bool {
+        let Self { mode, block_python_exec, allow_paths, hub_workflow_guard } = self;
+        let old = || SettingsVersion::of(&json!({ "mode": mode, "blockPythonExec": block_python_exec, "allowPaths": allow_paths }));
+        self.version().0 == seen || (*hub_workflow_guard == WorkflowGuard::default() && old().0 == seen)
+    }
+
+    /// 여기서 다루지 않는 칸(`allowModules`, 사람이 적은 메모 등)은 그대로 둔다. `hubWorkflowGuard` 는 화면이 보냈을 때만 `save` 가 쓴다.
     fn merge_into(&self, file: &mut Members) -> serde_json::Result<()> {
         // 옛 판의 훅은 `scope` 만 읽는다. 이미 적혀 있으면 두 값이 어긋나지 않게 함께 바꾼다.
         if file.0.iter().any(|member| member.name == "scope") {
@@ -233,15 +275,27 @@ impl GuardrailsFile {
         Response::ok(view)
     }
 
-    fn save(&self, Save { mode, block_python_exec, allow_paths, base_version }: Save) -> ApiResult<Response> {
-        let input = Guardrails { mode, block_python_exec, allow_paths }.checked()?;
+    /// 훅이 볼 스위치. 파일이 없거나 읽을 수 없으면 모두 켜진 것이다.
+    #[must_use]
+    pub(super) fn workflow(&self) -> WorkflowGuard {
+        let text = self.0.as_deref().and_then(|path| fs::read_to_string(path).ok());
+        text.and_then(|text| Members::parse(&text).ok()).map(|file| WorkflowGuard::read(&file)).unwrap_or_default()
+    }
+
+    fn save(&self, Save { mode, block_python_exec, allow_paths, hub_workflow_guard, base_version }: Save) -> ApiResult<Response> {
+        let hub = hub_workflow_guard.unwrap_or_default();
+        let mut input = Guardrails { mode, block_python_exec, allow_paths, hub_workflow_guard: hub }.checked()?;
         let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
         let _others = exclusive(self.path()?)?;
         let (now, mut file) = self.load()?.unwrap_or_default();
-        if base_version.is_some_and(|seen| seen != now.version()) {
+        if base_version.is_some_and(|seen| !now.is(&seen)) {
             return Err(ApiError::new(ErrorKind::SettingsChanged, "the settings changed after they were read; read them again before saving"));
         }
         input.merge_into(&mut file)?;
+        match hub_workflow_guard {
+            Some(guard) => guard.merge_into(&mut file)?,
+            None => input.hub_workflow_guard = now.hub_workflow_guard,
+        }
         replace(self.path()?, file.to_text().as_bytes())?;
         // 다시 읽으면 그사이 다른 쪽이 저장한 값을 이 요청의 답으로 줄 수 있다.
         self.show(&input, true)
@@ -292,7 +346,7 @@ mod tests {
     }
 
     fn input(paths: Vec<String>) -> Guardrails {
-        Guardrails { mode: Mode::Auto, block_python_exec: false, allow_paths: paths }
+        Guardrails { mode: Mode::Auto, block_python_exec: false, allow_paths: paths, hub_workflow_guard: WorkflowGuard::default() }
     }
 
     #[test]

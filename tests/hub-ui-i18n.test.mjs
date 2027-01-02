@@ -58,11 +58,11 @@ test("사전: 키가 빠지거나 남지 않고, 값이 비지 않고, 자리표
 
 test("사전: 번역하지 않고 남긴 영어 문장이 없다", () => {
   // 두 낱말 이상인 영어가 그대로면 번역을 잊은 것이다. 이름은 예외로 적는다.
-  const names = new Set(["tab.board", "error.format", "error.short", "error.replyDetail", "stamp.commit"]);
+  const names = new Set(["tab.board", "error.format", "error.short", "error.replyDetail", "stamp.commit", "guardrails.workflow.block.line"]);
   const words = (text) => text.replace(/\{\w+\}/g, "").match(/[A-Za-z]{2,}/g) ?? [];
   for (const code of others) assert.deepEqual(Object.keys(en).filter((key) => !names.has(key) && words(en[key]).length > 1 && dictionaries[code][key] === en[key]), [], code);
   for (const [code, script] of [["ko", /\p{Script=Hangul}/u], ["ja", /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u], ["zh-CN", /\p{Script=Han}/u], ["zh-TW", /\p{Script=Han}/u]]) {
-    assert.deepEqual(Object.keys(en).filter((key) => !/^stampRound\.R|^error\.(?:format|short|replyDetail)$/.test(key) && !script.test(dictionaries[code][key])), [], code);
+    assert.deepEqual(Object.keys(en).filter((key) => !/^stampRound\.R|^error\.(?:format|short|replyDetail)$|^guardrails\.workflow\.block\.line$/.test(key) && !script.test(dictionaries[code][key])), [], code);
   }
 });
 

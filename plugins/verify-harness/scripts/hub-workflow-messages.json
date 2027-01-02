@@ -1,0 +1,50 @@
+{
+  "de": {
+    "unreadable": "Die für diese Prüfung nötigen Daten konnten nicht gelesen werden.",
+    "timeout": "Die Prüfung wurde nicht rechtzeitig fertig. Versuche es erneut.",
+    "malformed": "Die Hook-Eingabe konnte nicht gelesen werden.",
+    "line": "[hub-workflow-guard/{code}] {reason} | {command} | {url}"
+  },
+  "en": {
+    "unreadable": "The data needed for this check could not be read.",
+    "timeout": "The check did not finish in time. Try again.",
+    "malformed": "The hook input could not be read.",
+    "line": "[hub-workflow-guard/{code}] {reason} | {command} | {url}"
+  },
+  "es": {
+    "unreadable": "No se pudieron leer los datos necesarios para esta comprobación.",
+    "timeout": "La comprobación no terminó a tiempo. Inténtalo de nuevo.",
+    "malformed": "No se pudo leer la entrada del hook.",
+    "line": "[hub-workflow-guard/{code}] {reason} | {command} | {url}"
+  },
+  "fr": {
+    "unreadable": "Les données nécessaires à cette vérification sont illisibles.",
+    "timeout": "La vérification n’a pas abouti à temps. Réessayez.",
+    "malformed": "L’entrée du hook est illisible.",
+    "line": "[hub-workflow-guard/{code}] {reason} | {command} | {url}"
+  },
+  "ja": {
+    "unreadable": "確認に必要なデータを読み取れませんでした。",
+    "timeout": "時間内に確認が終わりませんでした。もう一度お試しください。",
+    "malformed": "フックの入力を読み取れません。",
+    "line": "[hub-workflow-guard/{code}] {reason} | {command} | {url}"
+  },
+  "ko": {
+    "unreadable": "검사에 필요한 데이터를 읽지 못했습니다.",
+    "timeout": "제시간에 검사를 마치지 못했습니다. 다시 시도하세요.",
+    "malformed": "훅 입력을 읽을 수 없습니다.",
+    "line": "[hub-workflow-guard/{code}] {reason} | {command} | {url}"
+  },
+  "zh-CN": {
+    "unreadable": "无法读取此检查所需的数据。",
+    "timeout": "检查未能按时完成。请重试。",
+    "malformed": "无法读取钩子输入。",
+    "line": "[hub-workflow-guard/{code}] {reason} | {command} | {url}"
+  },
+  "zh-TW": {
+    "unreadable": "無法讀取此檢查所需的資料。",
+    "timeout": "檢查未能準時完成。請再試一次。",
+    "malformed": "無法讀取掛鉤輸入。",
+    "line": "[hub-workflow-guard/{code}] {reason} | {command} | {url}"
+  }
+}

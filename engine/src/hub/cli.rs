@@ -10,6 +10,7 @@ use super::settings::Settings;
 use super::spec_cli;
 use super::store::*;
 use super::types::*;
+use super::workflow::{freshness, repair};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -219,7 +220,7 @@ fn dispatch(args: &[String], serve: impl FnOnce(ServeOptions) -> Output, semanti
     let command = a.word(0);
     let max = match (command, a.word(1)) {
         ("spec", "show" | "approve" | "add-node" | "revise" | "resolve-conflict")
-        | ("issue", "show" | "move" | "add-constraint") => 3,
+        | ("issue", "show" | "move" | "add-constraint" | "link-spec" | "set-owns") => 3,
         ("spec" | "issue" | "artifact" | "brief" | "checkpoint", _) => 2,
         _ => 1,
     };
@@ -241,6 +242,9 @@ fn dispatch(args: &[String], serve: impl FnOnce(ServeOptions) -> Output, semanti
         };
         return serve(ServeOptions { root, db, host: host.into(), port, open }).map_err(|e| err("serve", e));
     }
+    if command == "guard-check" {
+        return Err(err("invalid_arguments", "guard-check must be the first argument"));
+    }
     if command != "init" && !db.is_file() {
         return Err(err("not_initialized", "run hub init"));
     }
@@ -254,7 +258,7 @@ fn dispatch(args: &[String], serve: impl FnOnce(ServeOptions) -> Output, semanti
         "stamp" => stamp(&mut store, &a)?,
         "artifact" => artifact(&mut store, &a)?,
         "brief" => return brief(&store, &a),
-        "checkpoint" => checkpoint(&mut store, &a, &root)?,
+        "checkpoint" => checkpoint(&mut store, &a, &root, &db)?,
         "import-linear" => store.import_linear(&fs::read(a.req("file")?)?, a.parsed("spec")?, a.has("verify"))?,
         _ => return Err(err("unknown_command", command)),
     };
@@ -373,6 +377,8 @@ fn issue(store: &mut HubStore, a: &Args) -> Result<Value> {
             let (id, to) = (a.id("issue")?, a.req_parsed("to")?);
             out(store.transition_issue_with_brief(id, to, a.author(), a.opt("brief-hash"))?)
         }
+        "link-spec" => out(repair::link_spec(store, a.id("issue")?, a.req_parsed("spec")?, &a.req_parsed("brief-hash")?, a.author())?),
+        "set-owns" => out(repair::set_owns(store, a.id("issue")?, a.paths("owns"), &a.req_parsed("brief-hash")?, a.author())?),
         "add-constraint" => out(store.add_constraint(a.id("issue")?, a.req("title")?, a.req("body")?, a.author())?),
         other => Err(err("unknown_command", format!("issue {other}"))),
     }
@@ -448,7 +454,7 @@ fn mime(named: Option<&str>, source: &Path) -> Result<ArtifactMime> {
 }
 
 /// 이슈를 적지 않으면 `brief` 와 같은 규칙으로 고른다. 훅은 어느 이슈인지 모른 채 부른다.
-fn checkpoint(store: &mut HubStore, a: &Args, root: &Path) -> Result<Value> {
+fn checkpoint(store: &mut HubStore, a: &Args, root: &Path, db: &Path) -> Result<Value> {
     if !a.has("auto") && !a.has("note") {
         return Err(err("missing_argument", "--auto or --note"));
     }
@@ -458,7 +464,7 @@ fn checkpoint(store: &mut HubStore, a: &Args, root: &Path) -> Result<Value> {
         (None, Some(agent)) => BriefTarget::Agent(agent),
         (None, None) => BriefTarget::Active,
     };
-    let tree = if a.has("auto") { Worktree::capture(root) } else { Worktree::default() };
+    let tree = if a.has("auto") { Worktree { evidence: freshness::evidence(root, db), ..Worktree::capture(root) } } else { Worktree::default() };
     out(store.add_checkpoint(target, &tree, &a.text("note"), a.author())?)
 }
 

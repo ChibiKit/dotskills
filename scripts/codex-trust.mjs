@@ -149,7 +149,7 @@ async function main() {
     const targets = hooks.filter(h => h.isManaged === false &&
       (h.trustStatus === "untrusted" || h.trustStatus === "modified") && (
         (h.source === "plugin" && typeof h.pluginId === "string" && h.pluginId.endsWith(`@${opts.marketplace}`) && !opts.exclude.has(h.pluginId.toLowerCase())) ||
-        (h.source === "user" && typeof h.command === "string" && (opts.commands.has(h.command) || /on-pre-(?:dispatch|write|shell-py)\.mjs/.test(h.command)))
+        (h.source === "user" && typeof h.command === "string" && (opts.commands.has(h.command) || /on-(?:pre-(?:dispatch|write|shell-py)|hub-(?:pretool|stop))\.mjs/.test(h.command)))
       ));
     for (const h of targets) console.log(h.key);
     if (!targets.length || opts.dry) return 0;
