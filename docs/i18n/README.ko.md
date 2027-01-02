@@ -43,8 +43,9 @@
 
 실측 비교는 [벤치마크](#dotskills-없이-vs-dotskills-사용)에 있습니다.
 
-코어에는 텔레메트리가 없고, 코어 플러그인은 데이터를 밖으로 보내지 않습니다. 스킬 본문과 명령 출력은
-대부분 한국어입니다. 스킬은 어느 언어로 요청해도 동작하며, [답변 언어](#답변-언어)는 따로 정할 수 있습니다.
+코어에는 텔레메트리가 없고, 코어 플러그인은 데이터를 밖으로 보내지 않습니다. 스킬은 어느 언어로 요청해도 동작하며,
+[답변 언어](#답변-언어)는 따로 정할 수 있습니다. 명령 출력은 기본이 영어이고, `DOTSKILLS_LANG=ko`이거나 시스템 로케일이 한국어면
+한국어로 나옵니다. 스킬 본문은 아직 대부분 한국어입니다.
 
 ## 지원 호스트
 
@@ -73,18 +74,18 @@
 
 | 플랫폼 | 상태 | 엔진 |
 |---|---|---|
-| Windows 11, x64 | 주 플랫폼. 테스트와 벤치마크를 여기서 돌립니다 | Rust로 빌드 |
-| Windows 10, x64 | Windows 11과 같은 코드. 따로 시험하지 않았습니다 | Rust로 빌드 |
-| macOS·Linux, x64·arm64 | 코드는 있지만 이번 릴리스에서 시험하지 않았습니다 | Rust로 빌드 |
+| Windows 11, x64 | 주 플랫폼. 테스트와 벤치마크를 여기서 돌립니다 | 미리 빌드한 파일 또는 Rust로 빌드 |
+| Windows 10, x64 | Windows 11과 같은 코드. 따로 시험하지 않았습니다 | 미리 빌드한 파일 또는 Rust로 빌드 |
+| macOS·Linux, x64·arm64 | 코드는 있지만 이번 릴리스에서 시험하지 않았습니다 | 미리 빌드한 파일 또는 Rust로 빌드 |
 
 파일 위치와 호스트별 제약은 [Supported Hosts](https://github.com/ChibiKit/dotskills/wiki/Supported-Hosts)에 있습니다.
 
 ## 빠른 시작
 
 Git과 Node.js가 필요합니다. Node.js는 22.x라면 22.16 이상, 아니면 24 이상을 쓰십시오. 23에는
-`decision-memory`에 필요한 SQLite 전문 검색이 없습니다. `context-mode`와 임시 폴더 정리까지 쓰려면
-[Rust](https://rustup.rs)도 설치하십시오. 미리 빌드한 엔진을 아직 배포하지 않아 설치기가 PC에서
-직접 빌드합니다. 나머지 코어 플러그인은 Node.js만 있으면 됩니다.
+`decision-memory`에 필요한 SQLite 전문 검색이 없습니다. 설치기는 Windows, macOS, Linux용으로 미리 빌드한 엔진을 내려받아
+SHA-256을 확인합니다. PC에 맞는 파일이 없으면 [Rust](https://rustup.rs)로 직접 빌드합니다. 엔진은 `context-mode`, hub, 임시 폴더
+정리에 필요합니다. 나머지 코어 플러그인은 Node.js만 있으면 됩니다.
 
 ```sh
 # Clone somewhere permanent. The installed commands refer back to this folder.
@@ -99,11 +100,11 @@ node scripts/cli.mjs doctor              # check the result
 설치한 명령이 이 폴더를 계속 참조하므로 옮기거나 지우지 않을 곳에 클론하십시오. 에이전트를 다시 시작하고
 Git 저장소를 열면 코어 플러그인을 바로 쓸 수 있습니다.
 
-`~/.dotskills/bin`을 `PATH`에 더하면 어느 폴더에서든 모든 명령을 `dotskills <command>`로 실행할 수 있습니다. 이 프로그램이
-엔진이라서 설치할 때 Rust가 있었던 경우에만 생깁니다. Rust가 없다면 클론한 폴더에서 `npm link`를 실행하십시오.
-`context`, `tmp-clean`, `hub`, `map index`, `map query`에는 네이티브 엔진이 필요합니다. `map check`는 Rust 없이도 쓸 수 있습니다. 제거해도 결정 기록, 저널, 설정은 남습니다.
+`~/.dotskills/bin`을 `PATH`에 더하면 어느 폴더에서든 명령을 `dotskills <command>`로 실행할 수 있습니다. 이 프로그램이
+엔진입니다. 엔진을 설치하지 못했다면 대신 클론한 폴더에서 `npm link`를 실행하십시오.
+`context`, `tmp-clean`, `hub`, `map index`, `map query`에는 네이티브 엔진이 필요합니다. `map check`는 엔진 없이도 쓸 수 있습니다. 제거해도 결정 기록, 저널, 설정은 남습니다.
 제거 방법과 업그레이드, OS별 안내는
-[Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started)에 있습니다.
+[Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started)와 [문제 해결](../reference/troubleshooting.md)에 있습니다.
 
 ### 지시 파일 점검하기
 
@@ -117,9 +118,20 @@ dotskills instructions --restore <ID>
 
 `doctor --instructions`는 다섯 호스트의 최상위 지시 파일을 한 화면에서 점검합니다. 중복, 충돌, 남은 흔적, 손상된 마커를 알려 주고 아무것도 쓰지 않습니다. 전체 결과는 `--json`으로 볼 수 있습니다.
 
-`instructions`는 기본이 미리 보기입니다. 적용하려면 미리 보기에 나온 ID와 계획 해시를 함께 넘기십시오. 쓰기 전에 파일을 백업하고, 고르지 않은 내용은 그대로 둡니다. 그사이 파일이 바뀌었거나 마커가 손상됐으면 아무것도 쓰지 않습니다. `--restore`에는 적용 ID를 넣으며, 적용 뒤에 직접 고친 파일은 덮지 않습니다.
+`instructions`는 기본이 미리 보기입니다. 적용하려면 미리 보기에 나온 ID와 계획 해시를 함께 넘기십시오. 쓰기 전에 파일을 백업하고, 고르지 않은 내용은 그대로 둡니다. 그사이 파일이 바뀌었거나 마커가 손상됐으면 아무것도 쓰지 않습니다. `--restore`에는 적용 ID를 넣으며, 적용 뒤에 직접 고친 파일은 덮지 않습니다. 메시지는 [CLI 출력 언어](#cli-출력-언어)를 따릅니다.
 
 ## 주요 기능
+
+### v2.1.0의 새 기능
+
+- **미리 빌드한 엔진.** 릴리스에 Windows, macOS, Linux용 엔진이 들어 있습니다. 직접 빌드할 때만 Rust가 필요합니다.
+  [엔진 설치](../reference/troubleshooting.md#engine-installation)를 보십시오.
+- **작업 흐름 가드.** hub를 쓰는 프로젝트에서 `hub-workflow-guard`가 에이전트의 작업 전에 네 가지를 확인합니다. 이슈, 승인된 명세,
+  최신 브리프, 경로 소유권입니다. 다른 프로젝트에는 영향이 없습니다. [가드레일](../reference/guardrails.md#hub-workflow-guard)을 보십시오.
+- **영어와 한국어 CLI.** 모든 명령에 `--help`가 있습니다. `dotskills`만 실행하면 도움말을 보여 주고 0으로 끝납니다. 인자가 빠졌거나 모르는 명령·옵션이면 2로 끝납니다.
+  `hub` 명령과 직접 실행한 엔진에는 [예외](../reference/cli.md#exit-codes)가 있습니다. [CLI 참조](../reference/cli.md)를 보십시오.
+- **실제 커밋으로 남기는 근거.** `R2Pass`와 `Done`에는 저장소에 실제로 있는 커밋과 현재 내용에 대한 검수가 필요합니다.
+  Git 저장소 밖에서는 커밋 ID의 형식만 확인합니다. [근거](../reference/hub.md#evidence)를 보십시오.
 
 ### 스킬
 
@@ -135,7 +147,7 @@ dotskills install
 | `context-mode` | 긴 명령 출력을 PC에 저장하고 에이전트에는 짧은 요약을 줍니다. 엔진이 필요합니다 |
 | `decision-memory` | 프로젝트에서 정한 것을 기록하고, 지금 유효한 결정을 에이전트에 다시 알려 줍니다 |
 | `project-journal` | 알아낸 것, 막힌 길, 다음 할 일을 세션이 바뀌어도 남깁니다 |
-| `modular-build` | 모듈 지도를 관리하고 너무 커진 파일을 알려 줍니다 |
+| `modular-build` | 모듈 지도를 관리하고 너무 커진 파일을 알려 줍니다. `guide check`와 `map query --with-guide`는 [프로젝트 카드와 PR 평가](../guide.md)를 보십시오 |
 | `verify-harness` | 문서에 적힌 명령이 코드와 맞는지 확인하고, 하드코딩된 비밀 값을 막습니다 |
 | `blind-audit` | 독립 검수를 조율합니다. 프로젝트에서 켜기 전에는 동작하지 않습니다 |
 | `maintenance` | 오래된 임시 폴더와 병합된 워크트리를 지웁니다 |
@@ -162,7 +174,8 @@ dotskills install
 - `verify-harness`는 API 키, 토큰, 개인 홈 경로를 소스 파일에 적는 편집을 막습니다. **Rust 프로젝트 안에서는
   Python 파일 작성도 막습니다.** 이 동작은
   [바꿀 수 있습니다](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard).
-- `verify-harness`의 Python 훅인 `py-guard`는 작업 폴더가 아니라, 고치는 파일에서 위로 올라가며 처음 만나는 프로젝트 파일로 판단합니다. 그래서 Rust 저장소 안에 있어도 자체 프로젝트 파일을 둔 Python 앱은 막지 않습니다. `~/.dotskills/py-allow.json`의 `mode`를 `off`, `rust-only`, `auto`(기본값), `always` 중 하나로 정하거나, `dotskills hub serve` 화면의 **가드레일** 버튼에서 같은 파일을 고칠 수 있습니다.
+- `verify-harness`의 Python 훅인 `py-guard`는 작업 폴더가 아니라, 고치는 파일에서 위로 올라가며 처음 만나는 프로젝트 파일로 판단합니다. 그래서 Rust 저장소 안에 있어도 자체 프로젝트 파일을 둔 Python 앱은 막지 않습니다. `~/.dotskills/py-allow.json`의 `mode`를 `off`, `rust-only`, `auto`(기본값), `always` 중 하나로 정하거나, `dotskills hub serve` 화면의 **가드레일** 버튼에서 같은 파일을 고칠 수 있습니다. v2.1.0부터는 같은 폴더에 `Cargo.toml`과 `pyproject.toml`을 둔 maturin·PyO3 패키지도 막지 않습니다.
+- `hub-workflow-guard`는 hub를 쓰는 프로젝트에서 이슈가 있고, 명세가 승인됐고, 브리프가 최신이고, 경로를 다른 이슈가 갖고 있지 않을 때까지 작업을 거부합니다. hub가 없는 프로젝트에는 영향이 없습니다. [가드레일](../reference/guardrails.md)을 보십시오.
 - `decision-memory`는 환경변수 전체나 `OPENAI_API_KEY`처럼 이름이 비밀값을 뜻하는 변수의 값을 출력하는 셸 명령을 거부합니다. PowerShell, POSIX 셸, 한 줄로 적은 `node`·`bun`·`deno`·Python 코드에 적용합니다. 이름이나 설정 여부를 확인하는 명령은 그대로 쓸 수 있습니다. 실수를 막는 장치이며 샌드박스는 아닙니다.
 - `maintenance`는 깨끗하고, 병합됐고, 아무도 쓰지 않는 워크트리만 지웁니다. 프로젝트 루트에 빈
   `.dotskills-protect` 파일을 두면 그 프로젝트는 정리하지 않습니다.
@@ -236,7 +249,7 @@ API 키 없이도 동작하는 `jev` 폴백과 함께 v2.0.0에 추가됐습니�
 - **에이전트용:** 지금 맡은 일을 토큰 예산에 맞춰 줄인 짧은 브리프입니다.
 
 기준 데이터는 SQLite 하나뿐입니다. WAL 모드로 동작하며, 비슷한 명세를 찾을 때는 FTS5를 씁니다. hub는 Rust 엔진의 일부이고
-Cargo 의존성을 추가하지 않습니다. Rust 없이 설치하면 hub는 들어가지 않습니다.
+Cargo 의존성을 추가하지 않습니다. 엔진 없이 설치하면 hub는 들어가지 않습니다.
 
 ### hub 시작하기
 
@@ -317,7 +330,9 @@ dotskills hub serve --port 4317
 
 - `--owns`, `--reads`, `--needs`, `--fails`는 쉼표로 구분한 목록을 받습니다. `--owns`와 `--reads`에서 `src/{a,b}.rs`처럼 중괄호 안에 있는 쉼표는 경로의 일부로 봅니다.
 - `--nodes-json`과 `--add-node`는 JSON이나 JSON 파일 경로를 받습니다.
-- `brief`와 `serve`를 뺀 결과는 JSON입니다. `--json`을 주면 한 줄로 출력합니다. 오류는 `code`가 담긴 JSON으로 stderr에 나가고, 종료 코드는 1입니다.
+- `--base-version`과 `--base-nodes`를 주면, 읽은 뒤에 다른 사람이 명세를 바꿨을 때 `spec revise`, `spec approve`, `spec add-node`가 `STALE_BRIEF`로 실패합니다. [동시 편집](../reference/hub.md#editing-a-spec-at-the-same-time)을 보십시오.
+- `brief`와 `serve`를 뺀 결과는 JSON입니다. `--json`을 주면 한 줄로 출력합니다.
+- `dotskills`만 실행하거나 `--help`를 주면 도움말을 보여 주고 0으로 끝납니다. 하위 명령이나 인자가 빠졌거나, 모르는 명령이나 옵션이 있으면 2로 끝납니다. hub 작업이 실패하면 `code`가 담긴 JSON을 stderr에 쓰고 1로 끝납니다. hub의 필수 옵션이 빠졌을 때(`missing_argument`)도 같습니다. 엔진 실행 파일을 직접 부르면 명령이 없을 때는 2로, hub 옵션이 잘못됐을 때는 1로 끝납니다. [종료 코드](../reference/cli.md#exit-codes)를 보십시오.
 - 이슈 상태는 `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done`, `Canceled` 중 하나입니다.
 - `import-linear`는 프로젝트를 Linear ID로, 이슈를 식별자로 찾습니다. 다시 가져오면 내보내기 파일에서 바뀐 항목만 갱신하고 나머지는 건너뜁니다. `--verify`를 주면 hub를 내보내기 파일과 비교하고, 다르면 아무것도 저장하지 않습니다. `updatedAt`은 hub에서 이슈를 고쳐도 바뀌므로 비교하지 않습니다.
 
@@ -388,7 +403,8 @@ brief_hash: <64 hex digits>
 - **점유.** 요청한 경로를 전부 얻거나 하나도 얻지 못합니다. 다른 이슈가 가진 경로와 겹치는 소유 경로는 `claim_conflict`로 거부합니다.
   절대 경로와 `..`도 거부합니다. 점유는 hub를 쓰는 에이전트끼리 조율하는 장치이며, 디스크의 파일을 잠그지는 않습니다.
 - **근거.** `R2Pass`에는 커밋, 테스트 명령, 작성자로 적힌 이가 아닌 검수자가 담긴 통과 `R2Pass` 스탬프가 필요합니다. `Done`에는 이
-  스탬프나 통과한 `DoneProof` 스탬프가 필요합니다. hub는 근거가 기록됐는지만 확인하고 테스트를 실행하지는 않습니다.
+  스탬프나 통과한 `DoneProof` 스탬프가 필요합니다. 가장 최근 근거로 판단합니다. 커밋이 Git 저장소에 실제로 있어야 하고, 검수한 내용이
+  그대로여야 하며(`briefScopeHash`), 그 뒤에 실패한 검사가 없어야 합니다. hub가 테스트를 실행하지는 않습니다.
 - **영구 규칙.** `issue add-constraint`로 더한 규칙과 `--immutable`로 더한 노드는 고치거나 지울 수 없습니다. 충돌을 `supersede`로
   풀면 이전 규칙은 남고 대체됐다고 표시됩니다.
 - **의존 관계.** 순환이 생기는 `--needs` 목록은 거부합니다.
@@ -500,7 +516,11 @@ K는 천, M은 백만, B는 십억입니다. 줄표는 공개한 값이 없다�
 
 ## 답변 언어
 
-dotskills는 에이전트의 답변 언어를 정하지 않습니다. 다른 언어로 답이 오면 쓰는 호스트의 전역 지시 파일에 한 줄을 더하십시오.
+dotskills는 에이전트의 답변 언어를 정하지 않습니다. 다른 언어로 답이 오면 아래 방법 중 하나를 쓰십시오.
+
+### 방법 1: 지시 파일에 한 줄 더하기
+
+대부분은 이것으로 충분합니다. 쓰는 호스트의 전역 지시 파일에 한 줄을 더하십시오.
 
 | 호스트 | 파일 |
 |---|---|
@@ -514,10 +534,85 @@ dotskills는 에이전트의 답변 언어를 정하지 않습니다. 다른 언
 저에게 보이는 답변은 모두 한국어 존댓말로 써 주세요. 코드·명령어·경로·식별자는 그대로 두세요.
 ```
 
-긴 세션에서 언어가 다시 바뀐다면 메시지마다 규칙을 넣는
-[로컬 플러그인](../../README.md#option-2-a-personal-overlay-that-repeats-the-rule)을 만들 수 있습니다(영문 안내).
+### 방법 2: 규칙을 되풀이하는 개인 오버레이
+
+긴 세션에서는 에이전트가 다시 다른 언어로 답할 수 있습니다. 로컬 플러그인을 만들면 메시지마다 규칙을 넣습니다.
+플러그인은 이 저장소 밖의 데이터 폴더에 있으므로 업데이트해도 바뀌지 않습니다.
+
+1. `~/.dotskills/local-plugins/reply-language/`를 만들고 아래 파일 네 개를 넣습니다.
+
+   `SKILL.md`
+
+   ```markdown
+   ---
+   name: reply-language
+   description: Language rule for replies shown to the user.
+   ---
+   The hook in this folder adds the rule to every message.
+   ```
+
+   `.claude-plugin/plugin.json`
+
+   ```json
+   { "name": "reply-language", "version": "1.0.0", "description": "Language rule for replies" }
+   ```
+
+   `hooks/hooks.json`
+
+   ```json
+   {
+     "hooks": {
+       "UserPromptSubmit": [
+         { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-prompt.mjs\"", "timeout": 5 }] }
+       ]
+     }
+   }
+   ```
+
+   `hooks-handlers/on-prompt.mjs`. `RULE`에 원하는 규칙을 적습니다.
+
+   ```js
+   const RULE = "저에게 보이는 답변은 모두 한국어 존댓말로 써 주세요.";
+   console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: RULE } }));
+   ```
+
+2. `~/.dotskills/config.json`에 등록합니다.
+
+   ```json
+   { "version": 1, "localPlugins": [{ "name": "local/reply-language", "source": "folder" }] }
+   ```
+
+3. `dotskills install`을 실행하고 새 세션을 시작합니다.
+
+다른 언어로 쓴 답변을 아예 거부하려면 `last_assistant_message`를 읽고 `{"decision": "block", "reason": "..."}`를 출력하는 `Stop` 훅을
+더하십시오. 세션이 끝없이 되풀이되지 않도록 막는 횟수에 상한을 두십시오.
+
+### CLI 출력 언어
+
+도움말, 오류, 보고는 기본이 영어입니다. `DOTSKILLS_LANG`이 `ko`이거나, 이 값이 없고 시스템 로케일이 한국어면 한국어로 나옵니다.
+`DOTSKILLS_LANG=en`이면 언제나 영어입니다. 이 설정은 에이전트의 답변 언어를 바꾸지 않습니다.
+[출력 언어](../reference/cli.md#output-language)를 보십시오.
+
+### 아직 한국어에 묶인 부분
+
+- 스킬 본문 대부분, 훅 메시지, 설치기와 엔진의 일부 출력.
+- `decision-memory`가 에이전트에게 결정을 기록하라고 알리는 기능은 한국어 표현만 알아봅니다. 기록과 검색은 어느 언어로나 됩니다.
+  일본어와 중국어는 낱말 사이에 공백이 없어 관련 결정을 자동으로 찾는 일이 드뭅니다. 그럴 때는 `dm.mjs search`를 쓰십시오.
+- `humanizer-ko`는 한국어 글만 고칩니다.
 
 ## 문서
+
+아래 문서는 저장소에 들어 있어 클론한 버전과 내용이 맞습니다(영문).
+
+| 참조 문서 | 내용 |
+|---|---|
+| [CLI](../reference/cli.md) | 명령, 옵션, 종료 코드, 출력 언어 |
+| [Hub](../reference/hub.md) | 이슈 상태, 근거, 동시 편집, 데이터베이스 업그레이드 |
+| [Guardrails](../reference/guardrails.md) | `hub-workflow-guard`와 `py-guard` |
+| [Troubleshooting](../reference/troubleshooting.md) | 엔진 설치, 여러 호스트, 자주 나는 오류 |
+| [Project cards and PR evals](../guide.md) | `GUIDE.md`, `test-affected`, `eval-gate` |
+
+더 자세한 배경은 위키에 있습니다.
 
 | 위키 페이지 | 내용 |
 |---|---|

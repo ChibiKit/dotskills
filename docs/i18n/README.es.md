@@ -43,9 +43,10 @@ dotskills resuelve todo esto una sola vez, en tu equipo, para cada agente que en
 
 La comparación medida está en [Benchmarks](#sin-dotskills-vs-con-dotskills).
 
-El núcleo no tiene telemetría y los plugins del núcleo no envían tus datos a ningún sitio. Por ahora, la mayor parte
-del texto de las skills y de la salida de los comandos está en coreano. Las skills funcionan con
-prompts en cualquier idioma y puedes [elegir el idioma de las respuestas](#idioma-de-las-respuestas).
+El núcleo no tiene telemetría y los plugins del núcleo no envían tus datos a ningún sitio. Las skills funcionan con
+prompts en cualquier idioma y puedes [elegir el idioma de las respuestas](#idioma-de-las-respuestas). La salida de los comandos está en
+inglés de forma predeterminada, y en coreano con `DOTSKILLS_LANG=ko` o si la configuración regional del sistema es coreana. La
+mayor parte del texto de las skills sigue en coreano.
 
 ## Hosts compatibles
 
@@ -74,9 +75,9 @@ El instalador detecta los hosts que tienes y omite los demás.
 
 | Plataforma | Estado | Motor |
 |---|---|---|
-| Windows 11, x64 | Plataforma principal. Aquí se ejecutan las pruebas y los benchmarks | Se compila con Rust |
-| Windows 10, x64 | El mismo código que en Windows 11. Sin pruebas propias | Se compila con Rust |
-| macOS y Linux, x64 y arm64 | El código existe, pero no se ha probado en esta versión | Se compila con Rust |
+| Windows 11, x64 | Plataforma principal. Aquí se ejecutan las pruebas y los benchmarks | Precompilado o compilado con Rust |
+| Windows 10, x64 | El mismo código que en Windows 11. Sin pruebas propias | Precompilado o compilado con Rust |
+| macOS y Linux, x64 y arm64 | El código existe, pero no se ha probado en esta versión | Precompilado o compilado con Rust |
 
 Las ubicaciones de los archivos y los límites de cada host están en
 [Supported Hosts](https://github.com/ChibiKit/dotskills/wiki/Supported-Hosts).
@@ -84,9 +85,9 @@ Las ubicaciones de los archivos y los límites de cada host están en
 ## Inicio rápido
 
 Necesitas Git y Node.js: 22.16 o posterior dentro de la rama 22.x, o bien 24 o posterior. A Node.js 23 le falta la
-búsqueda de texto completo de SQLite que necesita `decision-memory`. Instala también [Rust](https://rustup.rs) si quieres
-`context-mode` y la limpieza de carpetas temporales: aún no se publica un motor precompilado, así
-que el instalador lo compila en tu equipo. Los demás plugins del núcleo solo necesitan Node.js.
+búsqueda de texto completo de SQLite que necesita `decision-memory`. El instalador descarga un motor precompilado para Windows, macOS
+o Linux y comprueba su SHA-256. Si ninguno sirve para tu equipo, lo compila con [Rust](https://rustup.rs). `context-mode`, el hub y la
+limpieza de carpetas temporales necesitan el motor. Los demás plugins del núcleo solo necesitan Node.js.
 
 ```sh
 # Clone somewhere permanent. The installed commands refer back to this folder.
@@ -101,11 +102,11 @@ node scripts/cli.mjs doctor              # check the result
 Clona el repositorio en una carpeta que no vayas a mover ni borrar, porque los comandos instalados
 la siguen usando. Reinicia el agente y abre un repositorio Git: los plugins del núcleo ya están listos.
 
-Añade `~/.dotskills/bin` a tu `PATH` para ejecutar todos los comandos como `dotskills <command>` desde cualquier
-carpeta. Ese programa es el motor, así que solo existe si Rust estaba disponible. Sin Rust, ejecuta `npm link` en el
-clon. Puedes usar `map check` sin Rust. Necesitas el motor nativo para `context`, `tmp-clean`, `hub`, `map index` y `map query`. Al desinstalar se conservan tus
+Añade `~/.dotskills/bin` a tu `PATH` para ejecutar los comandos como `dotskills <command>` desde cualquier
+carpeta. Ese programa es el motor. Si no se pudo instalar, ejecuta `npm link` en el clon.
+Puedes usar `map check` sin el motor. Necesitas el motor nativo para `context`, `tmp-clean`, `hub`, `map index` y `map query`. Al desinstalar se conservan tus
 decisiones, diarios y ajustes. Cómo desinstalar, cómo actualizar y las notas de cada sistema están en
-[Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started).
+[Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started) y en [solución de problemas](../reference/troubleshooting.md).
 
 ### Revisa tus archivos de instrucciones
 
@@ -119,9 +120,20 @@ dotskills instructions --restore <ID>
 
 `doctor --instructions` muestra en una sola pantalla el archivo de instrucciones principal de cada uno de los cinco hosts: duplicados, conflictos, restos y marcadores dañados. No escribe nada, y `--json` imprime el informe completo.
 
-`instructions` solo muestra una vista previa de forma predeterminada. Para aplicar los cambios, indica los ID y el hash del plan que aparecen en ella. Antes de escribir se hace una copia de seguridad, el texto que no elegiste se conserva tal cual y no se escribe nada si un archivo cambió entretanto o sus marcadores están dañados. `--restore` recibe el ID de la aplicación y respeta los archivos que hayas editado después. Los mensajes están en coreano.
+`instructions` solo muestra una vista previa de forma predeterminada. Para aplicar los cambios, indica los ID y el hash del plan que aparecen en ella. Antes de escribir se hace una copia de seguridad, el texto que no elegiste se conserva tal cual y no se escribe nada si un archivo cambió entretanto o sus marcadores están dañados. `--restore` recibe el ID de la aplicación y respeta los archivos que hayas editado después. Los mensajes usan el [idioma de salida de la CLI](#idioma-de-salida-de-la-cli).
 
 ## Funciones principales
+
+### Novedades de la v2.1.0
+
+- **Motor precompilado.** Las versiones publicadas incluyen el motor para Windows, macOS y Linux. Solo necesitas Rust si quieres compilarlo tú.
+  Consulta la [instalación del motor](../reference/troubleshooting.md#engine-installation).
+- **Control del flujo de trabajo.** En los proyectos que usan el hub, `hub-workflow-guard` comprueba cuatro cosas antes de que un agente trabaje: la issue, la
+  especificación aprobada, el resumen al día y a quién pertenecen las rutas. No afecta a otros proyectos. Consulta las [protecciones](../reference/guardrails.md#hub-workflow-guard).
+- **CLI en inglés y coreano.** Todos los comandos tienen `--help`. `dotskills` sin nada más muestra la ayuda y termina con 0. Si falta un argumento o un comando u opción es desconocido, el código es 2.
+  El `hub` y el binario del motor tienen [excepciones](../reference/cli.md#exit-codes). Consulta la [referencia de la CLI](../reference/cli.md).
+- **Pruebas basadas en commits reales.** `R2Pass` y `Done` exigen un commit que exista en el repositorio y una revisión del contenido actual.
+  Fuera de un repositorio Git solo se comprueba el formato del ID del commit. Consulta las [pruebas de revisión](../reference/hub.md#evidence).
 
 ### Skills
 
@@ -137,7 +149,7 @@ dotskills install
 | `context-mode` | Guarda en local las salidas largas y da al agente un resumen breve. Necesita el motor |
 | `decision-memory` | Registra las decisiones del proyecto y le recuerda al agente las vigentes |
 | `project-journal` | Conserva hallazgos, caminos sin salida y próximos pasos entre sesiones |
-| `modular-build` | Mantiene un mapa de módulos y avisa de los archivos demasiado grandes |
+| `modular-build` | Mantiene un mapa de módulos y avisa de los archivos demasiado grandes. Para `guide check` y `map query --with-guide`, consulta [tarjetas de proyecto y evaluaciones de PR](../guide.md) |
 | `verify-harness` | Comprueba que los comandos documentados coinciden con el código y bloquea secretos escritos en él |
 | `blind-audit` | Coordina revisiones independientes. Inactivo hasta que un proyecto lo active |
 | `maintenance` | Borra carpetas temporales antiguas y worktrees fusionados |
@@ -165,7 +177,8 @@ recuerde una regla. Añaden decisiones al prompt, acortan la salida de las herra
 - `verify-harness` bloquea las ediciones que escriben claves de API, tokens o rutas personales en el
   código fuente. **Dentro de los proyectos de Rust también bloquea la escritura de archivos Python.** Este
   comportamiento [se puede cambiar](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard).
-- `py-guard`, el hook de Python de `verify-harness`, se guía por el archivo de proyecto más cercano por encima del archivo que se modifica, no por el directorio de trabajo. Así, no bloquea una aplicación de Python con su propio archivo de proyecto dentro de un repositorio de Rust. Pon `mode` en `~/.dotskills/py-allow.json` a `off`, `rust-only`, `auto` (predeterminado) o `always`, o usa el botón **Protecciones** de `dotskills hub serve`, que edita el mismo archivo.
+- `py-guard`, el hook de Python de `verify-harness`, se guía por el archivo de proyecto más cercano por encima del archivo que se modifica, no por el directorio de trabajo. Así, no bloquea una aplicación de Python con su propio archivo de proyecto dentro de un repositorio de Rust. Pon `mode` en `~/.dotskills/py-allow.json` a `off`, `rust-only`, `auto` (predeterminado) o `always`, o usa el botón **Protecciones** de `dotskills hub serve`, que edita el mismo archivo. Desde la v2.1.0 tampoco bloquea un paquete de maturin o PyO3 que tenga `Cargo.toml` y `pyproject.toml` en la misma carpeta.
+- `hub-workflow-guard` rechaza el trabajo en un proyecto que usa el hub hasta que exista una issue, su especificación esté aprobada, el resumen esté al día y las rutas no pertenezcan a otra issue. No afecta a los proyectos sin hub. Consulta las [protecciones](../reference/guardrails.md).
 - `decision-memory` rechaza los comandos de shell que mostrarían todas las variables de entorno o el valor de una con nombre de secreto, como `OPENAI_API_KEY`. Abarca PowerShell, los shells POSIX y el código de una línea para `node`, `bun`, `deno` y Python. Consultar los nombres o si una variable está definida sigue funcionando. Evita descuidos, pero no es un sandbox.
 - `maintenance` solo borra un worktree si está limpio, fusionado y sin usar. Un archivo
   `.dotskills-protect` vacío en la raíz de un proyecto desactiva la limpieza en él.
@@ -245,7 +258,7 @@ SQLite guarda las especificaciones, las issues y la lista de artefactos. Los arc
 - Cada agente recibe una ficha de la tarea en curso que se ajusta a un límite de tokens.
 
 SQLite usa el modo WAL y busca especificaciones similares con FTS5.
-El hub forma parte del motor de Rust y no añade dependencias de Cargo. Si instalas dotskills sin Rust, no incluye el hub.
+El hub forma parte del motor de Rust y no añade dependencias de Cargo. Si instalas dotskills sin el motor, no incluye el hub.
 
 ### Primeros pasos
 
@@ -326,7 +339,9 @@ La interfaz web está disponible en English, 한국어, 日本語, 简体中文,
 
 - `--owns`, `--reads`, `--needs` y `--fails` aceptan listas separadas por comas. En `--owns` y `--reads`, una coma entre llaves forma parte de la ruta, como en `src/{a,b}.rs`.
 - `--nodes-json` y `--add-node` aceptan JSON o la ruta de un archivo JSON.
-- Salvo `brief` y `serve`, los comandos devuelven JSON. Con `--json` se imprime en una sola línea. Los errores se escriben en stderr en JSON con un campo `code` y el código de salida es 1.
+- Con `--base-version` y `--base-nodes`, `spec revise`, `spec approve` y `spec add-node` fallan con `STALE_BRIEF` si alguien cambió la especificación después de que la leyeras. Consulta la [edición simultánea](../reference/hub.md#editing-a-spec-at-the-same-time).
+- Salvo `brief` y `serve`, los comandos devuelven JSON. Con `--json` se imprime en una sola línea.
+- `dotskills` sin nada más y `--help` muestran la ayuda y terminan con 0. Si falta un subcomando o un argumento, o si un comando o una opción es desconocido, el código es 2. Si falla una operación del hub, escribe en stderr un JSON con un campo `code` y termina con 1. También ocurre si falta una opción obligatoria del hub (`missing_argument`). Si ejecutas directamente el binario del motor, termina con 2 cuando no indicas un comando y con 1 cuando una opción del hub es incorrecta. Consulta los [códigos de salida](../reference/cli.md#exit-codes).
 - Los estados de una issue son `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done` y `Canceled`.
 - `import-linear` identifica los proyectos por su ID de Linear y las issues por su identificador. Al repetir la importación, actualiza lo que ha cambiado en la exportación y omite el resto. Con `--verify` compara el hub con la exportación y, si hay diferencias, no guarda nada. No compara `updatedAt`, que también cambia al editar una issue en el hub.
 
@@ -387,7 +402,7 @@ predeterminado. Ignora los valores no válidos. Las opciones de la línea de com
 ### Reglas que aplica el hub
 
 - **Reservas.** El hub reserva todas las rutas solicitadas o ninguna. Si una ruta de `--owns` se solapa con la de otra issue, devuelve `claim_conflict`. No admite rutas absolutas ni `..`. Las reservas coordinan a los agentes que usan el hub sin bloquear los archivos en disco.
-- **Pruebas de revisión.** Para pasar a `R2Pass` hace falta un sello `R2Pass` favorable con un commit, un comando de prueba y un revisor distinto del autor indicado. `Done` exige ese sello o un sello `DoneProof` favorable. El hub comprueba que consten las pruebas de revisión, pero no ejecuta los tests.
+- **Pruebas de revisión.** Para pasar a `R2Pass` hace falta un sello `R2Pass` favorable con un commit, un comando de prueba y un revisor distinto del autor indicado. `Done` exige ese sello o un sello `DoneProof` favorable. Cuenta la prueba más reciente: el commit debe existir en el repositorio Git, el contenido revisado no debe haber cambiado (`briefScopeHash`) y ninguna comprobación posterior puede haber fallado. El hub no ejecuta los tests.
 - **Reglas permanentes.** No puedes editar ni borrar las reglas de `issue add-constraint` ni los nodos añadidos con `--immutable`. Al resolver un conflicto con `supersede`, el hub conserva la regla anterior y la marca como sustituida.
 - **Dependencias.** El hub rechaza las listas de `--needs` que crearían un ciclo.
 
@@ -507,8 +522,11 @@ logs de comandos y pruebas.
 
 ## Idioma de las respuestas
 
-dotskills no fija el idioma en que responde tu agente. Si responde en otro idioma, añade una línea al
-archivo de instrucciones globales de cada host que uses:
+dotskills no fija el idioma en que responde tu agente. Si responde en otro idioma, usa una de estas opciones.
+
+### Opción 1: una línea en tu archivo de instrucciones
+
+Suele ser suficiente. Añade una línea al archivo de instrucciones globales de cada host que uses:
 
 | Host | Archivo |
 |---|---|
@@ -522,11 +540,86 @@ archivo de instrucciones globales de cada host que uses:
 Respóndeme siempre en español. Deja el código, los comandos, las rutas y los identificadores tal como están.
 ```
 
-Si en sesiones largas el idioma vuelve a cambiar, puedes crear un
-[plugin local](../../README.md#option-2-a-personal-overlay-that-repeats-the-rule) que añade la regla a cada
-mensaje (instrucciones en inglés).
+### Opción 2: una capa personal que repite la regla
+
+En sesiones largas, el agente puede volver a cambiar de idioma. Un plugin local puede añadir la regla a cada mensaje.
+Está en tu carpeta de datos, fuera de este repositorio, así que las actualizaciones no lo tocan.
+
+1. Crea `~/.dotskills/local-plugins/reply-language/` con estos cuatro archivos.
+
+   `SKILL.md`
+
+   ```markdown
+   ---
+   name: reply-language
+   description: Language rule for replies shown to the user.
+   ---
+   The hook in this folder adds the rule to every message.
+   ```
+
+   `.claude-plugin/plugin.json`
+
+   ```json
+   { "name": "reply-language", "version": "1.0.0", "description": "Language rule for replies" }
+   ```
+
+   `hooks/hooks.json`
+
+   ```json
+   {
+     "hooks": {
+       "UserPromptSubmit": [
+         { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-prompt.mjs\"", "timeout": 5 }] }
+       ]
+     }
+   }
+   ```
+
+   `hooks-handlers/on-prompt.mjs`, con tu regla en `RULE`
+
+   ```js
+   const RULE = "Respóndeme siempre en español.";
+   console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: RULE } }));
+   ```
+
+2. Regístralo en `~/.dotskills/config.json`:
+
+   ```json
+   { "version": 1, "localPlugins": [{ "name": "local/reply-language", "source": "folder" }] }
+   ```
+
+3. Ejecuta `dotskills install` y empieza una sesión nueva.
+
+Para rechazar además las respuestas en otro idioma, añade un hook `Stop` que lea `last_assistant_message` e imprima
+`{"decision": "block", "reason": "..."}`. Limita cuántas veces bloquea para que la sesión no entre en un bucle.
+
+### Idioma de salida de la CLI
+
+La ayuda, los errores y los informes están en inglés de forma predeterminada. Se usa el coreano si `DOTSKILLS_LANG` es `ko`, o si no está
+definida y la configuración regional del sistema es coreana. Con `DOTSKILLS_LANG=en` la salida siempre está en inglés. Este ajuste no cambia el idioma
+en que responde tu agente. Consulta el [idioma de salida](../reference/cli.md#output-language).
+
+### Lo que aún depende del coreano
+
+- La mayor parte del texto de las skills, los mensajes de los hooks y parte de la salida del instalador y del motor.
+- `decision-memory` solo reconoce expresiones coreanas cuando recuerda al agente que registre una decisión. Registrar y buscar funciona en
+  cualquier idioma. El japonés y el chino no separan las palabras con espacios, así que rara vez se encuentran solas las decisiones relacionadas.
+  En ese caso, usa `dm.mjs search`.
+- `humanizer-ko` solo corrige textos en coreano.
 
 ## Documentación
+
+Estas páginas forman parte del repositorio y corresponden a la versión que clonaste (en inglés):
+
+| Página de referencia | Contenido |
+|---|---|
+| [CLI](../reference/cli.md) | Comandos, opciones, códigos de salida e idioma de salida |
+| [Hub](../reference/hub.md) | Estados de las issues, pruebas de revisión, edición simultánea y actualización de la base de datos |
+| [Guardrails](../reference/guardrails.md) | `hub-workflow-guard` y `py-guard` |
+| [Troubleshooting](../reference/troubleshooting.md) | Instalación del motor, varios hosts y errores comunes |
+| [Project cards and PR evals](../guide.md) | `GUIDE.md`, `test-affected` y `eval-gate` |
+
+La wiki ofrece más contexto:
 
 | Página de la wiki | Contenido |
 |---|---|

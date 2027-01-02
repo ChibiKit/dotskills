@@ -1,6 +1,6 @@
 # Module map
 
-[Graph hooks and watchdog](plugins/gortex/MODULE_MAP.md)
+[Graph hooks and watchdog](plugins/gortex/MODULE_MAP.md) · [Reference documentation (`docs/reference/`)](docs/reference/MODULE_MAP.md)
 
 The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native source builds call `preflight` in `scripts/lib/engine-toolchain.mjs`. Keep toolchain discovery independent of installation state and never select link.exe from PATH. `linkerFailure` translates known diagnostics before Cargo output is truncated. Tests use isolated compiler layouts and simulated process results.
 

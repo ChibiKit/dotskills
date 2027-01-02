@@ -3,7 +3,8 @@
 Place one UTF-8 `GUIDE.md` next to the root `MODULE_MAP.md`. Keep the detailed
 file inventory in the map. Run `dotskills guide init [--root DIR]` once, then
 replace each prompt. Existing files are never overwritten. See the
-[repository card](../GUIDE.md) for an example.
+[repository card](../GUIDE.md) for an example. All commands and exit codes are in the
+[CLI reference](reference/cli.md).
 
 Use these exact level-two headings, each followed by nonempty text.
 
@@ -79,7 +80,8 @@ tracked. Keep a scheduled full run.
 ## CI template for PR evals
 
 For GitHub Actions, save this template under `.github/workflows/` as a YAML file.
-Use a runner with Node 22.13 or newer.
+Use a runner with a Node.js version that `engines.node` in `package.json` accepts:
+`>=22.16.0 <23 || >=24.0.0`.
 
 ```yaml
 name: DX eval

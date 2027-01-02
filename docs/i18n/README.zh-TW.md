@@ -42,8 +42,8 @@
 
 實測比較請見[效能評測](#不用-dotskills-vs-使用-dotskills)。
 
-核心沒有遙測，核心外掛也不會把你的資料傳到別處。目前大部分技能內文和指令輸出是韓文。
-技能可以用任何語言的提示來使用，[回覆語言](#回覆語言)也可以自己指定。
+核心沒有遙測，核心外掛也不會把你的資料傳到別處。技能可以用任何語言的提示來使用，[回覆語言](#回覆語言)也可以自己指定。
+指令輸出預設是英文；設定 `DOTSKILLS_LANG=ko` 或系統地區設定為韓文時，輸出為韓文。大部分技能內文目前仍是韓文。
 
 ## 支援的宿主
 
@@ -72,17 +72,17 @@
 
 | 平台 | 狀態 | 引擎 |
 |---|---|---|
-| Windows 11，x64 | 主要平台，測試和效能評測都在這裡執行 | 以 Rust 建置 |
-| Windows 10，x64 | 與 Windows 11 使用相同程式碼，未另外測試 | 以 Rust 建置 |
-| macOS 和 Linux，x64 和 arm64 | 已有對應程式碼，這一版未測試 | 以 Rust 建置 |
+| Windows 11，x64 | 主要平台，測試和效能評測都在這裡執行 | 預先建置，或以 Rust 建置 |
+| Windows 10，x64 | 與 Windows 11 使用相同程式碼，未另外測試 | 預先建置，或以 Rust 建置 |
+| macOS 和 Linux，x64 和 arm64 | 已有對應程式碼，這一版未測試 | 預先建置，或以 Rust 建置 |
 
 檔案位置和各宿主的限制請見 [Supported Hosts](https://github.com/ChibiKit/dotskills/wiki/Supported-Hosts)。
 
 ## 快速開始
 
 需要 Git 和 Node.js。22.x 請用 22.16 以上版本，否則請用 24 以上版本。Node.js 23 缺少
-`decision-memory` 所需的 SQLite 全文搜尋。想用 `context-mode` 和暫存資料夾清理，還要安裝
-[Rust](https://rustup.rs)：目前沒有發布預先建置的引擎，安裝程式會在你的電腦上建置。其他核心外掛只需要 Node.js。
+`decision-memory` 所需的 SQLite 全文搜尋。安裝程式會下載適用於 Windows、macOS 或 Linux 的預先建置引擎，並核對 SHA-256。
+沒有適合你電腦的引擎時，會以 [Rust](https://rustup.rs) 建置。`context-mode`、hub 和暫存資料夾清理需要引擎。其他核心外掛只需要 Node.js。
 
 ```sh
 # Clone somewhere permanent. The installed commands refer back to this folder.
@@ -96,10 +96,10 @@ node scripts/cli.mjs doctor              # check the result
 
 安裝後的指令會一直參照這個資料夾，請複製到不會搬動或刪除的位置。重新啟動代理並開啟一個 Git 儲存庫，就能使用核心外掛。
 
-把 `~/.dotskills/bin` 加入 `PATH` 後，在任何資料夾都能用 `dotskills <command>` 執行所有指令。這個程式就是引擎，
-所以只有安裝時有 Rust 才會存在。沒有 Rust 時，請在複製下來的資料夾執行 `npm link`，得到的是同一個指令，
-只是沒有 `context`、`tmp-clean`、`hub`、`map index` 和 `map query`。`map check` 不需 Rust 也能執行。解除安裝會保留你的決策、日誌和設定。
-解除安裝、升級方式和各作業系統的說明請見 [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started)。
+把 `~/.dotskills/bin` 加入 `PATH` 後，在任何資料夾都能用 `dotskills <command>` 執行指令。這個程式就是引擎。
+如果引擎沒能安裝，請改為在複製下來的資料夾執行 `npm link`。`context`、`tmp-clean`、`hub`、`map index` 和 `map query` 需要原生引擎。
+`map check` 不需引擎也能執行。解除安裝會保留你的決策、日誌和設定。
+解除安裝、升級方式和各作業系統的說明請見 [Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started) 和[疑難排解](../reference/troubleshooting.md)。
 
 ### 檢查指示檔案
 
@@ -113,9 +113,20 @@ dotskills instructions --restore <ID>
 
 `doctor --instructions` 在一個畫面內檢查五個宿主的最上層指示檔案，列出重複、衝突、殘留內容和損壞的標記，而且不寫入任何內容。用 `--json` 檢視完整結果。
 
-`instructions` 預設只做預覽。要套用變更，請傳入預覽中顯示的 ID 和計畫雜湊。寫入前會先備份檔案，未選取的內容保持原樣；如果檔案在這段期間有變動或標記損壞，就不寫入任何內容。`--restore` 接收套用 ID，套用之後你改過的檔案會原樣保留。提示訊息為韓文。
+`instructions` 預設只做預覽。要套用變更，請傳入預覽中顯示的 ID 和計畫雜湊。寫入前會先備份檔案，未選取的內容保持原樣；如果檔案在這段期間有變動或標記損壞，就不寫入任何內容。`--restore` 接收套用 ID，套用之後你改過的檔案會原樣保留。提示訊息使用 [CLI 的輸出語言](#cli-的輸出語言)。
 
 ## 主要功能
+
+### v2.1.0 新功能
+
+- **預先建置的引擎。** 發行版包含適用於 Windows、macOS 和 Linux 的引擎。只有自己建置時才需要 Rust。
+  請見[引擎安裝](../reference/troubleshooting.md#engine-installation)。
+- **工作流程防護。** 在使用 hub 的專案中，`hub-workflow-guard` 會在代理工作前檢查四件事：議題、已核准的規格、最新的簡報和路徑歸屬。
+  其他專案不受影響。請見[防護規則](../reference/guardrails.md#hub-workflow-guard)。
+- **英文和韓文 CLI。** 每個指令都有 `--help`。只執行 `dotskills` 會顯示說明，結束代碼為 0。缺少引數、指令不明或選項不明時，結束代碼為 2。
+  `hub` 和直接執行的引擎有[例外](../reference/cli.md#exit-codes)。請見 [CLI 參考](../reference/cli.md)。
+- **來自真實提交的證據。** `R2Pass` 和 `Done` 需要儲存庫中真實存在的提交，以及針對目前內容的審查。
+  在 Git 儲存庫之外，只檢查提交 ID 的格式。請見[證據](../reference/hub.md#evidence)。
 
 ### 技能
 
@@ -131,7 +142,7 @@ dotskills install
 | `context-mode` | 把很長的指令輸出存在本機，只給代理簡短摘要。需要引擎 |
 | `decision-memory` | 記錄專案決策，並把目前有效的決策重新告訴代理 |
 | `project-journal` | 跨工作階段保留發現、行不通的路和下一步 |
-| `modular-build` | 維護模組地圖，並提醒過大的檔案 |
+| `modular-build` | 維護模組地圖，並提醒過大的檔案。`guide check` 和 `map query --with-guide` 請見[專案卡片與 PR 評估](../guide.md) |
 | `verify-harness` | 檢查文件裡的指令是否與程式碼相符，並阻擋寫死的密鑰 |
 | `blind-audit` | 協調獨立審查。專案啟用之前不會運作 |
 | `maintenance` | 刪除過期的暫存資料夾和已合併的工作樹 |
@@ -156,7 +167,8 @@ dotskills install
 
 - `verify-harness` 會阻擋把 API 金鑰、權杖或個人家目錄路徑寫進原始檔的編輯。**在 Rust 專案中，它也會阻擋撰寫 Python 檔案。**
   這個行為[可以更改](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard)。
-- `verify-harness` 的 Python 掛鉤 `py-guard` 不看工作目錄，而是從要修改的檔案往上尋找，以最近的專案檔案為準。因此，Rust 儲存庫中自帶專案檔案的 Python 應用程式不會被阻擋。可以把 `~/.dotskills/py-allow.json` 中的 `mode` 設為 `off`、`rust-only`、`auto`（預設）或 `always`，也可以用 `dotskills hub serve` 頁面上的**防護規則**按鈕編輯同一個檔案。
+- `verify-harness` 的 Python 掛鉤 `py-guard` 不看工作目錄，而是從要修改的檔案往上尋找，以最近的專案檔案為準。因此，Rust 儲存庫中自帶專案檔案的 Python 應用程式不會被阻擋。可以把 `~/.dotskills/py-allow.json` 中的 `mode` 設為 `off`、`rust-only`、`auto`（預設）或 `always`，也可以用 `dotskills hub serve` 頁面上的**防護規則**按鈕編輯同一個檔案。從 v2.1.0 起，同一資料夾中同時有 `Cargo.toml` 和 `pyproject.toml` 的 maturin 或 PyO3 套件也不會被阻擋。
+- 在使用 hub 的專案中，`hub-workflow-guard` 會拒絕工作，直到已有議題、其規格已核准、簡報為最新，而且路徑不屬於其他議題。沒有 hub 的專案不受影響。請見[防護規則](../reference/guardrails.md)。
 - `decision-memory` 會拒絕印出全部環境變數的 shell 指令，以及印出 `OPENAI_API_KEY` 這類名稱表明是機密的變數值的指令。它適用於 PowerShell、POSIX shell，以及 `node`、`bun`、`deno` 和 Python 的單行程式碼。查看變數名稱或檢查是否已設定的指令仍可使用。它用來防止失誤，不是沙箱。
 - `maintenance` 只刪除乾淨、已合併且沒有人在使用的工作樹。在專案根目錄放一個空的 `.dotskills-protect` 檔案，就會對該專案停用清理。
 - `dotskills hook-mode rust` 把決策掛鉤交給 Rust 引擎處理，`dotskills hook-mode js` 可以立即切回。預設是 `js`。
@@ -223,7 +235,7 @@ hub 與不需要 API 金鑰的 `jev` 遞補機制一同在 v2.0.0 加入。v2.0.
 - **給人看：** 一個網頁，包含規格編輯器、看板和產出物藝廊。
 - **給代理看：** 目前任務的簡短提要，依 token 預算裁切。
 
-SQLite 是唯一的資料來源，使用 WAL 模式，並以 FTS5 找出相似的規格。hub 是 Rust 引擎的一部分，不增加任何 Cargo 相依套件。不含 Rust 的安裝沒有這項功能。
+SQLite 是唯一的資料來源，使用 WAL 模式，並以 FTS5 找出相似的規格。hub 是 Rust 引擎的一部分，不增加任何 Cargo 相依套件。不含引擎的安裝沒有這項功能。
 
 ### 開始使用 hub
 
@@ -303,7 +315,9 @@ dotskills hub serve --port 4317
 
 - `--owns`、`--reads`、`--needs` 和 `--fails` 接受以逗號分隔的清單。在 `--owns` 和 `--reads` 中，大括號內的逗號屬於路徑，例如 `src/{a,b}.rs`。
 - `--nodes-json` 和 `--add-node` 接受 JSON 或 JSON 檔案路徑。
-- 除了 `brief` 和 `serve`，結果都是 JSON。`--json` 會印成一行。錯誤以帶有 `code` 的 JSON 寫到 stderr，結束代碼為 1。
+- 使用 `--base-version` 和 `--base-nodes` 時，如果你讀取之後有人改了規格，`spec revise`、`spec approve` 和 `spec add-node` 會以 `STALE_BRIEF` 失敗。請見[同時編輯](../reference/hub.md#editing-a-spec-at-the-same-time)。
+- 除了 `brief` 和 `serve`，結果都是 JSON。`--json` 會印成一行。
+- 只執行 `dotskills` 或使用 `--help` 會顯示說明，結束代碼為 0。缺少子指令或引數、指令不明或選項不明時為 2。hub 操作失敗時，會把帶有 `code` 的 JSON 寫到 stderr，結束代碼為 1；缺少 hub 的必要選項（`missing_argument`）時也一樣。直接執行引擎程式時，沒有指令以 2 結束，錯誤的 hub 選項以 1 結束。請見[結束代碼](../reference/cli.md#exit-codes)。
 - 議題狀態為 `Todo`、`InProgress`、`R1Review`、`R1Fix`、`R2Pass`、`Done` 或 `Canceled`。
 - `import-linear` 以 Linear ID 比對專案，以識別碼比對議題。再次匯入時，只更新匯出檔中有變動的內容，其餘略過。加上 `--verify` 會把 hub 和匯出檔比對，若有差異就什麼都不儲存。不比對 `updatedAt`，因為在 hub 中編輯議題也會改變它。
 
@@ -370,7 +384,8 @@ brief_hash: <64 hex digits>
 - **認領。** 一次認領要嘛拿到全部路徑，要嘛一個都拿不到。與其他議題擁有的路徑重疊時，會以 `claim_conflict` 拒絕。絕對路徑和 `..`
   也會被拒絕。認領只用來協調使用 hub 的代理，不會鎖住磁碟上的檔案。
 - **證據。** `R2Pass` 需要一個通過的 `R2Pass` 戳記，內含提交、測試指令，以及一位不是所記作者的審查者。`Done` 需要該戳記或一個
-  通過的 `DoneProof` 戳記。hub 只檢查證據是否已記錄，不會執行測試。
+  通過的 `DoneProof` 戳記。以最新的證據為準：提交必須真實存在於 Git 儲存庫中，審查過的內容沒有變動（`briefScopeHash`），
+  而且之後沒有失敗的檢查。hub 不會執行測試。
 - **永久規則。** `issue add-constraint` 新增的規則和用 `--immutable` 新增的節點不能編輯或刪除。用 `supersede` 解決衝突時，舊規則
   會保留，但標記為已被取代。
 - **相依關係。** 會形成循環的 `--needs` 清單會被拒絕。
@@ -478,7 +493,11 @@ K 表示千，M 表示百萬，B 表示十億。「—」表示沒有公布數�
 
 ## 回覆語言
 
-dotskills 不會設定代理用什麼語言回覆。如果回覆的語言不對，請在所用宿主的全域指示檔加上一行：
+dotskills 不會設定代理用什麼語言回覆。如果回覆的語言不對，請使用下面的一種方法。
+
+### 方法 1：在指示檔加上一行
+
+大多數情況下這樣就夠了。在所用宿主的全域指示檔加上一行：
 
 | 宿主 | 檔案 |
 |---|---|
@@ -492,10 +511,84 @@ dotskills 不會設定代理用什麼語言回覆。如果回覆的語言不對�
 請一律以繁體中文回覆我。程式碼、指令、路徑和識別名稱保持原樣。
 ```
 
-如果長時間的工作階段中語言又變了，可以做一個在每則訊息加入規則的
-[本機外掛](../../README.md#option-2-a-personal-overlay-that-repeats-the-rule)（英文說明）。
+### 方法 2：重複規則的個人覆蓋層
+
+在長時間的工作階段中，代理可能又換回別的語言。本機外掛可以在每則訊息加入規則。
+它放在這個儲存庫之外的資料夾中，更新不會改動它。
+
+1. 建立 `~/.dotskills/local-plugins/reply-language/`，放入以下四個檔案。
+
+   `SKILL.md`
+
+   ```markdown
+   ---
+   name: reply-language
+   description: Language rule for replies shown to the user.
+   ---
+   The hook in this folder adds the rule to every message.
+   ```
+
+   `.claude-plugin/plugin.json`
+
+   ```json
+   { "name": "reply-language", "version": "1.0.0", "description": "Language rule for replies" }
+   ```
+
+   `hooks/hooks.json`
+
+   ```json
+   {
+     "hooks": {
+       "UserPromptSubmit": [
+         { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/on-prompt.mjs\"", "timeout": 5 }] }
+       ]
+     }
+   }
+   ```
+
+   `hooks-handlers/on-prompt.mjs`，在 `RULE` 中寫你的規則
+
+   ```js
+   const RULE = "請一律以繁體中文回覆我。";
+   console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: RULE } }));
+   ```
+
+2. 在 `~/.dotskills/config.json` 中登記：
+
+   ```json
+   { "version": 1, "localPlugins": [{ "name": "local/reply-language", "source": "folder" }] }
+   ```
+
+3. 執行 `dotskills install`，然後開始新的工作階段。
+
+如果還想拒絕語言不對的回覆，請新增一個 `Stop` 掛鉤，讀取 `last_assistant_message` 並輸出
+`{"decision": "block", "reason": "..."}`。請限制阻擋的次數，以免工作階段陷入迴圈。
+
+### CLI 的輸出語言
+
+說明、錯誤和報告預設是英文。`DOTSKILLS_LANG` 為 `ko`，或未設定該值且系統地區設定為韓文時，使用韓文。
+`DOTSKILLS_LANG=en` 一律輸出英文。這項設定不會改變代理回覆的語言。請見[輸出語言](../reference/cli.md#output-language)。
+
+### 仍依賴韓文的部分
+
+- 大部分技能內文、掛鉤的訊息，以及安裝程式和引擎的部分輸出。
+- `decision-memory` 提醒代理記錄決策時，只能辨識韓文的說法。記錄和搜尋可以使用任何語言。
+  日文和中文的詞之間沒有空格，因此很少能自動找到相關決策。這時請使用 `dm.mjs search`。
+- `humanizer-ko` 只修改韓文。
 
 ## 文件
+
+以下頁面在儲存庫中，與你複製的版本一致（英文）：
+
+| 參考頁面 | 內容 |
+|---|---|
+| [CLI](../reference/cli.md) | 指令、選項、結束代碼和輸出語言 |
+| [Hub](../reference/hub.md) | 議題狀態、證據、同時編輯和資料庫升級 |
+| [Guardrails](../reference/guardrails.md) | `hub-workflow-guard` 和 `py-guard` |
+| [Troubleshooting](../reference/troubleshooting.md) | 引擎安裝、多個宿主和常見錯誤 |
+| [Project cards and PR evals](../guide.md) | `GUIDE.md`、`test-affected` 和 `eval-gate` |
+
+更多背景請見 Wiki：
 
 | Wiki 頁面 | 內容 |
 |---|---|
