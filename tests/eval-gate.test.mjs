@@ -32,7 +32,7 @@ test("PR diff selects domains, skips unrelated changes and catches broken DX bef
   git("init", "-q");
   const copy = file => fs.cpSync(file, path.join(cwd, file), { recursive: true });
   for (const file of ["GUIDE.md", "docs/guide.md", "schemas", "scripts", "skills", "plugins", "tests"]) copy(file);
-  const cli = "scripts/cli.mjs", skill = "skills/master-prompt/SKILL.md";
+  const cli = "scripts/cli.mjs", usage = "scripts/lib/cli-i18n.mjs", skill = "skills/master-prompt/SKILL.md";
   const observer = "skills/task-observer/SKILL.md";
   commit(cli, skill, observer);
   fs.writeFileSync(path.join(cwd, "notes.md"), "typo");
@@ -86,19 +86,19 @@ test("PR diff selects domains, skips unrelated changes and catches broken DX bef
   commit(...handlers, "tests/skill-size.test.mjs");
   assert.equal(gate(0).passed, 7);
 
-  fs.writeFileSync(path.join(cwd, cli), fs.readFileSync(cli, "utf8").replace("guide      init | check", "guide"));
+  fs.writeFileSync(path.join(cwd, usage), fs.readFileSync(usage, "utf8").replaceAll("guide      init | check", "guide"));
   fs.writeFileSync(path.join(cwd, skill), "missing header\n" + "x".repeat(8193));
   fs.mkdirSync(path.join(cwd, "engine/src/hook"), { recursive: true });
   fs.writeFileSync(path.join(cwd, "engine/src/hook/example.rs"), "");
-  commit(cli, skill, "engine/src/hook/example.rs");
+  commit(usage, skill, "engine/src/hook/example.rs");
   const dry = gate(0, "--base", "HEAD~2", "--head", "HEAD", "--dry-run");
   assert.deepEqual(dry.changedDomains, ["skills", "hooks", "cli"]);
   assert.deepEqual(dry.cases, []);
   const red = gate(1);
   assert.deepEqual(red.cases.filter(item => !item.passed).map(item => item.name), ["skills", "cli", "rust-hooks"]);
-  copy(cli);
+  copy(usage);
   copy(skill);
-  commit(cli, skill);
+  commit(usage, skill);
   const green = gate(0);
   assert.equal(green.triggered, true);
   assert.equal(green.passed, 4);

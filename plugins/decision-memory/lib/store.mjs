@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { GRADES } from './grade.mjs';
+import { DmError, t } from './messages.mjs';
 import { mostOverlapping } from './overlap.mjs';
 import { columnsOf, prepareSchema } from './schema.mjs';
 import { redact } from './secrets.mjs';
@@ -21,9 +22,7 @@ export function sanitizeRecord(input) {
     });
     const result = redact(shortened);
     if (result.rejected) {
-      const error = new Error('비밀값처럼 보이는 문자열 때문에 기록하지 않았습니다 (high-entropy).');
-      error.code = 'high-entropy';
-      throw error;
+      throw new DmError('store.secret', {}, { code: 'high-entropy' });
     }
     data[field] = result.text;
     for (const kind of result.kinds) kinds.add(kind);
@@ -32,15 +31,15 @@ export function sanitizeRecord(input) {
 }
 
 function validPath(value) {
-  if (typeof value !== 'string' || !value.trim()) throw new Error('DB 경로를 지정해 주세요.');
-  if (/^(?:\\\\|\/\/)/.test(value)) throw new Error('UNC 경로는 사용할 수 없습니다.');
-  if (!path.isAbsolute(value)) throw new Error('DB 경로는 절대 경로여야 합니다.');
+  if (typeof value !== 'string' || !value.trim()) throw new DmError('store.pathMissing');
+  if (/^(?:\\\\|\/\/)/.test(value)) throw new DmError('store.pathUnc');
+  if (!path.isAbsolute(value)) throw new DmError('store.pathRelative');
   return path.resolve(value);
 }
 
 export function resolveDbPath({ env = {}, project = 'default', db } = {}) {
   if (typeof project !== 'string' || !/^[A-Za-z0-9._-]+$/.test(project) || project === '.' || project === '..') {
-    throw new Error('프로젝트 이름이 올바르지 않습니다.');
+    throw new DmError('store.project');
   }
   const selected = db || env.DM_DB;
   if (selected) return validPath(selected);
@@ -50,32 +49,32 @@ export function resolveDbPath({ env = {}, project = 'default', db } = {}) {
 }
 
 function required(value, label) {
-  if (typeof value !== 'string' || !value.trim()) throw new Error(`${label}을 입력해 주세요.`);
+  if (typeof value !== 'string' || !value.trim()) throw new DmError('store.required', { label });
   return value;
 }
 
 function validGrade(value) {
-  if (!GRADES.includes(value)) throw new Error(`등급은 ${GRADES.join('·')} 가운데 하나여야 합니다.`);
+  if (!GRADES.includes(value)) throw new DmError('store.grade', { grades: GRADES.join('·') });
   return value;
 }
 
 function positive(value, label) {
   const n = Number(value);
-  if (!Number.isSafeInteger(n) || n < 1) throw new Error(`${label}은 양의 정수여야 합니다.`);
+  if (!Number.isSafeInteger(n) || n < 1) throw new DmError('store.positive', { label });
   return n;
 }
 
 /** "17"·"#17"·"decision:17" 은 결정, "correction:10" 은 정정을 가리킨다. */
-export function parseTarget(value, label = '대체할 기록') {
+export function parseTarget(value, label = t('label.replaced')) {
   const match = /^(?:(decision|correction):)?#?(\d+)$/.exec(String(value ?? '').trim());
-  if (!match) throw new Error(`${label}은 결정 번호나 correction:<번호>로 지정해 주세요.`);
+  if (!match) throw new DmError('store.target', { label });
   return { kind: match[1] ?? 'decision', id: positive(match[2], label) };
 }
 
 export function validateSearch(query, { limit, kind } = {}) {
-  required(query, '검색어');
-  const count = limit == null ? 20 : positive(limit, '검색 개수');
-  if (kind != null && !Object.hasOwn(tables, kind)) throw new Error('검색 종류가 올바르지 않습니다.');
+  required(query, t('label.query'));
+  const count = limit == null ? 20 : positive(limit, t('label.limit'));
+  if (kind != null && !Object.hasOwn(tables, kind)) throw new DmError('store.searchKind');
   return count;
 }
 
@@ -106,18 +105,18 @@ export function openStore(dbPath, { readOnly = false } = {}) {
     .run(ts, data.text, data.quote ?? null, data.scope ?? null, data.ref ?? null, data.project ?? null, data.source_agent ?? null, data.replaces?.id ?? null, data.replaces?.kind ?? null, data.grade ?? null);
 
   function insert(kind, data) {
-    if (!Object.hasOwn(tables, kind)) throw new Error('기록 종류가 올바르지 않습니다.');
+    if (!Object.hasOwn(tables, kind)) throw new DmError('store.recordKind');
     const sanitized = sanitizeRecord(data);
     data = sanitized.data;
-    required(data.text, '내용');
+    required(data.text, t('label.text'));
     if (data.grade != null) validGrade(data.grade);
-    if (data.source_agent != null && !['claude', 'codex', 'opencode'].includes(data.source_agent)) throw new Error('에이전트가 올바르지 않습니다.');
+    if (data.source_agent != null && !['claude', 'codex', 'opencode'].includes(data.source_agent)) throw new DmError('store.agent');
     const ts = data.ts ?? new Date().toISOString();
     let result;
     if (kind === 'decision') {
       result = insertRule('decisions', ts, data);
     } else if (kind === 'pending') {
-      required(data.command, '명령');
+      required(data.command, t('label.command'));
       const pid = data.pid == null ? null : positive(data.pid, 'PID');
       result = db.prepare('INSERT INTO pending(ts,job_id,command,pid,notify,text,opened_at) VALUES(?,?,?,?,?,?,?)')
         .run(ts, data.job_id ?? null, data.command, pid, data.notify ?? null, data.text, ts);
@@ -129,15 +128,15 @@ export function openStore(dbPath, { readOnly = false } = {}) {
     }
     const id = Number(result.lastInsertRowid);
     db.prepare('INSERT INTO memory_fts(kind,record_id,text,quote,scope,ref) VALUES(?,?,?,?,?,?)')
-      .run(kind, id, data.text, kind === 'pending' ? null : data.quote ?? null, Object.hasOwn(labels, kind) ? data.scope ?? null : null, kind === 'pending' ? null : data.ref ?? null);
+      .run(kind, id, data.text, kind === 'pending' ? null : data.quote ?? null, rules.includes(kind) ? data.scope ?? null : null, kind === 'pending' ? null : data.ref ?? null);
     return { id, kind, ...(sanitized.kinds.length ? { redacted: sanitized.kinds } : {}) };
   }
 
-  const labels = { decision: '결정', correction: '정정' };
+  const rules = ['decision', 'correction'];
   const row = ({ kind, id }) => db.prepare(`SELECT * FROM ${tables[kind]} WHERE id=?`).get(id);
   function activeRow(target, role) {
     const found = row(target);
-    if (found?.status !== 'active') throw new Error(`${role} 활성 ${labels[target.kind]}이 없습니다.`);
+    if (found?.status !== 'active') throw new DmError(`store.inactive.${role}`, { kind: t(`kind.${target.kind}`) });
     return found;
   }
   const retire = (old, by) => db.prepare(`UPDATE ${tables[old.kind]} SET status='superseded', superseded_by=?, superseded_by_kind=? WHERE id=?`).run(by.id, by.kind, old.id);
@@ -178,8 +177,8 @@ export function openStore(dbPath, { readOnly = false } = {}) {
     add: (kind, data) => transaction(() => {
       const { replaces } = data;
       if (replaces) {
-        if (!Object.hasOwn(labels, kind)) throw new Error('결정과 정정만 다른 기록을 대체할 수 있습니다.');
-        activeRow(replaces, '대체할');
+        if (!rules.includes(kind)) throw new DmError('store.cannotReplace');
+        activeRow(replaces, 'replaced');
       }
       const result = insert(kind, data);
       if (replaces) retire(replaces, result);
@@ -187,15 +186,15 @@ export function openStore(dbPath, { readOnly = false } = {}) {
     }),
     /** 이미 있는 두 기록을 잇는다: old 를 by 가 대체한다. */
     link: (old, by) => transaction(() => {
-      if (old.kind === by.kind && old.id === by.id) throw new Error('같은 기록으로 대체할 수 없습니다.');
-      activeRow(old, '대체할');
-      if (activeRow(by, '대체한').supersedes_id == null) db.prepare(`UPDATE ${tables[by.kind]} SET supersedes_id=?, supersedes_kind=? WHERE id=?`).run(old.id, old.kind, by.id);
+      if (old.kind === by.kind && old.id === by.id) throw new DmError('store.sameRecord');
+      activeRow(old, 'replaced');
+      if (activeRow(by, 'replacing').supersedes_id == null) db.prepare(`UPDATE ${tables[by.kind]} SET supersedes_id=?, supersedes_kind=? WHERE id=?`).run(old.id, old.kind, by.id);
       retire(old, by);
       return { ...by, replaces: old };
     }),
     /** 이미 있는 기록의 등급을 바꾼다. scope 를 주면 함께 바꾼다. */
     regrade: (target, { grade, scope }) => transaction(() => {
-      activeRow(target, '등급을 바꿀');
+      activeRow(target, 'graded');
       const table = tables[target.kind];
       db.prepare(`UPDATE ${table} SET grade=? WHERE id=?`).run(validGrade(grade), target.id);
       if (scope !== undefined) {
@@ -230,7 +229,7 @@ export function openStore(dbPath, { readOnly = false } = {}) {
     /** 결정·정정의 내용·스코프·등급·대체 관계를 모두 담은 값. 결정에서 얻은 답을 캐시할 때는 이 값 하나로 견준다. 건수나 마지막 번호만 보면 중간 기록이 지워진 것을 놓친다. */
     revision() {
       const digest = createHash('sha256');
-      for (const kind of Object.keys(labels)) {
+      for (const kind of rules) {
         const have = columnsOf(db, tables[kind]);
         const shown = ['id', 'ts', 'text', 'scope', 'grade', 'status', 'superseded_by', 'superseded_by_kind'].filter(name => have.has(name)).map(name => `quote(${name})`).join(" || ',' || ");
         const { state } = db.prepare(`SELECT group_concat(state, ';') AS state FROM (SELECT ${shown} AS state FROM ${tables[kind]} ORDER BY id)`).get();
@@ -238,7 +237,7 @@ export function openStore(dbPath, { readOnly = false } = {}) {
       }
       return digest.digest('hex');
     },
-    lastIds: () => Object.fromEntries(Object.keys(labels).map(kind => [kind, db.prepare(`SELECT coalesce(max(id), 0) AS id FROM ${tables[kind]}`).get().id])),
+    lastIds: () => Object.fromEntries(rules.map(kind => [kind, db.prepare(`SELECT coalesce(max(id), 0) AS id FROM ${tables[kind]}`).get().id])),
     search,
     enforcementRecords() {
       return db.prepare(`SELECT 'correction' AS kind, id, ts, text, quote, ref, ${optional('corrections', 'scope')}, ${optional('corrections', 'grade')} FROM corrections ${activeCorrections}
@@ -249,14 +248,14 @@ export function openStore(dbPath, { readOnly = false } = {}) {
     correctionsSince: ts => db.prepare('SELECT id, text FROM corrections WHERE ts >= ? ORDER BY ts DESC, id DESC').all(ts),
     listPending: () => db.prepare("SELECT * FROM pending WHERE status='open' ORDER BY id").all(),
     closePending(id) {
-      id = positive(id, '대기 ID');
+      id = positive(id, t('label.pendingId'));
       const result = db.prepare("UPDATE pending SET status='closed', closed_at=? WHERE id=? AND status='open'").run(new Date().toISOString(), id);
-      if (!result.changes) throw new Error('열린 대기 항목이 없습니다.');
+      if (!result.changes) throw new DmError('store.noPending');
       return { id, status: 'closed' };
     },
     supersede(old, data) {
       const target = typeof old === 'object' ? old : parseTarget(old);
-      const { project, source_agent } = activeRow(target, '대체할');
+      const { project, source_agent } = activeRow(target, 'replaced');
       return this.add('decision', { ...data, project, source_agent, replaces: target });
     },
     close: () => db.close(),

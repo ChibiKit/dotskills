@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { dotskillsHome, pathKey } from "../../dotskills-config.mjs";
+import { t } from "../cli-i18n.mjs";
 import { asciiIfNeeded, discoverAgyConfigDirs, grokHooksFile, hostJson, readJsonOrEmpty, writeTextAtomic } from "../hook-files.mjs";
 import { findCommand } from "../machine.mjs";
 import { openCodeFolder } from "../plugin-hooks-install.mjs";
@@ -128,7 +129,7 @@ export function engineCodec({ env = process.env, home = os.homedir(), platform =
     encode: (file, value) => edit(file, value, (command, place) => toRust(command, at, place, { platform, env })),
     /** 이번에 놓은 엔진이 훅을 처리하는지 묻는다. */
     ready: () => probe(at.engine),
-    fallBack() { saveMode(at, "js"); return `결정 훅은 JS 로 둡니다: 엔진이 훅을 처리하지 못합니다(${at.engine})`; },
+    fallBack() { saveMode(at, "js"); return t("hookMode.staysJs", { reason: t("hookMode.cannotHandle", { file: at.engine }) }); },
   };
 }
 
@@ -139,14 +140,14 @@ export function engineCodec({ env = process.env, home = os.homedir(), platform =
  */
 export function setHookEngine(mode, { env = process.env, home = os.homedir(), platform = process.platform, probe = speaksHook } = {}) {
   const at = places({ env, home }), back = mode === "js", problems = [], plans = [];
-  if (!back && !probe(at.engine)) throw new Error(`엔진이 없거나 훅을 처리하지 못하는 판입니다(${at.engine}). dotskills install 로 엔진을 갱신하십시오. 훅은 바꾸지 않았습니다.`);
+  if (!back && !probe(at.engine)) throw new Error(t("hookMode.noEngine", { file: at.engine }));
   for (const { host, file, eventsOf } of hookFiles({ env, home })) {
     const value = readJsonOrEmpty(file);
-    if (!value) { problems.push(`JSON 을 읽지 못했습니다: ${file}`); continue; }
+    if (!value) { problems.push(t("doctor.badJson", { file })); continue; }
     const count = rewrite(eventsOf(value), host, (command, place) => (back ? toJs(command, at, place) : toRust(command, at, place, { platform, env })));
     if (count) plans.push({ file, value, count });
   }
-  if (!back && problems.length) throw new Error(`${problems.join("\n")}\n훅은 바꾸지 않았습니다.`);
+  if (!back && problems.length) throw new Error(`${problems.join("\n")}\n${t("hookMode.unchanged")}`);
   saveMode(at, mode);
   const changed = [];
   for (const { file, value, count } of plans) try { writeTextAtomic(file, patched(file, fs.readFileSync(file, "utf8"), value)); changed.push({ file, count }); } catch (error) { problems.push(`${file}: ${error.message}`); }

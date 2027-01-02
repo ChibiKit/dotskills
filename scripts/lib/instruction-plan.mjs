@@ -8,12 +8,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathKey, writeJsonAtomic } from "../dotskills-config.mjs";
+import { t } from "./cli-i18n.mjs";
 import { uniqueDirs } from "./codex-homes.mjs";
 import { writeTextAtomic } from "./hook-files.mjs";
 import { backupBytes, BrokenMarkerError, fileGuard, hasHash, instructionSources, instructionStateDir, joinSegments, parseInstructionSegments, readInstructionFile, sha256, stateId } from "./host-instructions.mjs";
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
-const stale = (why) => fail("PLAN_STALE", `PLAN_STALE: ${why}. 아무것도 쓰지 않았습니다. 미리 보기를 다시 실행하십시오`);
+const stale = (why) => fail("PLAN_STALE", t("plan.stale", { why }));
 /** 고칠 수 있는 파일들. 두 호스트가 같은 파일을 쓰면 한 번만 센다. */
 const writableFiles = (sources) => uniqueDirs(sources.filter((source) => source.writable).map((source) => source.file));
 
@@ -25,11 +26,11 @@ export function buildPlan({ findings, sources, read }, only = null) {
   const wanted = only ? [...new Set(only)] : findings.filter((finding) => finding.fix === "auto").map((finding) => finding.id);
   const chosen = findings.filter((finding) => wanted.includes(finding.id));
   const unknown = wanted.filter((id) => !chosen.some((finding) => finding.id === id));
-  if (unknown.length) throw fail("BAD_SELECTION", `없는 ID 입니다: ${unknown.join(", ")}`);
+  if (unknown.length) throw fail("BAD_SELECTION", t("plan.noSuchId", { ids: unknown.join(", ") }));
   const blocked = chosen.find((finding) => finding.fix === "blocked" || finding.rule === "broken-marker");
   if (blocked) throw new BrokenMarkerError(read(blocked.file).issues, blocked.file);
   const manual = chosen.filter((finding) => finding.fix === "manual").map((finding) => finding.id);
-  if (manual.length) throw fail("BAD_SELECTION", `자동으로 고칠 수 없어 직접 정해야 하는 항목입니다: ${manual.join(", ")}`);
+  if (manual.length) throw fail("BAD_SELECTION", t("plan.manual", { ids: manual.join(", ") }));
 
   const files = writableFiles(sources).flatMap((file) => {
     const mine = chosen.filter((finding) => finding.file === file);
@@ -48,7 +49,7 @@ function verifyWritten({ file, before, afterSha256, selected }) {
   const written = readInstructionFile(file), replaced = new Set(selected.filter((segment) => segment.kind === "owned").map((segment) => segment.id));
   const kept = joinSegments({ bom: before.bom, segments: before.segments.filter((segment) => !selected.includes(segment)) });
   const left = written && joinSegments({ bom: written.bom, segments: written.segments.filter((segment) => !(segment.kind === "owned" && replaced.has(segment.id))) });
-  if (left !== kept || written.sha256 !== afterSha256) throw new Error("쓴 뒤 다시 읽으니 고르지 않은 내용이 계획과 다릅니다");
+  if (left !== kept || written.sha256 !== afterSha256) throw new Error(t("plan.verify"));
 }
 
 /** 우리가 쓴 그대로인 파일만 원본으로 되돌린다. 그사이 바뀌었거나 되돌리지 못한 파일의 경로를 돌려준다. */
@@ -63,24 +64,24 @@ function undo(items) {
  * @param expected 사용자가 본 계획의 해시
  */
 export function applyPlan(plan, { expected, dotHome, now = new Date(), write = writeTextAtomic }) {
-  if (!plan.hash || plan.hash !== expected) throw stale("본 계획과 지금 계획이 다릅니다");
+  if (!plan.hash || plan.hash !== expected) throw stale(t("plan.differs"));
   const id = stateId(now), dir = instructionStateDir(dotHome, id);
-  if (fs.existsSync(dir)) throw new Error(`같은 적용 기록이 이미 있습니다: ${id}`);
+  if (fs.existsSync(dir)) throw new Error(t("plan.recordExists", { id }));
   const files = plan.files.map((item, index) => ({ file: item.file, realPath: item.real, backupFile: `${index}-${path.basename(item.file)}`, beforeSha256: item.before.sha256, afterSha256: item.afterSha256 }));
   plan.files.forEach((item, index) => backupBytes(dir, files[index].backupFile, item.before.bytes));
   writeJsonAtomic(path.join(dir, "journal.json"), { id, createdAt: now.toISOString(), planHash: plan.hash, only: plan.only, files });
   const written = [];
   try {
     for (const item of plan.files) {
-      if (!write(item.file, item.after, item.isOriginal)) throw stale("적용하는 사이 파일이 바뀌었습니다");
+      if (!write(item.file, item.after, item.isOriginal)) throw stale(t("plan.fileChanged"));
       written.push(item);
       verifyWritten(item);
     }
   } catch (error) {
     const kept = undo(written);
-    if (kept.length) throw fail("PRESERVED_MODIFIED", `적용을 멈췄습니다. 그사이 바뀐 파일은 덮지 않고 그대로 두었습니다(preserved-modified): ${kept.join(", ")}. 원본은 ${dir} 에 있습니다`);
+    if (kept.length) throw fail("PRESERVED_MODIFIED", t("plan.preserved", { files: kept.join(", "), dir }));
     if (error.code === "PLAN_STALE") throw error;
-    throw new Error(`적용하지 못해 원본으로 되돌렸습니다: ${error.message}`);
+    throw new Error(t("plan.undone", { reason: error.message }));
   }
   return { id, files };
 }
@@ -91,11 +92,11 @@ export function applyPlan(plan, { expected, dotHome, now = new Date(), write = w
  */
 export function restorePlan(id, { dotHome, home, env }) {
   const dir = instructionStateDir(dotHome, id), file = path.join(dir, "journal.json");
-  if (!/^[0-9TZ-]+$/.test(id) || !fs.existsSync(file)) throw new Error(`적용 기록이 없습니다: ${id}`);
+  if (!/^[0-9TZ-]+$/.test(id) || !fs.existsSync(file)) throw new Error(t("plan.noRecord", { id }));
   const writable = new Set(writableFiles(instructionSources({ home, env })).map(pathKey));
   const items = JSON.parse(fs.readFileSync(file, "utf8")).files.map((item) => ({ ...item, bytes: fs.readFileSync(path.join(dir, path.basename(item.backupFile))) }));
   // 하나라도 백업이 상했으면 일부만 되돌리지 않는다.
-  for (const item of items) if (sha256(item.bytes) !== item.beforeSha256) throw new Error(`백업이 기록과 달라 되돌리지 않습니다: ${item.backupFile}`);
+  for (const item of items) if (sha256(item.bytes) !== item.beforeSha256) throw new Error(t("plan.badBackup", { file: item.backupFile }));
   return items.map(({ file: target, realPath, bytes, beforeSha256, afterSha256 }) => {
     const isApplied = fileGuard(target, afterSha256, realPath);
     const status = !writable.has(pathKey(target)) ? "preserved-unmanaged"

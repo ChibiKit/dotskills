@@ -6,7 +6,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { repoScanner } from "../scripts/lib/privacy-scan.mjs";
 
-const run = (...args) => spawnSync(process.execPath, ["scripts/cli.mjs", "guide", ...args], { encoding: "utf8" });
+const run = (...args) => spawnSync(process.execPath, ["scripts/cli.mjs", "guide", ...args], { encoding: "utf8", env: { ...process.env, DOTSKILLS_LANG: "en" } });
 
 test("project card and boundary references are reachable and public", () => {
   const result = run("check");

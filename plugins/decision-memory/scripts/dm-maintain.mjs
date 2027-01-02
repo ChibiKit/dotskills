@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DmError } from '../lib/messages.mjs';
 
 process.emitWarning = () => {};
 // 자동 백업: DM_DB 가 있으면 그 파일 하나, 없으면 decision-memory 폴더의 모든 *.db(프로젝트별 DB)를 순회한다.
@@ -9,7 +10,7 @@ let result;
 let date;
 try {
   const args = process.argv.slice(2);
-  if (args.shift() !== 'backup') throw new Error('명령이 올바르지 않습니다.');
+  if (args.shift() !== 'backup') throw new DmError('guide.command');
   let force = false;
   let now = new Date();
   while (args.length) {
@@ -17,11 +18,11 @@ try {
     if (arg === '--force') force = true;
     else if (arg === '--date' && args.length) {
       const value = args.shift();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error('날짜가 올바르지 않습니다.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new DmError('maintain.date');
       const [year, month, day] = value.split('-').map(Number);
       now = new Date(year, month - 1, day, 12);
-      if (now.getFullYear() !== year || now.getMonth() !== month - 1 || now.getDate() !== day) throw new Error('날짜가 올바르지 않습니다.');
-    } else throw new Error('옵션이 올바르지 않습니다.');
+      if (now.getFullYear() !== year || now.getMonth() !== month - 1 || now.getDate() !== day) throw new DmError('maintain.date');
+    } else throw new DmError('guide.option');
   }
   date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const { resolveDbPath } = await import('../lib/store.mjs');
@@ -36,7 +37,7 @@ try {
   if (!dbs.length) result = { ok: true, skipped: 'no-db' };
   else {
     const home = process.env.DOTSKILLS_HOME || path.join(os.homedir(), '.dotskills');
-    if (!path.isAbsolute(home)) throw new Error('상태 파일 경로가 올바르지 않습니다.');
+    if (!path.isAbsolute(home)) throw new DmError('maintain.statePath');
     const stateDir = path.join(home, 'state', 'decision-memory', 'last-backup');
     const results = [];
     for (const dbPath of dbs) {

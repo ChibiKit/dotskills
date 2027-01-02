@@ -8,6 +8,9 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { renderBrief } from "../lib/brief.mjs";
 
+// 이 시험은 한국어 문구를 견준다. 기계의 언어에 기대지 않는다.
+process.env.DOTSKILLS_LANG = "ko";
+
 const CLI = fileURLToPath(new URL("../scripts/dm.mjs", import.meta.url));
 const BASE = os.tmpdir();
 const PROJECT = "reorg-stop-dmem";

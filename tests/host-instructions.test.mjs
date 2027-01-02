@@ -13,6 +13,9 @@ import { upsertCommonBlocks, upsertPrinciplesBlock } from "../scripts/lib/master
 import { disablePlugins } from "../scripts/lib/ownership.mjs";
 import { ROOT, sandbox, write } from "./support/hook-sandbox.mjs";
 
+// 이 시험은 한국어 문구를 견준다. 기계의 언어에 기대지 않는다.
+process.env.DOTSKILLS_LANG = "ko";
+
 function unlinkCodex(link) {
   assert.ok(fs.lstatSync(link).isSymbolicLink());
   fs.unlinkSync(link);

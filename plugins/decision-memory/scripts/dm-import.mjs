@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { parseDecisions } from '../lib/import-md.mjs';
+import { DmError, t } from '../lib/messages.mjs';
 
 process.emitWarning = () => {};
 
@@ -19,28 +20,28 @@ try {
     if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--route' && args[i + 1] && !args[i + 1].startsWith('--')) routeArgs.push(args[++i]);
     else if (['--file', '--db', '--project', '--scope'].includes(arg) && args[i + 1] && !args[i + 1].startsWith('--')) options[arg.slice(2)] = args[++i];
-    else throw new Error('옵션이 올바르지 않습니다.');
+    else throw new DmError('guide.option');
   }
-  if (!options.file) throw new Error('파일을 지정해 주세요.');
+  if (!options.file) throw new DmError('import.noFile');
   const { openStore, resolveDbPath, sanitizeRecord } = await import('../lib/store.mjs');
   const { resolveProject, projectId } = await import('../lib/project.mjs');
-  if (options.db && routeArgs.length) throw new Error('--db 와 --route 는 함께 쓸 수 없습니다.');
+  if (options.db && routeArgs.length) throw new DmError('import.dbWithRoute');
   // DM_DB 는 모든 프로젝트를 한 파일로 보내므로 --route 의 분리를 조용히 무력화한다. 어느 쪽이 맞는지 추측해
   // 결정을 엉뚱한 DB 에 쓰는 것보다 거절하는 쪽이 안전하다(우선순위를 정하면 기록이 의도하지 않은 파일로 간다).
-  if (routeArgs.length && process.env.DM_DB) throw new Error('DM_DB 가 설정되어 있으면 --route 를 쓸 수 없습니다. DM_DB 를 해제하거나 --route 를 빼 주세요.');
+  if (routeArgs.length && process.env.DM_DB) throw new DmError('import.envWithRoute');
   const toId = (value) => {
     const id = value.startsWith('@') ? projectId(value.slice(1)) : value;
-    if (!validId(id)) throw new Error('프로젝트 이름이 올바르지 않습니다.');
+    if (!validId(id)) throw new DmError('store.project');
     return id;
   };
   const defaultProject = options.project !== undefined ? toId(options.project) : resolveProject({});
-  if (!validId(defaultProject)) throw new Error('프로젝트 이름이 올바르지 않습니다.');
+  if (!validId(defaultProject)) throw new DmError('store.project');
   const routes = new Map();
   for (const spec of routeArgs) {
     const at = spec.indexOf('=');
-    if (at < 1 || at === spec.length - 1) throw new Error('--route 는 <scope>=<project-id> 형식이어야 합니다.');
+    if (at < 1 || at === spec.length - 1) throw new DmError('import.routeForm');
     const scope = spec.slice(0, at);
-    if (routes.has(scope)) throw new Error('같은 scope 를 여러 번 지정할 수 없습니다.');
+    if (routes.has(scope)) throw new DmError('import.routeTwice');
     routes.set(scope, toId(spec.slice(at + 1)));
   }
   const items = parseDecisions(fs.readFileSync(options.file, 'utf8'), { file: options.file, scope: options.scope });
@@ -80,6 +81,6 @@ try {
   }
   process.stdout.write(`${JSON.stringify(result)}\n`);
 } catch (error) {
-  process.stderr.write(`오류: ${/[가-힣]/.test(error.message) ? error.message : '가져오기를 처리하지 못했습니다.'}\n`);
+  process.stderr.write(`${t('cli.error', { message: error instanceof DmError ? error.message : t('import.failed') })}\n`);
   process.exitCode = 1;
 }

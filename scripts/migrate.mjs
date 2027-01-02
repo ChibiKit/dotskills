@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dotskillsHome, loadLocalState, readUserConfig, validateConfig, writeJsonAtomic } from "./dotskills-config.mjs";
 import { commonRepositoryRoot, DECLARATION_FILE, outerProtection, PROTECT_FILE, readDeclaration } from "./protect-marker.mjs";
+import { t } from "./lib/cli-i18n.mjs";
 import { planExcludes } from "./lib/git-exclude.mjs";
 import { localStateSeed } from "./lib/local-defaults.mjs";
 import { detectMachine, writeMachine } from "./lib/machine.mjs";
@@ -105,15 +106,15 @@ export function buildPlan({ env = process.env, home = os.homedir(), root = ROOT,
     const found = folders.filter((dir) => wildcard(pattern).test(path.basename(dir)));
     for (const dir of found) {
       const main = mainOf(dir);
-      if (main) { covered.push({ path: dir, by: main }); add(main, "protect", `이름 규칙 ${pattern}`); }
-      else add(dir, "protect", `이름 규칙 ${pattern}`);
+      if (main) { covered.push({ path: dir, by: main }); add(main, "protect", t("migrate.nameRule", { pattern })); }
+      else add(dir, "protect", t("migrate.nameRule", { pattern }));
     }
-    if (!found.length) missing.push({ path: pattern, reason: "이름 규칙에 맞는 폴더가 없음" });
+    if (!found.length) missing.push({ path: pattern, reason: t("migrate.noNameMatch") });
   }
   // 2. tmp-clean.json 의 보호 목록.
   const signatures = [], protect = Array.isArray(legacy.protect) ? legacy.protect : [];
   for (const dir of protect) {
-    if (!isDirectory(dir)) { missing.push({ path: dir, reason: "tmp-clean.json 의 보호 폴더가 없음" }); continue; }
+    if (!isDirectory(dir)) { missing.push({ path: dir, reason: t("migrate.noProtected") }); continue; }
     const rule = (spec.folderSignatures ?? []).find((item) => item.markers?.length && matchesSignature(dir, item));
     if (rule) {
       if (!signatures.some((item) => same(item.signature, rule.markers))) signatures.push({ signature: rule.markers, paths: [] });
@@ -121,15 +122,15 @@ export function buildPlan({ env = process.env, home = os.homedir(), root = ROOT,
     } else {
       const main = mainOf(dir);
       if (main && protect.some((other) => key(other) === key(main))) covered.push({ path: dir, by: main });
-      else add(dir, "tmpclean", "tmp-clean.json 보호 목록");
+      else add(dir, "tmpclean", t("migrate.protectList"));
     }
   }
   // 3. protect-targets.json 의 저장소(첫 커밋으로 찾는다).
   const commits = new Map((spec.gitRootCommits ?? []).map((rule) => [String(rule.rootCommit).toLowerCase(), rule]));
   for (const [commit, rule] of commits) {
     const found = machine.repositories.filter((repo) => repo.rootCommit.toLowerCase() === commit);
-    found.forEach((repo) => add(repo.path, "tmpclean", `protect-targets.json 저장소 ${rule.name}`));
-    if (!found.length) missing.push({ path: rule.name, reason: "protect-targets.json 의 저장소가 이 PC 에 없음" });
+    found.forEach((repo) => add(repo.path, "tmpclean", t("migrate.targetRepository", { name: rule.name })));
+    if (!found.length) missing.push({ path: rule.name, reason: t("migrate.noTargetRepository") });
   }
   // 4. tmpclean 만 쓰던 이름 규칙. 이미 보호하는 폴더의 안쪽은 물려받는다.
   for (const pattern of local.protectTmpclean) {
@@ -137,9 +138,9 @@ export function buildPlan({ env = process.env, home = os.homedir(), root = ROOT,
     for (const dir of found) {
       const parent = [...markers.values()].find((item) => item.kind !== "disposable" && key(item.path) !== key(dir) && inside(dir, item.path));
       if (parent) covered.push({ path: dir, by: parent.path });
-      else add(dir, "tmpclean", `이름 규칙 ${pattern}`);
+      else add(dir, "tmpclean", t("migrate.nameRule", { pattern }));
     }
-    if (!found.length) missing.push({ path: pattern, reason: "이름 규칙에 맞는 폴더가 없음(옛 규칙은 state/local.json 에 남아 계속 보호)" });
+    if (!found.length) missing.push({ path: pattern, reason: t("migrate.noNameMatchKept") });
   }
 
   // 5. 설정 파일.
@@ -149,11 +150,11 @@ export function buildPlan({ env = process.env, home = os.homedir(), root = ROOT,
   const legacyRoots = (Array.isArray(legacy.roots) ? legacy.roots : []).map((item) => (typeof item === "string" ? { path: item } : item));
   for (const item of legacyRoots) {
     const dir = path.resolve(item.path);
-    if (!isDirectory(dir)) { missing.push({ path: dir, reason: "tmp-clean.json 의 정리 루트가 없음" }); continue; }
+    if (!isDirectory(dir)) { missing.push({ path: dir, reason: t("migrate.noRoot") }); continue; }
     const locator = portableRoot(dir, { home, env, repositories: machine.repositories });
-    if (!locator) { notes.push(`정리 루트를 옮길 수 있는 표기로 바꾸지 못해 tmp-clean.json 에 그대로 둡니다: ${dir}`); continue; }
-    if (item.days !== undefined && item.days !== (legacy.days ?? 3)) { notes.push(`정리 루트의 보존 일수가 달라 tmp-clean.json 에 그대로 둡니다: ${dir} (${item.days}일)`); continue; }
-    if (item.all) add(dir, "disposable", "tmp-clean.json 의 all 정리 루트");
+    if (!locator) { notes.push(t("migrate.rootNotPortable", { dir })); continue; }
+    if (item.days !== undefined && item.days !== (legacy.days ?? 3)) { notes.push(t("migrate.rootDays", { dir, days: item.days })); continue; }
+    if (item.all) add(dir, "disposable", t("migrate.allRoot"));
     config.tmpClean ??= {};
     append(config.tmpClean, "extraRoots", { ...locator, ...(item.prefixes ? { prefixes: item.prefixes } : {}) });
   }
@@ -161,17 +162,17 @@ export function buildPlan({ env = process.env, home = os.homedir(), root = ROOT,
   const resolved = resolvePlugins({ registry: loadRegistry(root), config, home, env });
   for (const [name, item] of resolved) if (item.enabled && item.reason === "already installed" && item.plugin.default !== "on") config.enabledPlugins = { ...config.enabledPlugins, [name]: true };
   const errors = validateConfig(config);
-  if (errors.length) throw new Error(`새 설정이 올바르지 않습니다: ${errors.join("; ")}`);
+  if (errors.length) throw new Error(t("migrate.badConfig", { errors: errors.join("; ") }));
 
   const data = inspectData(dotHome, home);
-  if (data.orphans.length) notes.push(`본 파일 없이 남은 DB 보조 파일입니다. 이관 전부터 있던 것이라 지우지 않습니다: ${data.orphans.join(", ")}`);
+  if (data.orphans.length) notes.push(t("migrate.orphans", { files: data.orphans.join(", ") }));
   const remote = scanRoots ? [] : machine.drives.filter(isRemote).map((drive) => drive.root);
-  if (remote.length) notes.push(`네트워크·광학 드라이브는 훑지 않았습니다: ${remote.join(", ")}. 필요하면 DOTSKILLS_PROTECT_SCAN_ROOTS 로 지정하십시오`);
-  if (data.tierHome) notes.push(`엔진 사본이 따로 있습니다(${data.tierHome}). install 이 같은 판으로 갱신합니다`);
+  if (remote.length) notes.push(t("migrate.remote", { drives: remote.join(", ") }));
+  if (data.tierHome) notes.push(t("migrate.tierHome", { dir: data.tierHome }));
   const list = [...markers.values()].sort((a, b) => (a.path < b.path ? -1 : 1));
-  for (const item of list) if (item.status === "conflict") notes.push(`보호 선언이 있어 정리 허용(disposable)을 적지 않습니다: ${item.path}`);
+  for (const item of list) if (item.status === "conflict") notes.push(t("migrate.conflict", { path: item.path }));
   const excludes = planExcludes(list.filter(isPending).map(markerFile));
-  for (const line of excludes.problems) notes.push(`마커가 git status 에 보일 수 있습니다: ${line}`);
+  for (const line of excludes.problems) notes.push(t("migrate.visible", { line }));
   return {
     home, dotHome, machine, markers: list, covered, missing, notes, signatures, data, localSeed, excludes: excludes.changes,
     legacyProtect: protect.filter(isDirectory),
@@ -183,47 +184,40 @@ const isPending = (item) => ["create", "merge"].includes(item.status);
 const markerFile = (item) => path.join(item.path, item.kind === "protect" ? PROTECT_FILE : DECLARATION_FILE);
 export const pendingChanges = (plan) => plan.markers.filter(isPending).length + plan.excludes.length + (plan.localSeed ? 1 : 0) + (plan.config.changed ? 1 : 0);
 
-const KIND_TEXT = {
-  protect: `${PROTECT_FILE} (tmpclean·워크트리 정리 모두 보호)`,
-  tmpclean: `${DECLARATION_FILE} {"tmpclean":{"protected":true}} (tmpclean 만 보호)`,
-  disposable: `${DECLARATION_FILE} {"tmpclean":{"disposable":true}} (안을 전부 정리해도 되는 폴더)`,
-};
-const STATUS_TEXT = { create: "만들 것", merge: "기존 파일에 더할 것", already: "이미 있음", conflict: "건너뜀", denied: "쓰기 권한 없음, 건너뜀" };
-
 export function describePlan(plan) {
   const lines = [];
   for (const kind of ["protect", "tmpclean", "disposable"]) {
     const items = plan.markers.filter((item) => item.kind === kind);
     if (!items.length) continue;
-    lines.push(`${KIND_TEXT[kind]} — ${items.length}곳`);
-    for (const item of items) lines.push(`  [${STATUS_TEXT[item.status]}] ${item.path}  (${item.reason})`);
+    lines.push(t("migrate.places", { what: t(`migrate.kind.${kind}`, { file: kind === "protect" ? PROTECT_FILE : DECLARATION_FILE }), count: items.length }));
+    for (const item of items) lines.push(`  [${t(`migrate.status.${item.status}`)}] ${item.path}  (${item.reason})`);
   }
   const denied = plan.markers.filter((item) => item.status === "denied");
   if (denied.length) {
-    lines.push(`마커를 쓸 권한이 없어 건너뛰는 폴더 — ${denied.length}곳. tmp-clean.json·protect-targets.json·state/local.json 이 계속 보호하므로 지우지 마십시오`);
+    lines.push(t("migrate.denied", { count: denied.length }));
     for (const item of denied) lines.push(`  ${item.path}`);
   }
   if (plan.signatures.length) {
-    lines.push("설정의 폴더 모양 규칙으로 보호");
+    lines.push(t("migrate.signatures"));
     for (const { signature, paths } of plan.signatures) lines.push(`  ${signature.join(" + ")}: ${paths.join(", ")}`);
   }
   if (plan.covered.length) {
-    lines.push(`다른 마커가 이미 덮는 폴더 — ${plan.covered.length}곳`);
+    lines.push(t("migrate.covered", { count: plan.covered.length }));
     for (const item of plan.covered) lines.push(`  ${item.path}  ← ${item.by}`);
   }
   if (plan.missing.length) {
-    lines.push(`이 PC 에 없는 것 — ${plan.missing.length}건`);
+    lines.push(t("migrate.missing", { count: plan.missing.length }));
     for (const item of plan.missing) lines.push(`  ${item.path}  (${item.reason})`);
   }
   if (plan.excludes.length) {
-    lines.push(`마커를 git status 에서 숨길 저장소별 제외 목록(커밋되지 않음) — ${plan.excludes.length}곳`);
-    for (const item of plan.excludes) lines.push(`  [더할 것] ${item.file}  (${item.names.join(", ")})`);
+    lines.push(t("migrate.excludes", { count: plan.excludes.length }));
+    for (const item of plan.excludes) lines.push(t("migrate.toAdd", { file: item.file, names: item.names.join(", ") }));
   }
-  if (plan.localSeed) lines.push(`옛 이름 규칙 ${plan.localSeed.file}: 심을 것 (${plan.localSeed.added.join(", ")})`);
-  lines.push(`설정 파일 ${plan.config.file}: ${plan.config.changed ? "바꿀 것" : "그대로"}`);
+  if (plan.localSeed) lines.push(t("migrate.seed", { file: plan.localSeed.file, names: plan.localSeed.added.join(", ") }));
+  lines.push(t(plan.config.changed ? "migrate.configChanged" : "migrate.configSame", { file: plan.config.file }));
   if (plan.config.changed) lines.push(...JSON.stringify(plan.config.after, null, 2).split("\n").map((line) => `  ${line}`));
-  lines.push(`옮기지 않는 데이터: 결정 기록 DB ${plan.data.databases.length}개, 업무일지 ${plan.data.worklogs.length}개`);
-  for (const line of plan.notes) lines.push(`알림: ${line}`);
+  lines.push(t("migrate.data", { databases: plan.data.databases.length, worklogs: plan.data.worklogs.length }));
+  for (const line of plan.notes) lines.push(t("migrate.note", { line }));
   return lines;
 }
 
@@ -250,7 +244,7 @@ async function backupDatabases(files, dir) {
     const copy = new DatabaseSync(target, { readOnly: true });
     try {
       const integrity = Object.values(copy.prepare("PRAGMA integrity_check").get())[0];
-      if (integrity !== "ok") throw new Error(`백업 무결성 검사 실패(${file}): ${integrity}`);
+      if (integrity !== "ok") throw new Error(t("migrate.integrity", { file, result: integrity }));
       const tables = copy.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all();
       const rows = Object.fromEntries(tables.map(({ name }) => [name, copy.prepare(`SELECT count(*) AS n FROM "${name.replaceAll('"', '""')}"`).get().n]));
       return { file, backup: target, sha256: sha256(fs.readFileSync(target)), rows };
@@ -273,7 +267,7 @@ export function unprotectedLegacy(plan) {
 export async function applyPlan(plan, { env = process.env, now = new Date(), write = writeChange } = {}) {
   if (!pendingChanges(plan)) return { id: null, changes: 0 };
   const id = now.toISOString().replace(/[:.]/g, "-"), file = journalFile(plan.dotHome, id), dir = path.dirname(file);
-  if (fs.existsSync(dir)) throw new Error(`같은 이관 기록이 이미 있습니다: ${id}`);
+  if (fs.existsSync(dir)) throw new Error(t("migrate.recordExists", { id }));
   const journal = { version: 1, id, startedAt: now.toISOString(), status: "backing-up", databases: [], files: [], changes: [] };
   const save = () => writeJsonAtomic(file, journal);
   save();
@@ -301,12 +295,12 @@ export async function applyPlan(plan, { env = process.env, now = new Date(), wri
     }
     writeMachine(plan.machine, { env, home: plan.home });
     const exposed = unprotectedLegacy(plan);
-    if (exposed.length) throw new Error(`새 판정이 보호하지 못하는 옛 보호 폴더가 있습니다: ${exposed.join(", ")}`);
+    if (exposed.length) throw new Error(t("migrate.exposed", { dirs: exposed.join(", ") }));
     journal.status = "done";
     save();
   } catch (error) {
     const undone = rollback(id, { dotHome: plan.dotHome });
-    throw new Error(`이관에 실패해 되돌렸습니다(파일 ${undone.restored.length}개): ${error.message}`);
+    throw new Error(t("migrate.undone", { count: undone.restored.length, reason: error.message }));
   }
   return { id, changes: pendingChanges(plan), journal: file };
 }
@@ -318,11 +312,11 @@ function writeChange({ file, text }) {
 }
 
 export function rollback(id, { dotHome }) {
-  if (!/^[0-9TZ-]+$/.test(id)) throw new Error(`이관 ID 형식이 아닙니다: ${id}`);
+  if (!/^[0-9TZ-]+$/.test(id)) throw new Error(t("migrate.badId", { id }));
   const file = journalFile(dotHome, id);
   if (!fs.existsSync(file)) {
     const known = fs.existsSync(migrationsDir(dotHome)) ? fs.readdirSync(migrationsDir(dotHome)) : [];
-    throw new Error(`이관 기록이 없습니다: ${id} (있는 것: ${known.join(", ") || "없음"})`);
+    throw new Error(t("migrate.noRecord", { id, known: known.join(", ") || t("migrate.none") }));
   }
   const journal = readJson(file), restored = [], kept = [];
   if (journal.status === "rolled-back") return { restored, kept };

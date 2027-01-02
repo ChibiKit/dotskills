@@ -13,6 +13,9 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { backupName } from "../lib/backup.mjs";
 
+// 이 시험은 한국어 문구를 견준다. 기계의 언어에 기대지 않는다.
+process.env.DOTSKILLS_LANG = "ko";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const LIB = pathToFileURL(path.resolve(here, "..", "lib", "backup.mjs")).href;
 const CLI = path.resolve(here, "..", "scripts", "dm-backup.mjs");
@@ -168,7 +171,7 @@ test("실패는 던지지 않는다: 닿을 수 없는 대상·원본 없음·�
   const denied = path.join(mk(), "denied");
   const blocked = backupDb({ dbPath: src, destDir: path.join(denied, "x"), denyRoots: [denied], now: day("2026-11-07") });
   assert.equal(blocked.ok, false);
-  assert.match(blocked.error, /not allowed/);
+  assert.match(blocked.error, /보관 금지|not allowed/);
   assert.equal(fs.existsSync(denied), false);
   assert.equal(sha(src), beforeHash, "실패 뒤 원본 불변");
   const d = new DatabaseSync(src);
@@ -203,7 +206,7 @@ test("복원: restoreBackup 은 검증 후 복사, 대상이 있으면 거부, f
   assert.doesNotMatch(onC.error, /보관 금지|not allowed/, onC.error);
   assert.equal(fs.existsSync("C:\\dm-restore-should-not-exist"), false);
   assert.match(restoreBackup({ file: b.file, dbPath: "\\\\host\\share\\x.db" }).error, /UNC/);
-  assert.match(restoreBackup({ file: b.file, dbPath: "relative\\x.db" }).error, /Absolute/);
+  assert.match(restoreBackup({ file: b.file, dbPath: "relative\\x.db" }).error, /절대 경로|Absolute/);
 });
 
 test("깨진 사본은 복원을 거부하고 대상 파일을 건드리지 않는다", async () => {

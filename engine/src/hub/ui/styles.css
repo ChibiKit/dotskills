@@ -178,6 +178,10 @@ main { flex: 1; min-height: 0; }
 .north-star-label { color: var(--accent); font-size: 12.5px; font-weight: 600; }
 .north-star textarea { min-height: 0; margin: 0 -9px; padding: 1px 8px; width: calc(100% + 18px); border-color: transparent; background: transparent; font-size: 16px; line-height: 1.5; }
 .editor textarea { field-sizing: content; resize: none; }
+/* Without `field-sizing`, specs.js sets the height and the person can still drag it. */
+@supports not (field-sizing: content) {
+  .editor textarea { resize: vertical; }
+}
 .editor .spec-title:hover, .north-star textarea:hover, .node-main textarea:hover { border-color: var(--line-strong); }
 
 .conflicts { display: grid; gap: 10px; margin-bottom: 24px; padding: 14px; border: 1px solid var(--red); border-radius: var(--r-lg); background: var(--red-soft); }
@@ -430,6 +434,11 @@ kbd { padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 5px
   .drawer { top: 0; }
   .transitions { flex-wrap: wrap; }
   .form-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 480px) {
+  .gallery-selects { grid-template-columns: minmax(0, 1fr); }
+  .gallery-selects select { width: 100%; }
 }
 
 @media (prefers-reduced-motion: reduce) {

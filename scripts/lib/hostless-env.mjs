@@ -1,6 +1,7 @@
 /**
  * hostless-env — 시험이 실제 호스트 폴더를 건드리지 않도록 그 위치를 가리키는 환경변수를 뺀 사본.
  * 시험을 띄운 호스트의 표시도 뺀다. 남으면 호스트 자동 판정 시험이 띄운 곳에 따라 달라진다.
+ * 시험은 한국어 글을 견주므로 출력 언어도 한국어로 정한다. 다른 언어를 보는 시험은 DOTSKILLS_LANG 을 덮어쓴다.
  * 임시 HOME 만 바꾸면 CODEX_HOME 같은 변수가 남아 설치 시험이 진짜 hooks.json 을 고친다.
  */
 import os from "node:os";
@@ -13,7 +14,7 @@ const HOST_VARS = [...HOST_DIR_VARS, "DOTSKILLS_HOME", "DM_NAS_DIR", "DM_DB",
   "GROK_HOOK_EVENT", "GROK_HOOK_NAME", "GROK_SESSION_ID", "GROK_WORKSPACE_ROOT", "DOTSKILLS_HOOK_BRIDGE", "DOTSKILLS_SKIP_HOOKS"];
 
 export function hostlessEnv(env = process.env) {
-  return Object.fromEntries(Object.entries(env).filter(([key]) => !HOST_VARS.includes(key.toUpperCase())));
+  return { ...Object.fromEntries(Object.entries(env).filter(([key]) => !HOST_VARS.includes(key.toUpperCase()))), DOTSKILLS_LANG: "ko" };
 }
 
 function accountHomeDir() {

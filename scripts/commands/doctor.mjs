@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { loadConfig, readUserConfig, resolvePortablePath } from "../dotskills-config.mjs";
 import { grokHooksFile, readJsonOrEmpty } from "../lib/hook-files.mjs";
+import { t } from "../lib/cli-i18n.mjs";
 import { inspectInstructions } from "../lib/instruction-findings.mjs";
 import { describeReport, instructionReport, summaryCheck } from "../lib/instruction-report.mjs";
 import { detectMachine, findCommand, writeMachine } from "../lib/machine.mjs";
@@ -13,7 +14,7 @@ import { engineFile, env, home, parse, ROOT, UsageError } from "./context.mjs";
 export function doctor(args) {
   const { has } = parse(args, ["--json", "--discover", "--instructions"]);
   // --discover 는 찾은 것을 적어 둔다. 지시 파일 진단은 아무것도 쓰지 않는다고 약속한다.
-  if (has("--instructions") && has("--discover")) throw new UsageError("--instructions 와 --discover 는 함께 쓸 수 없습니다");
+  if (has("--instructions") && has("--discover")) throw new UsageError(t("args.exclusive", { a: "--instructions", b: "--discover" }));
   const checks = [];
   const add = (status, name, detail) => checks.push({ status, name, detail });
   const state = inspectInstructions({ home, env }), report = instructionReport(state, { home });
@@ -26,34 +27,34 @@ export function doctor(args) {
     return ok ? 0 : 1;
   }
   const loaded = loadConfig({ env, home, cwd: process.cwd() }), { config } = loaded;
-  if (loaded.ok) add("ok", "config", fs.existsSync(loaded.files.user) ? loaded.files.user : "설정 파일 없음(기본값 사용)");
-  for (const line of loaded.errors) add("fail", "config", `${line} — 고칠 때까지 자동 정리를 멈춥니다`);
+  if (loaded.ok) add("ok", "config", fs.existsSync(loaded.files.user) ? loaded.files.user : t("doctor.noConfig"));
+  for (const line of loaded.errors) add("fail", "config", t("doctor.configError", { line }));
   for (const line of loaded.warnings) add("warn", "config", line);
-  for (const name of ["language", "hooks", "models"]) if (fs.existsSync(loaded.files.user) && loaded.ok && readUserConfig({ env, home })[name]) add("warn", "config", `${name} 은(는) 형식만 정해 둔 항목이라 아직 동작을 바꾸지 않습니다`);
+  for (const name of ["language", "hooks", "models"]) if (fs.existsSync(loaded.files.user) && loaded.ok && readUserConfig({ env, home })[name]) add("warn", "config", t("doctor.reserved", { name }));
 
   const machine = detectMachine({ env, home, discover: has("--discover") });
   if (has("--discover")) writeMachine(machine, { env, home });
   const hosts = resolveHosts({ config, env, home, detected: machine.hosts });
-  add(hosts.length ? "ok" : "warn", "hosts", hosts.join(", ") || "찾은 호스트가 없습니다");
-  add("ok", "machine", `${machine.os.platform} ${machine.os.arch}, RAM ${Math.round(machine.memoryBytes / 2 ** 30)}GB, 드라이브 ${machine.drives.map((drive) => drive.root).join(" ")}, 저장소 ${machine.repositories.length}개`);
+  add(hosts.length ? "ok" : "warn", "hosts", hosts.join(", ") || t("doctor.noHosts"));
+  add("ok", "machine", t("doctor.machine", { os: `${machine.os.platform} ${machine.os.arch}`, memory: Math.round(machine.memoryBytes / 2 ** 30), drives: machine.drives.map((drive) => drive.root).join(" "), repositories: machine.repositories.length }));
 
   const version = fs.existsSync(engineFile) ? spawnSync(engineFile, ["--version"], { encoding: "utf8", timeout: 10_000, windowsHide: true }) : null;
-  if (!version) add("warn", "engine", `엔진 없음(tmp-clean·context 꺼짐)${findCommand("cargo", { env }) ? " — dotskills install 이 빌드합니다" : ""}`);
-  else add(version.status === 0 ? "ok" : "fail", "engine", version.status === 0 ? version.stdout.trim() : `실행하지 못함: ${engineFile}`);
+  if (!version) add("warn", "engine", t("doctor.noEngine") + (findCommand("cargo", { env }) ? t("doctor.canBuild") : ""));
+  else add(version.status === 0 ? "ok" : "fail", "engine", version.status === 0 ? version.stdout.trim() : t("doctor.engineFails", { file: engineFile }));
 
   const manifest = readManifest({ env, home }), registry = loadRegistry(ROOT);
-  if (!manifest) add("warn", "install", "설치 목록이 없습니다. dotskills install 을 실행하십시오");
+  if (!manifest) add("warn", "install", t("doctor.noManifest"));
   else {
     const gone = manifest.files.filter((item) => !fs.existsSync(item.path));
-    add(gone.length ? "warn" : "ok", "install", gone.length ? `설치한 파일 ${gone.length}개가 없습니다. dotskills install 로 다시 놓으십시오` : `파일 ${manifest.files.length}개`);
+    add(gone.length ? "warn" : "ok", "install", gone.length ? t("doctor.filesGone", { count: gone.length }) : t("doctor.files", { count: manifest.files.length }));
   }
   if (hosts.includes("grok") && manifest) {
     const file = grokHooksFile({ env, home }), value = readJsonOrEmpty(file);
     const commands = Object.values(value?.hooks ?? {}).flat().flatMap((group) => group?.hooks ?? []).map((hook) => String(hook?.command ?? ""));
     const gone = commands.flatMap((command) => [...command.matchAll(/"([^"]+\.(?:mjs|json))"/g)].map((match) => match[1])).filter((script) => !fs.existsSync(script));
-    if (!value) add("fail", "grok hooks", `JSON 을 읽지 못했습니다: ${file}`);
-    else if (!commands.length) add("warn", "grok hooks", `등록된 훅이 없습니다(${file}). dotskills install 을 실행하십시오`);
-    else add(gone.length ? "warn" : "ok", "grok hooks", gone.length ? `훅이 부르는 파일이 없습니다: ${gone[0]}. dotskills install 로 다시 놓으십시오` : `훅 ${commands.length}개. 대화형 세션에서는 /hooks-trust 로 폴더를 신뢰해야 돕니다`);
+    if (!value) add("fail", "grok hooks", t("doctor.badJson", { file }));
+    else if (!commands.length) add("warn", "grok hooks", t("doctor.noHooks", { file }));
+    else add(gone.length ? "warn" : "ok", "grok hooks", gone.length ? t("doctor.hookFileGone", { file: gone[0] }) : t("doctor.hooks", { count: commands.length }));
   }
   const saved = loadConfig({ env, home }).config.enabledPlugins;
   for (const [name, { enabled, reason, plugin }] of resolvePlugins({ registry, config, env, home })) {
@@ -61,7 +62,7 @@ export function doctor(args) {
     // 껐다고 적혀 있어도 등록이 남아 있으면 훅은 계속 돈다.
     const left = !enabled && saved[name] === false ? disablePlugins({ root: ROOT, env, home, plugins: new Set([name]), dry: true }) : null;
     const residue = left ? [...left.edited, ...left.moved, ...left.removed] : [];
-    if (residue.length) add("warn", `disabled ${name}`, `아직 ${residue.length}곳에 남아 있습니다(${residue[0]}). dotskills disable ${name} 을 실행하십시오`);
+    if (residue.length) add("warn", `disabled ${name}`, t("doctor.residue", { count: residue.length, first: residue[0], name }));
     if (!enabled) add("off", `plugin ${name}`, reason);
     // 명시적으로 켰는데 돌지 못하면 실패, 자동으로 켜진 것이면 알림이다.
     else if (missing.length) add(config.enabledPlugins[name] === true ? "fail" : "warn", `plugin ${name}`, missing.join("; "));
@@ -72,8 +73,8 @@ export function doctor(args) {
   for (const line of local.errors) add("fail", "local plugin", line);
   for (const item of config.protectedPaths) {
     const target = item.path && resolvePortablePath(item.path, { env, home });
-    if (item.path && !(target && fs.existsSync(target))) add("warn", "protectedPaths", `이 PC 에 없습니다: ${item.path}`);
-    if (item.gitRootCommit && !machine.repositories.some((repo) => repo.rootCommit === item.gitRootCommit)) add("warn", "protectedPaths", `저장소를 찾지 못했습니다: ${item.gitRootCommit.slice(0, 12)}${has("--discover") ? "" : " (--discover 로 다시 찾을 수 있습니다)"}`);
+    if (item.path && !(target && fs.existsSync(target))) add("warn", "protectedPaths", t("doctor.notHere", { path: item.path }));
+    if (item.gitRootCommit && !machine.repositories.some((repo) => repo.rootCommit === item.gitRootCommit)) add("warn", "protectedPaths", t("doctor.noRepository", { commit: item.gitRootCommit.slice(0, 12) }) + (has("--discover") ? "" : t("doctor.tryDiscover")));
   }
   const failed = checks.some((item) => item.status === "fail");
   if (has("--json")) console.log(JSON.stringify({ ok: !failed, checks, instructions: report }, null, 2));

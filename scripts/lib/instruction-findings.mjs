@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathKey } from "../dotskills-config.mjs";
+import { t } from "./cli-i18n.mjs";
 import { codexHomes, uniqueDirs } from "./codex-homes.mjs";
 import { discoverAgyConfigDirs, grokHome } from "./hook-files.mjs";
 import { BLOCKS, firstEol, HOST_AGENT, instructionSources, parseInstructionSegments, readInstructionFile, renderBlock, resolveReads } from "./host-instructions.mjs";
@@ -104,30 +105,30 @@ export function inspectInstructions({ home, env }) {
   for (const { host, effectiveFiles, directFiles, limitBytes } of reads) {
     const docs = effectiveFiles.map(read);
     const twice = BLOCKS.filter(({ id }) => docs.filter((doc) => doc.segments.some((segment) => segment.kind === "owned" && segment.id === id)).length > 1);
-    if (twice.length) add("dup-effective", [host], `함께 읽는 파일들에 dotskills 블록 ${twice.length}개가 겹칩니다`);
+    if (twice.length) add("dup-effective", [host], t("finding.dupEffective", { count: twice.length }));
     const agents = new Set(docs.flatMap((doc) => [...doc.segments.map((segment) => segment.prose).join("").matchAll(/worklog\.mjs[^\n]*?--agent\s+([\w-]+)/g)].map((match) => match[1])));
-    if (agents.size > 1) add("conflict-agent", [host], `worklog 작성자(--agent)가 ${agents.size}가지로 갈립니다`);
+    if (agents.size > 1) add("conflict-agent", [host], t("finding.conflictAgent", { count: agents.size }));
     const [own] = effectiveFiles.filter((file) => directFiles.includes(file));
     const ratio = own && limitBytes ? read(own).bytes.length / limitBytes : 0;
-    if (ratio >= BLOAT_RATIO) add("bloat", [host], `지시 파일이 한도의 ${Math.round(ratio * 100)}% 입니다`, { file: own });
+    if (ratio >= BLOAT_RATIO) add("bloat", [host], t("finding.bloat", { percent: Math.round(ratio * 100) }), { file: own });
   }
 
   for (const { file, of } of sources.filter((source) => source.role === "mirror")) {
-    if (read(file) && read(file).sha256 !== read(of)?.sha256) add("mirror-drift", ["codex"], "계정별 사본이 원본과 다릅니다", { file });
+    if (read(file) && read(file).sha256 !== read(of)?.sha256) add("mirror-drift", ["codex"], t("finding.mirrorDrift"), { file });
   }
 
   for (const { file, host, doc } of targets) {
     const { segments, issues, eol } = doc, loose = segments.filter((segment) => segment.kind === "manual" || segment.kind === "foreign");
     // 고치는 것은 파일마다 한 번이지만, 손상은 그 파일을 읽는 모든 호스트의 일이다.
     const readers = reads.filter((item) => item.effectiveFiles.some((target) => pathKey(target) === pathKey(file))).map((item) => item.host);
-    if (issues.length) add("broken-marker", [...new Set([host, ...readers])], `손상된 마커 ${issues.length}곳: ${issues[0].reason} L${issues[0].line}`, { file, lines: issues.map((issue) => issue.line) });
+    if (issues.length) add("broken-marker", [...new Set([host, ...readers])], t("finding.brokenMarker", { count: issues.length, reason: issues[0].reason, line: issues[0].line }), { file, lines: issues.map((issue) => issue.line) });
 
     const claims = segments.filter((segment) => segment.kind === "foreign" && /다른 모든 (?:지시|규칙)|보다 (?:항상 )?우선|최우선|overrides? (?:all|any)\b|(?:highest|top) priority|takes? (?:precedence|priority) over/i.test(segment.prose));
-    if (claims.length) add("conflict-priority", [host], `외부 블록 ${claims.length}개가 최우선을 주장합니다`, { file, segments: claims });
+    if (claims.length) add("conflict-priority", [host], t("finding.conflictPriority", { count: claims.length }), { file, segments: claims });
 
     const hooks = hookText(host, { home, env });
     const missing = loose.filter((segment) => [...segment.prose.matchAll(/강제 훅\s*\(\s*`?([\w.-]+)`?\s*\)/g)].some((match) => !hooks.includes(match[1])));
-    if (missing.length) add("claim-missing-hook", [host], `강제 훅이라 적었으나 등록이 없는 곳 ${missing.length}곳`, { file, segments: missing });
+    if (missing.length) add("claim-missing-hook", [host], t("finding.claimMissingHook", { count: missing.length }), { file, segments: missing });
 
     const stale = segments.flatMap((segment) => {
       if (segment.kind !== "owned" || segment.duplicate) return [];
@@ -135,37 +136,37 @@ export function inspectInstructions({ home, env }) {
       const fresh = renderBlock(segment.id, BLOCKS.find(({ id }) => id === segment.id).body(host), firstEol(segment.raw) || eol) + tail;
       return fresh === segment.raw ? [] : [[segment, fresh]];
     });
-    if (stale.length) add("stale-block", [host], `dotskills 블록 ${stale.length}개가 지금 판과 다릅니다`, { file, segments: stale.map(([segment]) => segment), edits: stale });
+    if (stale.length) add("stale-block", [host], t("finding.staleBlock", { count: stale.length }), { file, segments: stale.map(([segment]) => segment), edits: stale });
     const retired = segments.filter((segment) => segment.kind === "retired");
-    if (retired.length) add("stale-block", [host], `은퇴한 dotskills 블록 ${retired.length}개가 남아 있습니다`, { file, segments: retired, edits: removal(retired) });
+    if (retired.length) add("stale-block", [host], t("finding.retiredBlock", { count: retired.length }), { file, segments: retired, edits: removal(retired) });
 
     // 제목이 도구 이름을 내걸고 본문이 그 명령을 안내할 때만 절 전체를 그 도구의 것으로 본다.
     const gone = [...RETIRED_PLUGINS].filter((name) => !skills.isActive(host, name));
     const guides = loose.filter((segment) => quoted(segment.prose).some((name) => gone.includes(name)));
     const whole = guides.filter((segment) => segment.heading && quoted(proseOf(segment)).some((name) => gone.includes(name) && new RegExp(`(?<![\\w-])${name}(?![\\w-])`, "i").test(segment.heading)));
     const partial = guides.filter((segment) => !whole.includes(segment));
-    if (whole.length) add("orphan-plugin", [host], `은퇴한 도구를 안내하는 절 ${whole.length}곳`, { file, segments: whole, edits: removal(whole) });
-    if (partial.length) add("orphan-plugin", [host], `은퇴한 도구를 언급하는 절 ${partial.length}곳`, { file, segments: partial });
+    if (whole.length) add("orphan-plugin", [host], t("finding.orphanWhole", { count: whole.length }), { file, segments: whole, edits: removal(whole) });
+    if (partial.length) add("orphan-plugin", [host], t("finding.orphanPartial", { count: partial.length }), { file, segments: partial });
 
     const dead = new Map(loose.flatMap((segment) => {
       const named = new Set([...segment.prose.matchAll(/`\/?([a-z0-9][a-z0-9-]*)`\s*(?:skill\b|스킬)/gi)].map((match) => match[1]));
       return quoted(segment.prose).filter((name) => !skills.isActive(host, name) && (skills.isArchived(name) || named.has(name))).map((name) => [name, segment.line]);
     }));
-    if (dead.size) add("orphan-skill", [host], `활성 폴더에 없는 스킬 ${dead.size}개를 부릅니다`, { file, lines: [...new Set(dead.values())].sort((a, b) => a - b) });
+    if (dead.size) add("orphan-skill", [host], t("finding.orphanSkill", { count: dead.size }), { file, lines: [...new Set(dead.values())].sort((a, b) => a - b) });
 
     const legacy = segments.filter(isLegacySection);
-    if (legacy.length) add("legacy-section", [host], `예전 공통 규칙의 절 ${legacy.length}곳(직접 더한 내용 확인)`, { file, segments: legacy, edits: removal(legacy) });
+    if (legacy.length) add("legacy-section", [host], t("finding.legacySection", { count: legacy.length }), { file, segments: legacy, edits: removal(legacy) });
 
     const topics = [...groupBy(segments.filter((segment) => segment.heading && topicOf(segment.heading)), (segment) => topicOf(segment.heading)).values()].filter((group) => group.length > 1);
     const same = (group) => new Set(group.map((segment) => normalize(segment.raw))).size === 1;
     const copies = topics.filter(same).flatMap((group) => group.slice(1)), variants = topics.filter((group) => !same(group));
-    if (copies.length) add("dup-topic", [host], `같은 글이 되풀이된 절 ${copies.length}곳`, { file, segments: copies, edits: removal(copies) });
-    if (variants.length) add("dup-topic", [host], `제목이 같고 내용이 다른 절 ${variants.length}쌍`, { file, segments: variants.flat() });
+    if (copies.length) add("dup-topic", [host], t("finding.dupTopic", { count: copies.length }), { file, segments: copies, edits: removal(copies) });
+    if (variants.length) add("dup-topic", [host], t("finding.topicVariants", { count: variants.length }), { file, segments: variants.flat() });
   }
 
   const sections = targets.flatMap(({ host, doc }) => doc.segments.filter((segment) => segment.heading && bodyOf(segment)).map((segment) => ({ host, key: normalize(segment.raw) })));
   const shared = [...groupBy(sections, (item) => item.key).values()].map((group) => [...new Set(group.map((item) => item.host))]).filter((hosts) => hosts.length > 1);
-  for (const group of groupBy(shared, (hosts) => hosts.join()).values()) add("dup-section", group[0], `여러 호스트 파일에 같은 절 ${group.length}개가 있습니다`);
+  for (const group of groupBy(shared, (hosts) => hosts.join()).values()) add("dup-section", group[0], t("finding.dupSection", { count: group.length }));
 
   const order = Object.keys(RULES);
   found.sort((a, b) => RANK.indexOf(a.status) - RANK.indexOf(b.status) || order.indexOf(a.rule) - order.indexOf(b.rule));

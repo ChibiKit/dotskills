@@ -10,6 +10,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 
+// 이 시험은 한국어 문구를 견준다. 기계의 언어에 기대지 않는다.
+process.env.DOTSKILLS_LANG = "ko";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.resolve(here, "..", "scripts", "dm.mjs");
 const STORE = pathToFileURL(path.resolve(here, "..", "lib", "store.mjs")).href;
@@ -300,7 +303,7 @@ test("위치 결정: DOTSKILLS_HOME/decision-memory/<project>.db, DM_DB 가 우�
   assert.equal(fs.existsSync(path.join(home, "evil.db")), false);
 });
 
-test("입력 검증: --text 없음·알 수 없는 종류·pending 에 command 없음은 exit 1 이고 행을 남기지 않는다", () => {
+test("입력 검증: --text 없음·알 수 없는 종류·pending 에 command 없음은 exit 1, 모르는 명령은 exit 2 이고 행을 남기지 않는다", () => {
   const dir = mk();
   const db = dbOf(dir);
   control();
@@ -308,7 +311,7 @@ test("입력 검증: --text 없음·알 수 없는 종류·pending 에 command �
   assert.equal(dm(["--db", db, "add", "decision"]).code, 1);
   assert.equal(dm(["--db", db, "add", "rumor", "--text", "x"]).code, 1);
   assert.equal(dm(["--db", db, "add", "pending", "--text", "x"]).code, 1);
-  assert.equal(dm(["--db", db, "bogus"]).code, 1);
+  assert.equal(dm(["--db", db, "bogus"]).code, 2, "모르는 명령");
   const n = dm(["--db", db, "search", "정상", "--all"]);
   assert.equal(n.json.length, 1, "실패한 add 는 행을 남기지 않는다(정상 1건만)");
   assert.equal(dm(["--db", db, "list-pending"]).json.length, 0);
@@ -351,5 +354,6 @@ test("show: 번호로 결정·정정을 찾고, 없으면 빈 배열이며 DB �
   const show = (...ids) => dm(["--db", db, "show", ...ids]).json.map(r => `${r.kind}:${r.id}:${r.status}`);
   assert.deepEqual(show("1"), ["decision:1:superseded", "correction:1:active"]);
   assert.deepEqual(show("decision:2", "correction:1", "99"), ["decision:2:active", "correction:1:active"]);
-  for (const bad of [["show"], ["show", "e1"], ["show", "0"], ["show", "1", "--limit", "3"]]) assert.equal(dm(["--db", db, ...bad]).code, 1, bad.join(" "));
+  for (const bad of [["show", "e1"], ["show", "0"]]) assert.equal(dm(["--db", db, ...bad]).code, 1, bad.join(" "));
+  for (const misused of [["show"], ["show", "1", "--limit", "3"]]) assert.equal(dm(["--db", db, ...misused]).code, 2, misused.join(" "));
 });

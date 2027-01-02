@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { GRADES } from './grade.mjs';
+import { DmError } from './messages.mjs';
 
 const AGENT = "TEXT CHECK(source_agent IN ('claude','codex','opencode'))";
 const STATUS = "TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','superseded'))";
@@ -41,7 +42,7 @@ function keepCopy(db, file) {
       fs.copyFileSync(temp, copy, fs.constants.COPYFILE_EXCL); // 하드 링크가 없는 파일 시스템
     }
   } catch (error) {
-    if (error.code !== 'EEXIST') throw new Error(`결정 DB 를 바꾸기 전 사본을 만들지 못해 멈췄습니다(${copy}): ${error.message}`);
+    if (error.code !== 'EEXIST') throw new DmError('schema.copy', { copy, reason: error.message });
   } finally { fs.rmSync(temp, { force: true }); }
 }
 
