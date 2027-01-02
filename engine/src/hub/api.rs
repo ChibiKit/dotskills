@@ -2,7 +2,7 @@
 //! 상태 전이·증거·소유권·규칙 충돌은 명령줄과 같은 저장소가 판정한다.
 use super::{
     artifacts,
-    base::{Base, Relies, SeenNodes, Target},
+    base::{Base, Relies, SeenBase, Target},
     budget::BudgetRequest,
     intel::{ProposeSpec, Resolution, ResolveConflict, ReviseSpec},
     replay::{Once, Ticket},
@@ -73,7 +73,7 @@ fn stale(error: HubError) -> ApiError {
     }
 }
 
-fn base(target: Target, seen: Option<(i64, Option<SeenNodes>)>) -> Option<Base> {
+fn base(target: Target, seen: Option<SeenBase>) -> Option<Base> {
     seen.map(|(version, nodes)| Base { target, version, nodes })
 }
 

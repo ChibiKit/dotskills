@@ -1,5 +1,5 @@
 //! 요청 읽기: 머리를 형식 있는 값으로 바꾼다. 연결·시간·권한은 `server` 가 본다.
-use super::base::SeenNodes;
+use super::base::SeenBase;
 use super::server::{bad, ApiResult};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -84,7 +84,7 @@ impl Request {
     }
 
     /// 명세의 어느 판(`baseVersion`)과 어느 노드(`baseNodes`, ID 마다 `updatedAt`)를 보고 고친 요청인지를 떼어 내고 나머지를 읽는다.
-    pub fn json_with_base<T: DeserializeOwned>(&self) -> ApiResult<(T, Option<(i64, Option<SeenNodes>)>)> {
+    pub fn json_with_base<T: DeserializeOwned>(&self) -> ApiResult<(T, Option<SeenBase>)> {
         let mut body: Map<String, Value> = self.json()?;
         let version = take(&mut body, "baseVersion", |value| {
             value.as_i64().filter(|version| *version >= 1).ok_or_else(|| bad("baseVersion must be a positive integer"))

@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 
 /// 부른 쪽이 본 노드와 그 `updatedAt`.
 pub type SeenNodes = BTreeMap<NodeId, String>;
+/// 요청이 보고 온 명세의 판과 노드.
+pub type SeenBase = (i64, Option<SeenNodes>);
 
 /// 이 쓰기가 기대는 노드. 여기 든 노드가 본 것과 다르면 거절한다.
 #[derive(Debug, Clone)]

@@ -173,10 +173,10 @@ fn same_row(a: &Value, b: &Value) -> bool {
 fn same_issue(a: &Value, b: &Value) -> bool {
     let [a, b] = [a, b].map(|row| {
         let mut row = canonical(row);
-        row.as_object_mut().map(|fields| {
+        if let Some(fields) = row.as_object_mut() {
             fields.remove("updatedAt");
             fields.remove("assignee");
-        });
+        }
         row
     });
     a == b
