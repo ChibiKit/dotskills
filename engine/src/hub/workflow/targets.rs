@@ -148,9 +148,19 @@ pub(super) fn inside(root: &Path, path: &Path) -> Option<String> {
 
 /// 허브 데이터베이스가 있는가. 없는 것과 볼 수 없는 것을 가린다.
 pub(super) fn has_hub(db: &Path) -> io::Result<bool> {
-    match fs::metadata(db) {
-        Ok(_) => Ok(true),
-        Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(false),
+    present(fs::metadata(db).map(drop))
+}
+
+/// `dir` 이나 가장 가까운 윗폴더 가운데 허브의 루트. 볼 수 없는 곳도 허브로 보아, 여는 쪽이 읽지 못한다고 알린다.
+pub(super) fn hub_above(dir: &Path) -> Option<&Path> {
+    // 파일이나 없는 경로 밑에는 허브가 있을 수 없는데, 물으면 `NotFound` 가 아닌 오류가 나기도 한다.
+    dir.ancestors().filter(|dir| dir.is_dir()).find(|dir| !matches!(has_hub(&dir.join(DEFAULT_DB)), Ok(false)))
+}
+
+fn present(seen: io::Result<()>) -> io::Result<bool> {
+    match seen {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
 }
@@ -195,8 +205,7 @@ fn place(root: &Path, path: &Path) -> Result<Place, Unclear> {
         Some(rel) if rel.is_empty() => Ok(Place::Whole),
         Some(rel) => rel.parse().map(Place::Inside).map_err(|_| Unclear::Scope),
         None => {
-            let other = path.ancestors().find(|dir| matches!(has_hub(&dir.join(DEFAULT_DB)), Ok(true)));
-            Ok(other.map_or(Place::Free, |dir| Place::Elsewhere(dir.to_owned())))
+            Ok(hub_above(&path).map_or(Place::Free, |dir| Place::Elsewhere(dir.to_owned())))
         }
     }
 }
@@ -236,6 +245,25 @@ mod tests {
     }
 
     #[test]
+    fn only_a_missing_file_means_no_hub() {
+        assert_eq!(present(Err(io::ErrorKind::NotFound.into())).ok(), Some(false));
+        for kind in [io::ErrorKind::NotADirectory, io::ErrorKind::PermissionDenied, io::ErrorKind::Other] {
+            assert_eq!(present(Err(kind.into())).map_err(|e| e.kind()), Err(kind));
+        }
+    }
+
+    /// Windows 는 이 상황을 `NotFound` 로 알린다.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_in_the_way_is_not_an_absent_hub() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(".dotskills"), "").unwrap();
+        fs::write(dir.path().join("a.rs"), "").unwrap();
+        assert!(has_hub(&dir.path().join(DEFAULT_DB)).is_err());
+        assert_eq!(hub_above(&dir.path().join("a.rs")), Some(dir.path()));
+    }
+
+    #[test]
     fn places_paths_by_project() {
         let dir = tempfile::tempdir().unwrap();
         let (mine, other, free) = (dir.path().join("mine"), dir.path().join("other"), dir.path().join("free"));
@@ -250,6 +278,7 @@ mod tests {
         assert_eq!(at("new/deep/*.rs"), Ok(Place::Inside("new/deep/*.rs".parse().unwrap())));
         assert_eq!(at("."), Ok(Place::Whole));
         assert_eq!(at("../free/x"), Ok(Place::Free));
+        assert_eq!(at("../free/*.rs"), Ok(Place::Free));
         assert_eq!(at("../other/src/x"), Ok(Place::Elsewhere(real(&other))));
         assert_eq!(at("a{b"), Err(Unclear::Scope));
         if cfg!(windows) {

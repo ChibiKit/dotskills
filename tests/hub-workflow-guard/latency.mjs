@@ -12,7 +12,7 @@ import { wantsHubCheck } from "../../plugins/verify-harness/scripts/hub-workflow
 const [engine, count = "100"] = process.argv.slice(2), runs = Number(count);
 if (!engine || !Number.isInteger(runs) || runs < 1) throw new Error("사용법: latency.mjs <엔진> [횟수]");
 const base = createTempDir("dotskills-test-latency-"), hub = path.join(base, "hub"), plain = path.join(base, "plain"), dot = path.join(base, "dot");
-const env = { ...process.env, DOTSKILLS_HOME: dot, DOTSKILLS_BIN: path.resolve(engine) };
+const env = { ...process.env, DOTSKILLS_HOME: dot, DOTSKILLS_BIN: path.resolve(engine), DOTSKILLS_HUB_AGENT: "me" };
 for (const name of ["GUARD_OFF", "DOTSKILLS_HUB_ISSUE", "CLAUDE_PROJECT_DIR", "DOTSKILLS_SKIP_HOOKS"]) { delete env[name]; delete process.env[name]; }
 const spawn = (file, args, options = {}) => spawnSync(file, args, { env, cwd: hub, encoding: "utf8", windowsHide: true, ...options });
 const must = (file, args) => { const r = spawn(file, args); if (r.status !== 0) throw new Error(`${args.join(" ")}: ${r.stdout}${r.stderr}`); };
@@ -36,9 +36,9 @@ try {
   git("init", "-q", "-b", "main");
   git("add", "--", "src");
   git("commit", "-qm", "c");
-  for (const args of [["init"], ["spec", "create", "--title", "S", "--north-star", "N"], ["spec", "approve", "SPEC-1"], ["issue", "create", "--title", "T", "--goal", "G", "--spec", "SPEC-1", "--owns", "src/**"], ["issue", "move", "HUB-1", "--to", "InProgress"], ["checkpoint", "--issue", "HUB-1", "--auto"]]) must(engine, ["hub", ...args]);
+  for (const args of [["init"], ["spec", "create", "--title", "S", "--north-star", "N"], ["spec", "approve", "SPEC-1"], ["issue", "create", "--title", "T", "--goal", "G", "--spec", "SPEC-1", "--owns", "src/**", "--assignee", "me"], ["issue", "move", "HUB-1", "--to", "InProgress"], ["checkpoint", "--issue", "HUB-1", "--auto"]]) must(engine, ["hub", ...args]);
   const input = (dir) => ({ cwd: dir, session_id: "s", tool_name: "Edit", tool_input: { file_path: path.join(dir, "src", "a.js") } });
-  const request = JSON.stringify({ event: "PreToolUse", projectRoot: hub, cwd: hub, toolName: "Edit", toolInput: input(hub).tool_input });
+  const request = JSON.stringify({ event: "PreToolUse", projectRoot: hub, cwd: hub, agent: "me", toolName: "Edit", toolInput: input(hub).tool_input });
   const guard = (dir, body) => spawn(engine, ["hub", "guard-check", "--json", "--root", dir], { input: body });
   const hook = (dir) => spawn(process.execPath, [handler("on-hub-pretool")], { input: JSON.stringify(input(dir)) });
   console.table([

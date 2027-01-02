@@ -8,7 +8,10 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-/// 승인된 명세 하나와 진행 중인 이슈 `HUB-1`(src/**)이 있고, 방금 체크포인트를 남긴 프로젝트.
+/// 시험하는 쪽의 이름. `ask` 는 따로 적지 않으면 이 담당자로 묻는다.
+const ME: &str = "me";
+
+/// 승인된 명세 하나와 내가 맡아 진행 중인 이슈 `HUB-1`(src/**)이 있고, 방금 체크포인트를 남긴 프로젝트.
 struct Project {
     hub: Hub,
     home: tempfile::TempDir,
@@ -74,7 +77,7 @@ impl Project {
         it.commit_all();
         it.hub.ok("spec create --title S1 --north-star N");
         it.hub.ok("spec approve SPEC-1");
-        it.hub.ok("issue create --title T1 --goal G --spec SPEC-1 --owns src/**");
+        it.hub.ok(&format!("issue create --title T1 --goal G --spec SPEC-1 --owns src/** --assignee {ME}"));
         it.hub.ok("issue move HUB-1 --to InProgress");
         it.checkpoint();
         it
@@ -110,9 +113,9 @@ impl Project {
     }
 
     fn ask(&self, envs: &[(&str, &str)], mut request: Value) -> Said {
-        for key in ["projectRoot", "cwd"] {
+        for (key, value) in [("projectRoot", json!(self.root())), ("cwd", json!(self.root())), ("agent", json!(ME))] {
             if request.get(key).is_none() {
-                request[key] = json!(self.root());
+                request[key] = value;
             }
         }
         guard(self.home.path(), &[], envs, &request.to_string())
@@ -140,6 +143,17 @@ impl Project {
             request["stopHookActive"] = json!(active);
         }
         self.ask(&[], request)
+    }
+
+    fn complete(&self) -> Said {
+        self.ask(&[], json!({ "event": "Complete", "issueId": "HUB-1" }))
+    }
+
+    /// 완료로 옮길 수 있는 곳까지. 상태가 바뀌므로 앞의 체크포인트는 낡는다.
+    fn passes_review(&self) {
+        self.hub.ok("issue move HUB-1 --to R1Review");
+        self.hub.ok("stamp --issue HUB-1 --stage R2Pass --sha abc --test-cmd t --test-summary s --reviewer other --author me");
+        self.hub.ok("issue move HUB-1 --to R2Pass");
     }
 
     fn edited(&self) -> Value {
@@ -224,7 +238,7 @@ fn an_edit_finds_its_issue_in_a_fixed_order() {
     let it = Project::new();
     assert_eq!(it.edit("src/a.rs").allows()["issueId"], "HUB-1");
     it.edit("docs/x.md").denies("ISSUE");
-    it.hub.ok("issue create --title T2 --goal G --spec SPEC-1 --owns src/a.rs");
+    it.hub.ok(&format!("issue create --title T2 --goal G --spec SPEC-1 --owns src/a.rs --assignee {ME}"));
     it.hub.ok("issue move HUB-2 --to InProgress");
     it.edit("src/a.rs").denies("AMBIGUOUS");
 
@@ -246,6 +260,31 @@ fn an_edit_finds_its_issue_in_a_fixed_order() {
     assert_eq!((&bound["issueId"], &bound["vars"]["detail"]), (&json!("HUB-1"), &json!("BRIEF_CHANGED")));
 }
 
+/// 담당자와 경로가 모두 맞는다는 근거가 없으면 고르지 않고 어느 이슈인지 묻는다.
+#[test]
+fn an_issue_is_guessed_only_for_its_own_assignee_and_scope() {
+    let it = Project::new();
+    let edit = |agent: Value, name: &str| it.ask(&[], json!({ "event": "PreToolUse", "agent": agent, "toolName": "Edit", "toolInput": { "file_path": it.path(name) } }));
+    assert_eq!(edit(json!(null), "src/a.rs").denies("ISSUE")["vars"]["detail"], "NO_ISSUE");
+    it.hub.ok("issue create --title T2 --goal G --spec SPEC-1 --owns docs/**");
+    it.hub.ok("issue create --title T3 --goal G --spec SPEC-1 --assignee carol");
+    for id in ["HUB-2", "HUB-3"] {
+        it.hub.ok(&format!("issue move {id} --to InProgress"));
+        it.hub.ok(&format!("checkpoint --issue {id} --auto"));
+    }
+    it.checkpoint();
+    assert_eq!(edit(json!(ME), "src/a.rs").allows()["issueId"], "HUB-1");
+    for (agent, name) in [(json!(null), "src/a.rs"), (json!(" "), "src/a.rs"), (json!("bob"), "src/a.rs"), (json!(null), "docs/x.md"), (json!("bob"), "docs/x.md"), (json!("carol"), "lib/x.rs")] {
+        assert_eq!(edit(agent.clone(), name).denies("ISSUE")["vars"]["detail"], "NO_ISSUE", "{agent} {name}");
+    }
+    // 완료도 남의 이슈로 보지 않는다. 명시하면 본다.
+    for agent in [json!(null), json!("bob")] {
+        let stop = json!({ "event": "Stop", "agent": agent, "stopHookActive": false, "work": it.edited() });
+        assert_eq!(it.ask(&[], stop.clone()).denies("ISSUE")["vars"]["detail"], "NO_ISSUE", "{agent}");
+        assert_eq!(it.ask(&[("DOTSKILLS_HUB_ISSUE", "HUB-1")], stop).allows()["issueId"], "HUB-1");
+    }
+}
+
 #[test]
 fn the_role_decides_which_states_may_work() {
     let it = Project::new();
@@ -262,7 +301,7 @@ fn the_role_decides_which_states_may_work() {
 #[test]
 fn only_an_approved_spec_lets_work_start() {
     let it = Project::new();
-    it.hub.ok("issue create --title T2 --goal G --owns docs/**");
+    it.hub.ok(&format!("issue create --title T2 --goal G --owns docs/** --assignee {ME}"));
     it.hub.ok("issue move HUB-2 --to InProgress");
     let unlinked = it.edit("docs/a.md").denies("SPEC");
     assert_eq!(unlinked["vars"]["command"], "dotskills hub issue link-spec HUB-2 --spec <SPEC-ID> --brief-hash <HASH>");
@@ -330,7 +369,7 @@ fn a_checkpoint_counts_only_in_its_own_worktree() {
     let tree = other.path().join("tree");
     it.git(&["worktree", "add", "-q", "-b", "side", tree.to_str().unwrap()]);
     let db = it.path(".dotskills/hub.sqlite");
-    let request = json!({ "event": "PreToolUse", "projectRoot": tree, "cwd": tree, "toolName": "Edit", "toolInput": { "file_path": tree.join("src/a.rs") } });
+    let request = json!({ "event": "PreToolUse", "projectRoot": tree, "cwd": tree, "agent": ME, "toolName": "Edit", "toolInput": { "file_path": tree.join("src/a.rs") } });
     let said = guard(it.home.path(), &["--db", &db], &[], &request.to_string());
     assert_eq!(said.denies("FRESHNESS")["vars"]["detail"], "NO_CHECKPOINT");
     let payload: String = it.hub.db().query_row("SELECT payload_json FROM events WHERE kind='checkpoint'", [], |r| r.get(0)).unwrap();
@@ -360,13 +399,33 @@ fn stop_blocks_once_and_then_only_warns() {
     it.stop(Some(false), it.edited()).allows();
 
     // 끝낸 이슈는 끝내기 전에 검사한 그 작업일 때만 지나간다.
-    it.hub.ok("issue move HUB-1 --to R1Review");
-    it.hub.ok("stamp --issue HUB-1 --stage R2Pass --sha abc --test-cmd t --test-summary s --reviewer other --author me");
-    it.hub.ok("issue move HUB-1 --to R2Pass");
+    it.hub.ok("claim --issue HUB-1 --agent me --owns lib/**");
+    it.passes_review();
+    it.checkpoint();
+    it.complete().allows();
     it.hub.ok("issue move HUB-1 --to Done");
+    it.complete().allows();
     it.stop(Some(false), it.edited()).allows();
     it.write("src/a.rs", "3");
     assert_eq!(it.stop(Some(false), it.edited()).denies("FRESHNESS")["issueId"], "HUB-1");
+}
+
+/// 완료 검사가 거절한 일은 상태만 `Done` 으로 옮겨도 여전히 거절한다.
+#[test]
+fn moving_to_done_is_not_a_passed_check() {
+    let it = Project::new();
+    let detail = |said: Said| said.denies("FRESHNESS")["vars"]["detail"].as_str().unwrap().to_owned();
+    it.hub.ok(&format!("issue set-owns HUB-1 --owns other.txt --brief-hash {}", it.brief_hash()));
+    it.passes_review();
+    assert_eq!(detail(it.complete()), "BRIEF_CHANGED");
+    it.hub.ok("issue move HUB-1 --to Done");
+    assert_eq!(detail(it.complete()), "BRIEF_CHANGED");
+    assert_eq!(detail(it.stop(Some(false), it.edited())), "BRIEF_CHANGED");
+    it.checkpoint();
+    it.complete().allows();
+    it.stop(Some(false), it.edited()).allows();
+    // 완료 직전의 지시만 적어 두면 되는 까닭: 끝낸 이슈의 지시는 고칠 수 없다.
+    it.hub.err("issue add-constraint HUB-1 --title C --body B", "invalid_input");
 }
 
 #[test]

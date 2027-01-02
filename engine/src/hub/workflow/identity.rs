@@ -113,21 +113,16 @@ fn overlaps(case: &Case<'_>, owns: &[PathPattern], path: &PathPattern) -> bool {
     owns.iter().any(|own| own.overlaps_in(path, |dir| case.root.join(dir).is_dir()))
 }
 
-/// 담당자와 대상 경로가 모두 맞는, 진행 중인 이슈들.
-fn candidates(case: &Case<'_>, board: &Board, tree: Option<&Tree>) -> Vec<IssueId> {
-    let agent = case.request.agent.as_deref().map(str::trim).filter(|agent| !agent.is_empty());
+/// 담당자와 대상 경로가 모두 맞는, 진행 중인 이슈들. 담당자나 범위가 비어 있으면 맞는다는 근거가 없다.
+fn candidates(case: &Case<'_>, board: &Board, agent: &str, tree: Option<&Tree>) -> Vec<IssueId> {
     let fits = |owns: &[PathPattern]| {
-        if owns.is_empty() {
-            true
-        } else if case.placed.paths.is_empty() {
-            let changed = tree.map(|tree| tree.changed.as_slice()).unwrap_or_default();
-            changed.is_empty() || changed.iter().any(|path| overlaps(case, owns, path))
+        if case.placed.paths.is_empty() {
+            tree.is_some_and(|tree| tree.changed.iter().any(|path| overlaps(case, owns, path)))
         } else {
             case.placed.paths.iter().all(|path| overlaps(case, owns, path))
         }
     };
-    let assigned = |assignee: &str| assignee.is_empty() || agent.is_none_or(|agent| agent == assignee);
-    board.open.iter().filter(|open| assigned(&open.assignee) && fits(&open.owns)).map(|open| open.id).collect()
+    board.open.iter().filter(|open| open.assignee == agent && fits(&open.owns)).map(|open| open.id).collect()
 }
 
 pub(super) fn identify(conn: &Connection, case: &Case<'_>, board: &Board) -> HubResult<Result<IssueId, Reason>> {
@@ -158,15 +153,17 @@ pub(super) fn identify(conn: &Connection, case: &Case<'_>, board: &Board) -> Hub
         Ok(Some(id)) => return Ok(Ok(id)),
         Err(reason) => return Ok(Err(reason)),
     }
-    match single(candidates(case, board, case.basis.tree())) {
+    // 여기부터는 짐작이다. 누구인지 모르면 남의 이슈를 고를 수 있으므로 하지 않는다.
+    let Some(agent) = case.request.agent.as_deref().map(str::trim).filter(|agent| !agent.is_empty()) else { return Ok(Err(Reason::NoIssue)) };
+    match single(candidates(case, board, agent, case.basis.tree())) {
         Ok(None) => {}
         Ok(Some(id)) => return Ok(Ok(id)),
         Err(reason) => return Ok(Err(reason)),
     }
-    // 완료하며 상태를 옮겼으면 진행 중인 이슈가 없다. 이 작업 트리가 마지막으로 남긴 기록을 따른다.
+    // 완료하며 상태를 옮겼으면 진행 중인 이슈가 없다. 이 담당자가 이 작업 트리에 마지막으로 남긴 기록을 따른다.
     if case.ends_turn() {
         if let Some(repo) = case.repo {
-            if let Some(id) = reader::checkpointed_in(conn, &repo.worktree())? {
+            if let Some(id) = reader::checkpointed_in(conn, &repo.worktree(), agent)? {
                 return Ok(Ok(id));
             }
         }

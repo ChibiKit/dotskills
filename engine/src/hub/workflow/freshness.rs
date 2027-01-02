@@ -79,8 +79,8 @@ impl Drift {
     }
 }
 
-/// `brief` 가 없으면 견주지 않는다. 이슈를 끝내면 상태가 바뀌어 지시의 해시도 바뀐다.
-pub(super) fn drift(baseline: Option<&Baseline>, spec: Option<&SpecBasis>, brief: Option<&BriefHash>, tree: &Tree) -> Option<Drift> {
+/// 체크포인트의 지시는 `briefs` 가운데 하나여야 한다.
+pub(super) fn drift(baseline: Option<&Baseline>, spec: Option<&SpecBasis>, briefs: &[&BriefHash], tree: &Tree) -> Option<Drift> {
     let Some(Baseline { sync, brief: seen, at: _ }) = baseline else { return Some(Drift::NoCheckpoint) };
     let TreePrint { worktree, head_oid, index_digest, dirty_digest } = &sync.tree;
     let now = &tree.print;
@@ -88,7 +88,7 @@ pub(super) fn drift(baseline: Option<&Baseline>, spec: Option<&SpecBasis>, brief
         Some(Drift::NoCheckpoint)
     } else if sync.spec.as_ref() != spec {
         Some(Drift::Spec)
-    } else if brief.is_some_and(|brief| brief != seen) {
+    } else if !briefs.contains(&seen) {
         Some(Drift::Brief)
     } else if *head_oid != now.head_oid {
         Some(Drift::Head)

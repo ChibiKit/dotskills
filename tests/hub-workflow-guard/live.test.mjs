@@ -19,7 +19,7 @@ function project(t) {
   git("add", "--", "src");
   git("commit", "-qm", "c");
   hub("init");
-  const live = { DOTSKILLS_BIN: ENGINE }, file = (name) => path.join(f.work, name);
+  const live = { DOTSKILLS_BIN: ENGINE, DOTSKILLS_HUB_AGENT: "me" }, file = (name) => path.join(f.work, name);
   const edit = (name = "src/a.js") => f.pre({ tool_name: "Edit", tool_input: { file_path: file(name) } }, live);
   const blocked = (answer, code) => assert.match(reasonOf(answer) ?? "통과했다", new RegExp(`^\\[hub-workflow-guard/${code}\\] .*dotskills hub `));
   /** 안내에 적힌 고치는 명령을 돌린다. 비워 둔 자리는 지시를 읽은 사람처럼 채운다. */
@@ -30,7 +30,7 @@ function project(t) {
 live("네 게이트는 차례로 막고, 고치면 통과한다", async (t) => {
   const { hub, edit, blocked, repair, file, save, pre, stop, live: env } = project(t);
   blocked(await edit(), "ISSUE");
-  hub("issue", "create", "--title", "T", "--goal", "G", "--owns", "src/**");
+  hub("issue", "create", "--title", "T", "--goal", "G", "--owns", "src/**", "--assignee", "me");
   hub("issue", "move", "HUB-1", "--to", "InProgress");
   blocked(await edit(), "SPEC");
   hub("spec", "create", "--title", "S", "--north-star", "N");
@@ -42,6 +42,10 @@ live("네 게이트는 차례로 막고, 고치면 통과한다", async (t) => {
   blocked(stale, "FRESHNESS");
   repair(stale);
   assert.equal(await edit(), null);
+  const same = { tool_name: "Edit", tool_input: { file_path: file("src/a.js") } };
+  blocked(await pre(same, { ...env, DOTSKILLS_HUB_AGENT: "" }), "ISSUE");
+  blocked(await pre({ ...same, issueId: "HUB-77" }, env), "ISSUE");
+  assert.equal(await pre({ ...same, issueId: "HUB-1" }, { ...env, DOTSKILLS_HUB_AGENT: "" }), null);
 
   write(file("src/a.js"), "2");
   blocked(await edit(), "FRESHNESS");

@@ -5,38 +5,19 @@
  * 대상이 정해진 뒤에 엔진이 없거나 답하지 못하면 통과가 아니라 거절이다. 통과시키면 검사가 빠진 줄 모른다.
  */
 import { spawn } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { HUB, failureLine, portOf } from "./hub-fallback.mjs";
+import { EDITS, PATHS, dotHome, failureLine, hubAbove, isLine, linkOf, portOf, switchedOff, within } from "./hub-fallback.mjs";
 import { turnWork } from "./hub-turn-work.mjs";
 
 // 훅의 상한(hooks.json 의 5초)보다 먼저 끝나 이유를 말할 수 있어야 한다.
 const ENGINE_TIMEOUT_MS = 3_500;
-const PATHS = ["file_path", "filePath", "path", "target_file", "notebook_path", "target_notebook", "TargetFile", "Path"];
 const PATCHES = ["patch", "patchText", "input"];
 /** 엔진이 보는 칸. 파일 내용처럼 나머지는 넘기지 않는다. */
 const KEPT = [...PATHS, "command", "cmd", "CommandLine", "prompt", "message", "task", "description", "issueId", "issue_id", "hubIssue"];
-const EDITS = /^(?:edit|write|multiedit|notebookedit|apply_patch|patch|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|search_replace|hashline_edit|strreplace|editnotebook)$/i;
 const OTHERS = /^(?:bash|powershell|shell|shell_command|exec_command|local_shell|run_command|run_terminal_command|run_terminal_cmd|agent|task|spawn_agent|subagent|spawn_subagent|invoke_subagent)$/i;
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const filled = (value) => (typeof value === "string" && value.trim() ? value : undefined);
-
-/** 허브가 있는가. 볼 수 없으면 있다고 본다. 엔진이 읽지 못한다고 알린다. */
-function hasHub(dir) {
-  try { fs.statSync(path.join(dir, HUB)); return true; } catch (error) { return !["ENOENT", "ENOTDIR"].includes(error.code); }
-}
-
-const within = (dir, file) => { const rel = path.relative(dir, file); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
-
-/** `from` 에서 올라가며 허브를 찾는다. `until` 이나 저장소의 맨 위를 넘지 않는다. */
-function hubAbove(from, until) {
-  for (let dir = path.resolve(from); ; dir = path.dirname(dir)) {
-    if (hasHub(dir)) return dir;
-    if (dir === until || (!until && fs.existsSync(path.join(dir, ".git"))) || path.dirname(dir) === dir) return null;
-  }
-}
 
 /** 도구 이름과 입력. Antigravity 에 직접 등록한 훅은 toolCall 로 받는다. */
 function callOf(inp) {
@@ -71,7 +52,7 @@ function rootOf(cwd, call) {
   return other && { root: other, own: false };
 }
 
-/** 엔진에 보낼 요청과 허브의 루트. 볼 것이 없으면 null. */
+/** 엔진에 보낼 요청과 허브의 루트, 답을 얻지 못했을 때 안내가 가리킬 곳(link). 볼 것이 없으면 null. */
 function requestOf(event, inp) {
   if (!isObject(inp) || process.env.GUARD_OFF === "1") return null;
   const cwd = path.resolve(filled(inp.cwd) ?? filled(inp.workspaceRoot) ?? filled(inp.workspacePaths?.[0]) ?? process.cwd());
@@ -86,15 +67,14 @@ function requestOf(event, inp) {
   const request = {
     event, projectRoot: root, cwd,
     sessionId: filled(inp.session_id) ?? filled(inp.sessionId) ?? filled(inp.conversationId),
+    issueId: inp.issueId ?? inp.issue_id, // 틀린 것도 그대로 넘긴다. 여기서 빼면 엔진이 다른 후보로 내려간다.
     agent: filled(agent), role: filled(role)?.trim().toLowerCase(), locale: filled(inp.locale),
     port: own ? portOf(inp.port) : undefined, // 세션이 띄운 허브의 포트. 다른 프로젝트의 주소로 쓰지 않는다.
     ...(call ? { toolName: call.name, toolInput: slim(call) }
       : { work: work.map((item) => ({ toolName: item.name, toolInput: slim(item) })), ...(typeof inp.stop_hook_active === "boolean" && { stopHookActive: inp.stop_hook_active }) }),
   };
-  return { root, request };
+  return { root, request, link: linkOf(call ? [call] : work, cwd, { root, port: request.port }) };
 }
-
-const dotHome = () => process.env.DOTSKILLS_HOME || path.join(os.homedir(), ".dotskills");
 
 /** 엔진을 한 번 부른다. 끝나지 않으면 timeout, 띄우지 못하면 error. */
 function askEngine(root, request) {
@@ -113,33 +93,40 @@ function askEngine(root, request) {
   });
 }
 
-/** 사용자가 끈 훅은 엔진이 고장 나도 막지 않는다. 뜻은 engine/src/hub/workflow/config.rs 와 같다. */
-function switchedOff() {
-  try { return JSON.parse(fs.readFileSync(path.join(dotHome(), "py-allow.json"), "utf8")).hubWorkflowGuard?.enabled === false; } catch { return false; }
-}
-
 /** 볼 것이 있는 호출인가. OpenCode 는 아니면 프로세스를 띄우지 않는다. */
 export function wantsHubCheck(event, inp) {
   try { return requestOf(event, inp) !== null; } catch { return true; }
 }
 
+/** 입력이 깨졌다. 이 프로세스의 폴더나 호스트가 알려 준 프로젝트에 허브가 있을 때만 그 루트. */
+function rootWithoutInput() {
+  if (process.env.GUARD_OFF === "1") return undefined;
+  return [process.cwd(), filled(process.env.CLAUDE_PROJECT_DIR)].filter(Boolean).map((dir) => rootOf(path.resolve(dir), null)?.root).find(Boolean);
+}
+
 /**
  * @param {"PreToolUse"|"Stop"} event
+ * @param {unknown} inp 훅의 입력. 객체가 아니면 읽지 못한 것이다
  * @returns {Promise<{ block?: string, warn?: string } | null>} 통과면 null
  */
 export async function checkHubWorkflow(event, inp) {
   // 입력을 읽다가 멈췄으면 어느 프로젝트인지 몰라 세션이 준 포트를 그대로 쓴다.
-  let target;
-  const fail = (kind) => (inp?.stop_hook_active === true || switchedOff() ? null : { block: failureLine(kind, { root: target?.root, port: target ? target.request.port : inp?.port, locale: inp?.locale }) });
+  let link = { port: inp?.port }, target;
+  const fail = (kind) => (inp?.stop_hook_active === true || switchedOff() ? null : { block: failureLine(kind, { ...link, locale: inp?.locale }) });
+  if (!isObject(inp)) {
+    link = { root: rootWithoutInput() };
+    return link.root ? fail("malformed") : null;
+  }
   try { target = requestOf(event, inp); } catch { return fail("malformed"); }
   if (!target) return null;
+  ({ link } = target);
   const { code, stdout, timeout } = await askEngine(target.root, target.request);
   if (timeout) return fail("timeout");
   if (code === 0 && !stdout.trim()) return null;
   let answer;
   try { answer = JSON.parse(stdout); } catch { return fail("unreadable"); }
-  const message = filled(answer?.vars?.message);
+  const message = answer?.vars?.message, shaped = typeof message === "string" && isLine(message);
   if (code === 0 && answer?.decision === "allow") return null;
-  if (code === 0 && answer?.decision === "warn" && message) return { warn: message };
-  return code === 2 && answer?.decision === "deny" && message ? { block: message } : fail("unreadable");
+  if (code === 0 && answer?.decision === "warn" && shaped) return { warn: message };
+  return code === 2 && answer?.decision === "deny" && shaped ? { block: message } : fail("unreadable");
 }

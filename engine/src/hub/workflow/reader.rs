@@ -140,6 +140,14 @@ pub(super) fn baseline(conn: &Connection, id: IssueId, worktree: &Sha) -> HubRes
     })
 }
 
+/// 마지막으로 `Done` 이 되기 직전의 지시. 이 기록이 없는 옛 이벤트와 가져온 이슈는 `None` 이고, 그때는 새 체크포인트가 있어야 한다.
+pub(super) fn closed_from(conn: &Connection, id: IssueId) -> HubResult<Option<BriefHash>> {
+    let sql = "SELECT CASE WHEN json_valid(payload_json) THEN json_extract(payload_json,'$.briefHash') END FROM events
+        WHERE issue_id=?1 AND kind='issue.status' ORDER BY seq DESC LIMIT 1";
+    let found = conn.query_row(sql, [id], |r| r.get::<_, Option<String>>(0)).optional()?.flatten();
+    Ok(found.and_then(|text| text.parse().ok()))
+}
+
 /// 이 이슈에서 마지막으로 무언가 한 시각.
 pub(super) fn last_work(conn: &Connection, id: IssueId) -> HubResult<Option<String>> {
     let sql = "SELECT created_at FROM events WHERE issue_id=?1 ORDER BY seq DESC LIMIT 1";
@@ -153,12 +161,12 @@ pub(super) fn checkpointed_by(conn: &Connection, agent: &str, closed: bool) -> H
     Ok(conn.query_row(sql, params![agent, closed], |r| r.get(0)).optional()?)
 }
 
-/// 이 작업 트리에서 마지막으로 체크포인트를 남긴 이슈.
-pub(super) fn checkpointed_in(conn: &Connection, worktree: &Sha) -> HubResult<Option<IssueId>> {
-    let sql = "SELECT issue_id FROM events WHERE kind='checkpoint' AND issue_id IS NOT NULL
-        AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json,'$.syncV1.worktree') END = ?1
-        ORDER BY seq DESC LIMIT 1";
-    Ok(conn.query_row(sql, [worktree.as_str()], |r| r.get(0)).optional()?)
+/// 이 작업 트리에서 마지막으로 체크포인트를 남긴, `assignee` 가 맡은 이슈.
+pub(super) fn checkpointed_in(conn: &Connection, worktree: &Sha, assignee: &str) -> HubResult<Option<IssueId>> {
+    let sql = "SELECT i.id FROM events e JOIN issues i ON i.id=e.issue_id WHERE e.kind='checkpoint' AND i.assignee=?2
+        AND CASE WHEN json_valid(e.payload_json) THEN json_extract(e.payload_json,'$.syncV1.worktree') END = ?1
+        ORDER BY e.seq DESC LIMIT 1";
+    Ok(conn.query_row(sql, [worktree.as_str(), assignee], |r| r.get(0)).optional()?)
 }
 
 pub(super) fn open_conflict(conn: &Connection) -> HubResult<Option<(ConflictId, SpecId)>> {

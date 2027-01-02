@@ -1,6 +1,6 @@
 //! 행 읽기와 한 트랜잭션 안에서 여러 저장 연산이 함께 쓰는 조각. 이벤트 기록과 번호 발급도 여기 있다.
 use super::store::{ImportIssue, IssueFilter, IssuePatch, IssueSummary, NewEvent, NewIssue, NewNode, NewSpec, NodePatch};
-use super::dag::Dag;
+use super::{brief, dag::Dag};
 use super::types::*;
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Params, Row};
@@ -335,10 +335,14 @@ pub(super) fn edit_issue(tx: &Connection, mut issue: Issue, patch: &IssuePatch, 
 /// 상태를 바꾸는 유일한 길. 허용된 이동이고 필요한 증거가 있어야 한다. 끝나거나 취소되면 잡고 있던 경로를 놓는다.
 pub(super) fn move_issue(tx: &Connection, mut issue: Issue, to: IssueStatus, agent: &str) -> HubResult<Issue> {
     let step = issue.status.transition(to)?.authorize(issue.id, &stamps(tx, issue.id)?)?;
+    let mut payload = json!({ "from": step.from(), "to": step.to() });
+    if step.to() == IssueStatus::Done {
+        // 끝내면 지시의 해시가 바뀐다. `hub guard-check` 가 완료 직전의 체크포인트와 견줄 수 있게 남긴다.
+        payload["briefHash"] = json!(brief::current_hash(tx, &issue)?);
+    }
     issue.status = step.to();
     issue.updated_at = timestamp(None)?;
     tx.execute("UPDATE issues SET status=?2,updated_at=?3 WHERE id=?1", params![issue.id, issue.status, issue.updated_at])?;
-    let payload = json!({ "from": step.from(), "to": step.to() });
     let summary = format!("{} -> {}", step.from(), step.to());
     log(tx, Some(issue.id), issue.spec_id, agent, "issue.status", &summary, payload)?;
     if issue.status.is_closed() {

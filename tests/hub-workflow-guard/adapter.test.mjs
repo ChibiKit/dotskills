@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { DENY, WARN, edit, fixture, lineOf, reasonOf, write } from "./support.mjs";
+import { wantsHubCheck } from "../../plugins/verify-harness/scripts/hub-workflow-guard.mjs";
 
 const all = (list) => Promise.all(list.map((run) => run()));
 
@@ -91,9 +92,61 @@ test("Stop: 한 일이 없거나 기록이 없으면 묻지 않고, 다시 온 S
   assert.equal(f.asked()[0].input.stopHookActive, true);
 });
 
-test("읽지 못하는 입력에는 아무 말도 하지 않는다", async (t) => {
-  const f = fixture(t);
-  assert.deepEqual(await all([() => f.pre("{"), () => f.pre("[]"), () => f.stop("")]), [null, null, null]);
+test("깨진 입력은 허브 안에서만 막고, 사용자가 껐으면 막지 않는다", async (t) => {
+  const f = fixture(t), plain = fixture(t, { hub: false }), bad = [(at, env) => at.pre("{", env), (at, env) => at.pre("[]", env), (at, env) => at.stop("", env)];
+  write(path.join(f.work, ".dotskills", "hub.config.json"), { port: 4601 });
+  for (const ask of bad) {
+    const { code, command, port } = lineOf(await ask(f));
+    assert.deepEqual([code, command, port], ["MALFORMED", "dotskills doctor", 4601]);
+    assert.deepEqual(await all([() => ask(plain), () => ask(f, { GUARD_OFF: "1" })]), [null, null]);
+  }
+  assert.equal(lineOf(await plain.pre("{", { CLAUDE_PROJECT_DIR: f.work })).code, "MALFORMED");
+  write(path.join(f.dot, "py-allow.json"), { hubWorkflowGuard: { enabled: false } });
+  assert.deepEqual(await all(bad.map((ask) => () => ask(f))), [null, null, null]);
+});
+
+test("명시한 이슈 ID 는 틀렸어도 그대로 엔진까지 간다. 위임 대상의 ID 와 섞지 않는다", async (t) => {
+  const f = fixture(t), work = { stop_hook_active: false, dotskills_turn_work: [{ name: "Edit", input: {} }] };
+  await f.pre({ ...edit(), issueId: "HUB-77" });
+  await f.pre({ ...edit(), issue_id: "HUB-x" });
+  await f.stop({ ...work, issueId: "HUB-77" });
+  await f.pre({ tool_name: "Agent", tool_input: { prompt: "x", issueId: "HUB-1" }, issueId: "HUB-77" });
+  await f.pre(edit());
+  assert.deepEqual(f.asked().map(({ input }) => [input.issueId, input.toolInput?.issueId]), [["HUB-77", undefined], ["HUB-x", undefined], ["HUB-77", undefined], ["HUB-77", "HUB-1"], [undefined, undefined]]);
+});
+
+test("엔진의 안내가 정해진 한 줄이 아니면 그대로 내보내지 않는다", async (t) => {
+  const f = fixture(t), url = "http://127.0.0.1:4317/#/board";
+  for (const message of ["broken", "[hub-workflow-guard/ISSUE] 이유", `[hub-workflow-guard/ISSUE] 이유\n둘째 줄 | a | ${url}`, "[hub-workflow-guard/ISSUE] 이유 | a | http://example.com/", `이유 | a | ${url}`]) {
+    f.answers({ code: 2, out: { decision: "deny", vars: { message } } });
+    const { code, command } = lineOf(await f.pre(edit()));
+    assert.deepEqual([code, command], ["UNREADABLE", "dotskills doctor"], message);
+  }
+});
+
+test("허브가 없다는 것은 ENOENT 뿐이다", async (t) => {
+  const f = fixture(t, { hub: false }), stat = fs.statSync, file = path.join(f.work, ".dotskills", "hub.sqlite");
+  let code;
+  t.mock.method(fs, "statSync", (at, ...rest) => { if (at === file) throw Object.assign(new Error(code), { code }); return stat(at, ...rest); });
+  const seen = {};
+  for (code of ["ENOENT", "ENOTDIR", "EACCES", "EIO"]) seen[code] = wantsHubCheck("PreToolUse", { cwd: f.work, ...edit() });
+  assert.deepEqual(seen, { ENOENT: false, ENOTDIR: true, EACCES: true, EIO: true });
+});
+
+test("답을 얻지 못했을 때 다른 허브 프로젝트의 파일을 고치던 것이면 그 프로젝트의 포트로 잇는다", async (t) => {
+  const f = fixture(t), other = path.join(f.base, "other"), gone = { DOTSKILLS_BIN: path.join(f.base, "none") }, file = path.join(other, "src", "a.js");
+  write(path.join(f.work, ".dotskills", "hub.config.json"), { hub: { port: 4822 } });
+  write(path.join(other, ".dotskills", "hub.sqlite"), "");
+  const port = async (input, extra = gone) => lineOf(await f.pre({ port: 4821, ...input }, extra)).port, patch = (at) => ({ tool_name: "apply_patch", tool_input: { command: `*** Begin Patch\n*** Update File: ${at}\n*** End Patch` } });
+  assert.equal(await port(edit(file)), 4317, "설정이 없으면 기본 포트다");
+  write(path.join(other, ".dotskills", "hub.config.json"), { hub: { port: 4823 } });
+  for (const input of [edit(file), edit(path.relative(f.work, file)), patch(file), { tool_name: "MultiEdit", tool_input: { edits: [{ file_path: file }] } }]) assert.equal(await port(input), 4823, JSON.stringify(input));
+  for (const input of [edit(), patch("src/a.js"), edit(path.join(f.base, "free.js")), { tool_name: "Bash", tool_input: { command: "x" } }]) assert.equal(await port(input), 4821, JSON.stringify(input));
+  assert.equal(await port(edit(file), { ...gone, DOTSKILLS_HUB_PORT: "4824" }), 4824);
+  const stop = async (...names) => lineOf(await f.stop({ port: 4821, stop_hook_active: false, dotskills_turn_work: names.map((name) => ({ name: "Edit", input: { file_path: name } })) }, gone)).port;
+  assert.deepEqual([await stop(file), await stop(file, "src/a.js")], [4823, 4821]);
+  f.answers({ code: 2, out: { decision: "deny", vars: { message: "broken" } } });
+  assert.equal(await port(edit(file), {}), 4823);
 });
 
 test("세션이 알려 준 포트는 환경변수가 있어도 엔진까지 간다. 다른 프로젝트의 것이면 넘기지 않는다", async (t) => {

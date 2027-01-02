@@ -216,9 +216,10 @@ fn fresh(conn: &Connection, case: &Case<'_>, subject: &Subject) -> HubResult<Res
     let Some(brief) = &subject.brief else { return Ok(Err(Reason::Unreadable(Source::Hub))) };
     let baseline = reader::baseline(conn, subject.id, &tree.print.worktree)?;
     let basis = reader::basis(conn, &subject.link)?;
-    // 완료로 옮기면 지시의 해시가 바뀐다. 그 밖의 증거가 같으면 완료 전에 검사한 그 작업이다.
-    let brief = (subject.status != IssueStatus::Done).then_some(brief);
-    Ok(match drift(baseline.as_ref(), basis.as_ref(), brief, tree) {
+    // 완료로 옮기면 지시의 해시가 바뀐다. 옮기기 직전의 지시가 체크포인트와 같았어야 완료 검사를 통과할 수 있던 그 작업이다.
+    let before = if subject.status == IssueStatus::Done { reader::closed_from(conn, subject.id)? } else { None };
+    let briefs: Vec<&BriefHash> = before.iter().chain([brief]).collect();
+    Ok(match drift(baseline.as_ref(), basis.as_ref(), &briefs, tree) {
         None => Ok(()),
         Some(drift) => Err(Reason::Stale {
             issue: subject.id,

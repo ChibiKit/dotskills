@@ -26,7 +26,7 @@ use std::{
     env, io,
     path::{Path, PathBuf},
 };
-use targets::{has_hub, place_all, real, Placed, Plan, Unclear};
+use targets::{has_hub, hub_above, place_all, real, Placed, Plan, Unclear};
 
 const USAGE: &str = "usage: dotskills hub guard-check [--json] [--root <folder>] [--db <file>] < request.json";
 
@@ -86,7 +86,7 @@ fn session(options: &Options, request: &Request) -> (PathBuf, PathBuf) {
     let cwd = request.cwd.clone().or_else(|| request.project_root.clone()).unwrap_or_else(|| env::current_dir().unwrap_or_default());
     let root = options.root.clone().or_else(|| request.project_root.clone()).unwrap_or_else(|| {
         // 호스트가 루트를 알려 주지 않았다. 허브가 있는 가장 가까운 윗폴더로 본다.
-        cwd.ancestors().find(|dir| matches!(has_hub(&dir.join(DEFAULT_DB)), Ok(true))).unwrap_or(&cwd).to_owned()
+        hub_above(&cwd).unwrap_or(&cwd).to_owned()
     });
     (cwd, root)
 }

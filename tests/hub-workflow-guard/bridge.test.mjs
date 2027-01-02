@@ -119,3 +119,48 @@ test("답하지 못한 훅의 안내도 명령과 주소를 나누고, 안내 �
   write(path.join(f.work, ".dotskills", "hub.config.json"), { port: 4601 });
   assert.equal((await ask({}, {})).port, 4601);
 });
+
+test("깨진 입력은 다리에서도 허브 안이면 막는다", async (t) => {
+  const f = fixture(t), plain = fixture(t, { hub: false });
+  for (const [host, event] of [["antigravity", "PreToolUse"], ["antigravity", "Stop"], ["grok", "PreToolUse"], ["grok", "Stop"]]) {
+    for (const bad of ["{", "[]", ""]) assert.equal(lineOf(await bridge(f, host, event, bad)).code, "MALFORMED", `${host} ${event} ${bad}`);
+    assert.deepEqual([await bridge(plain, host, event, "{"), await bridge(f, host, event, "{", { GUARD_OFF: "1" })], [{}, {}]);
+  }
+  assert.deepEqual(await bridge(f, "grok", "SessionStart", "{"), {});
+  assert.equal(lineOf({ reason: (await f.run(BRIDGE, ["run", "PreToolUse", HOOKS], "{")).block }).code, "MALFORMED");
+  assert.equal(lineOf(await f.run(BRIDGE, ["grok", "PreToolUse", broken(f, "syntax error(")], "{")).code, "UNREADABLE");
+  write(path.join(f.dot, "py-allow.json"), { hubWorkflowGuard: { enabled: false } });
+  assert.deepEqual(await bridge(f, "grok", "PreToolUse", "{"), {});
+});
+
+test("세 호스트의 다리를 거쳐도 명시한 이슈 ID 가 엔진까지 간다", async (t) => {
+  const f = fixture(t), issueId = "HUB-77", transcriptPath = agyTranscript(f);
+  await bridge(f, "antigravity", "PreToolUse", { issueId, toolCall: { name: "write_to_file", args: { TargetFile: "a" } } });
+  await bridge(f, "antigravity", "Stop", { issueId, transcriptPath });
+  await bridge(f, "grok", "PreToolUse", { issueId, toolName: "write", toolInput: { path: "a" } });
+  await bridge(f, "grok", "Stop", { issue_id: issueId, transcript_path: transcriptPath });
+  const { hooks } = await openCode(t, f);
+  await hooks["execute.before"]({ sessionID: "s1", tool: "edit", id: "c", issueId, input: { filePath: "a" } });
+  assert.deepEqual(f.asked().map(({ input }) => input.issueId), Array(5).fill(issueId));
+});
+
+test("훅이 정해진 꼴이 아닌 글로 막으면 안내 한 줄로 바꾼다", async (t) => {
+  const f = fixture(t), input = { toolName: "write", toolInput: { path: "a" } };
+  f.answers({ code: 2, out: { decision: "deny", vars: { message: "broken" } } });
+  assert.equal(lineOf(await bridge(f, "grok", "PreToolUse", input)).code, "UNREADABLE");
+  const deny = (reason) => `export const handle = async () => ({ decision: "block", reason: ${JSON.stringify(reason)} });`;
+  for (const body of [deny("broken"), "process.stderr.write('broken'); process.exitCode = 2;"]) {
+    assert.equal(lineOf(await f.run(BRIDGE, ["grok", "PreToolUse", broken(f, body)], input)).code, "UNREADABLE", body);
+  }
+  assert.equal(reasonOf(await f.run(BRIDGE, ["grok", "PreToolUse", broken(f, deny(REASON))], input)), REASON);
+});
+
+test("답하지 못한 훅의 안내도 다른 허브 프로젝트의 파일이면 그 프로젝트의 포트를 쓴다", async (t) => {
+  const f = fixture(t), other = path.join(f.base, "other"), hooksFile = broken(f, "syntax error(");
+  write(path.join(other, ".dotskills", "hub.sqlite"), "");
+  write(path.join(other, ".dotskills", "hub.config.json"), { port: 4823 });
+  const port = async () => lineOf(await f.run(BRIDGE, ["grok", "PreToolUse", hooksFile], { port: 4821, toolName: "write", toolInput: { path: path.join(other, "a.js") } })).port;
+  assert.equal(await port(), 4317, "안내 모듈이 없어도 세션의 포트를 쓰지 않는다");
+  fs.cpSync(path.join(PLUGIN, "scripts"), path.join(f.base, "broken", "scripts"), { recursive: true });
+  assert.equal(await port(), 4823);
+});

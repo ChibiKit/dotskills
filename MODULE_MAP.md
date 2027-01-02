@@ -268,7 +268,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 
 ### `plugins/verify-harness/scripts`
 - 파일: `compat-scan.mjs`, `guardrails-command.mjs`, `hardcode-check.mjs`, `hub-fallback.mjs`, `hub-turn-work.mjs`, `hub-workflow-guard.mjs`, `policy-targets.mjs`, `py-guard.mjs`
-- `hub-workflow-guard.mjs`는 판정하지 않는다. 호출을 `dotskills hub guard-check --json` 에 넘기고 거절을 돌려준다. 허브가 없으면 엔진을 띄우지 않고, 허브가 있는데 답을 얻지 못하면 막는다. 그때의 안내 한 줄은 다리(`scripts/hook-bridge.mjs`)와 함께 `hub-fallback.mjs`로 적는다. 이번 턴에 한 일은 `hub-turn-work.mjs`가 호스트의 기록에서 읽는다. `hub-workflow-messages.json`은 `scripts/lib/workflow-messages.mjs`가 만든다.
+- `hub-workflow-guard.mjs`는 판정하지 않는다. 호출을 `dotskills hub guard-check --json` 에 넘기고 거절을 돌려준다. 허브가 없으면 엔진을 띄우지 않고, 허브가 있는데 답을 얻지 못하면 막는다. 그때의 안내 한 줄과 그 줄이 가리킬 허브는 다리(`scripts/hook-bridge.mjs`)와 함께 `hub-fallback.mjs`로 정한다. 깨진 stdin 과 정해진 한 줄이 아닌 안내도 여기서 막음으로 바꾼다. 이번 턴에 한 일은 `hub-turn-work.mjs`가 호스트의 기록에서 읽는다. `hub-workflow-messages.json`은 `scripts/lib/workflow-messages.mjs`가 만든다.
 - `py-guard.mjs`는 대상 파일의 폴더에서 위로 올라가며 프로젝트를 판정하고, `policy-targets.mjs`에서 패치·셸 변경 경로와 설치 위치를 받아 공통 정책을 적용한다. `guardrails-command.mjs`는 셸 명령이 허브의 예외 API를 실제로 부르는지 판정하고, 실행되지 않는 인용 글을 가려 준다(`withoutQuotedText`). 셸이 도는 폴더는 `toolCwd` 로만 읽는다.
 
 ### `plugins/verify-harness/tests`

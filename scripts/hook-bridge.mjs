@@ -35,14 +35,21 @@ export function hookEngine(env = process.env) {
 }
 const engineFile = () => process.env.DOTSKILLS_BIN || path.join(dotHome(), "bin", process.platform === "win32" ? "dotskills.exe" : "dotskills");
 const dotHome = () => process.env.DOTSKILLS_HOME || path.join(os.homedir(), ".dotskills");
-/** 답하지 못하면 통과가 아니라 차단으로 보는 훅(hub-workflow-guard). 허브가 없는 폴더와 다시 온 Stop 에서는 다른 훅과 같다. */
+/** 답하지 못하거나 정해진 꼴(LINE)로 답하지 않으면 통과가 아니라 차단으로 보는 훅(hub-workflow-guard). 허브가 없는 폴더와 다시 온 Stop 에서는 다른 훅과 같다. */
 const STRICT = /[\\/]on-hub-\w+\.mjs"/;
-const underHub = (dir) => { for (let at = path.resolve(dir || "."), up; ; at = up) { if (fs.existsSync(path.join(at, ".dotskills", "hub.sqlite"))) return at; if ((up = path.dirname(at)) === at) return null; } };
+// 플러그인의 hub-fallback.mjs 에 있는 isLine·hasHub 와 같은 뜻이다. 그 파일이 없어도 막아야 해서 여기에도 둔다.
+const LINE = /^\[hub-workflow-guard\/[A-Z_]+\] \S.* \| \S.* \| http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/#\/\S*$/;
+const hasHub = (dir) => { try { fs.statSync(path.join(dir, ".dotskills", "hub.sqlite")); return true; } catch (error) { return error.code !== "ENOENT"; } };
+const underHub = (dir) => { for (let at = path.resolve(dir || "."), up; ; at = up) { if (hasHub(at)) return at; if ((up = path.dirname(at)) === at) return null; } };
 /** 그때의 안내. 글과 포트는 플러그인의 hub-fallback.mjs 가 정하고, 그것마저 못 읽을 때만 여기서 짧게 적는다. */
-async function stuck(plugin, { cwd, port, locale }) {
+async function stuck(plugin, { cwd = ".", port, locale, tool_name: name, tool_input: input }) {
+  const root = underHub(cwd), file = textOf(input?.file_path);
   let block;
-  try { block = (await import(pathToFileURL(path.join(plugin, "scripts", "hub-fallback.mjs")).href)).failureLine("unreadable", { root: underHub(cwd), port, locale }); } catch {
-    const at = [port, Number(process.env.DOTSKILLS_HUB_PORT)].find((value) => Number.isInteger(value) && value > 0 && value < 65536) ?? 4317;
+  try {
+    const { failureLine, linkOf } = await import(pathToFileURL(path.join(plugin, "scripts", "hub-fallback.mjs")).href);
+    block = failureLine("unreadable", { ...(root && name ? linkOf([{ name, input }], cwd, { root, port }) : { root, port }), locale });
+  } catch {
+    const at = [file && underHub(path.dirname(path.resolve(cwd, file))) !== root ? undefined : port, Number(process.env.DOTSKILLS_HUB_PORT)].find((value) => Number.isInteger(value) && value > 0 && value < 65536) ?? 4317;
     block = `[hub-workflow-guard/UNREADABLE] hub-workflow-guard did not answer. | dotskills doctor | http://127.0.0.1:${at}/#/board`;
   }
   return { context: "", block };
@@ -202,6 +209,8 @@ export function normalizeHookEvent(host, event, input) {
 
 /** 훅 파일에 주는 입력. 훅은 Claude 의 칸 이름만 안다. */
 const payloadOf = ({ host, event, invocation, ...payload }) => payload;
+/** 공통 계약에는 없지만 허브 훅이 호스트에게서 그대로 받는 칸. */
+const hubFields = (input) => ({ port: input?.port, issueId: input?.issueId ?? input?.issue_id });
 
 /** 답을 그 호스트의 출력 꼴로 적는다. 모르는 칸을 넣으면 출력 전체를 버리는 호스트가 있고, allow 를 적으면 사용자 승인을 건너뛴다. */
 export function renderHookAnswer(host, event, { context = "", block = "" }) {
@@ -217,15 +226,18 @@ export function renderHookAnswer(host, event, { context = "", block = "" }) {
 }
 const hooksFor = (groups, tool) => groups.filter((group) => matches(group.matcher, tool)).flatMap((group) => group.hooks);
 
-/** 그 이벤트의 훅을 모두 돌려 { context, block } 하나로 합친다. 읽지 못하거나 실패하면 빈 글이다. */
+/** 그 이벤트의 훅을 모두 돌려 { context, block } 하나로 합친다. 읽지 못하거나 실패하면 빈 글이다. input 이 null 이면 깨진 것이라 STRICT 훅에만 그대로 넘긴다. */
 export async function runHooks(hooksFile, event, input, { briefed = false } = {}) {
   let groups;
   try { ({ groups } = commandGroups(readHooks(hooksFile)[event] ?? [])); } catch { return NOTHING; }
-  const root = path.dirname(path.dirname(hooksFile)), payload = { ...input, hook_event_name: event };
+  const root = path.dirname(path.dirname(hooksFile)), payload = input && { ...input, hook_event_name: event };
+  const hooks = input ? hooksFor(groups, input.tool_name) : groups.flatMap((group) => group.hooks).filter(({ command }) => STRICT.test(command));
   // 하나가 던져도 나머지 결과는 살린다.
-  const results = await Promise.all(hooksFor(groups, input.tool_name).map(async (hook) => {
+  const results = await Promise.all(hooks.map(async (hook) => {
     const result = await runHook(hook, root, payload, briefed).catch(() => ({}));
-    return result.output === undefined && result.code !== 0 && result.code !== 2 && mustAnswer(hook, payload) ? stuck(root, payload) : interpret(result);
+    if (result.output === undefined && result.code !== 0 && result.code !== 2 && mustAnswer(hook, payload ?? {})) return stuck(root, payload ?? {});
+    const said = interpret(result);
+    return said.block && STRICT.test(hook.command) && !LINE.test(said.block) ? stuck(root, payload ?? {}) : said;
   }));
   const join = (key) => results.map((result) => result[key]).filter((text) => typeof text === "string" && text.trim()).join("\n\n");
   return { context: join("context"), block: join("block") };
@@ -351,6 +363,13 @@ const HOST_PLUGINS = {
   },
 };
 
+/** 깨진 입력에 낼 답. 막을 훅이 없으면 호스트마다 할 말이 없을 때와 같다. */
+function unread(host, event, answer) {
+  if (host === "run") return answer;
+  if (!answer.block) return {};
+  return event === "Stop" ? { decision: host === "antigravity" ? "continue" : "block", reason: answer.block } : renderHookAnswer(host, event, answer);
+}
+
 /** 결정 요약과 여러 플러그인의 세션 시작 훅을 이 프로세스 하나에서 돌려 한 글로 낸다. */
 async function sessionStart(host, where, { dotskills_context_used: used, ...input }, { byEngine = false } = {}) {
   // Grok 은 ~/.claude/settings.json 의 훅도 돌린다. 거기서 낸 글은 버려지고, 같은 일은 grok 쪽 등록이 한다.
@@ -381,7 +400,7 @@ function lastAnswer(file) {
 
 /** Antigravity 의 입력을 받아 그 이벤트의 출력을 돌려준다. 할 말이 없으면 {} 다. 모르는 칸을 넣으면 출력 전체가 버려진다. */
 export async function antigravity(event, hooksFile, input) {
-  const base = { ...payloadOf(normalizeHookEvent("antigravity", event, input) ?? {}), port: input.port }, pending = pendingContext(base, hooksFile);
+  const base = { ...payloadOf(normalizeHookEvent("antigravity", event, input) ?? {}), ...hubFields(input) }, pending = pendingContext(base, hooksFile);
   const answer = (value) => renderHookAnswer("antigravity", event, value);
   if (event === "SessionStart") return answer(await runHooks(hooksFile, "SessionStart", base));
   if (event === "PreInvocation") {
@@ -459,7 +478,7 @@ function pendingContext({ session_id: session, agent_id: agent = "" }, hooksFile
  * Grok 은 SessionStart·UserPromptSubmit·PostCompact 가 낸 글을 버린다. 적어 두었다가 바로 다음 도구 결과(PostToolUse)에 붙인다.
  */
 export async function grok(event, hooksFile, input) {
-  const base = { ...payloadOf(normalizeHookEvent("grok", event, input) ?? {}), port: input.port }, pending = pendingContext(base, hooksFile), answer = (value) => renderHookAnswer("grok", event, value);
+  const base = { ...payloadOf(normalizeHookEvent("grok", event, input) ?? {}), ...hubFields(input) }, pending = pendingContext(base, hooksFile), answer = (value) => renderHookAnswer("grok", event, value);
   if (event === "SessionStart" || event === "PostCompact") {
     const { context, block } = await runHooks(hooksFile, event, base);
     pending.add([context, block]);
@@ -557,7 +576,7 @@ export function openCodePlugin({ id, hooksFile }) {
       const callOf = (event) => event?.id ?? event?.callID;
       const lookup = async (sessionID) => {
         const session = await ctx.session.get({ sessionID }).catch(() => null);
-        return { session, base: { session_id: sessionID, cwd: session?.location?.directory ?? here, port: session?.port } };
+        return { session, base: { session_id: sessionID, cwd: session?.location?.directory ?? here, ...hubFields(session) } };
       };
       const hook = async (target, name, handle) => {
         try { registered.push(await target.hook(name, handle)); } catch { /* 이 이벤트가 없는 판이면 나머지만 쓴다. */ }
@@ -588,7 +607,7 @@ export function openCodePlugin({ id, hooksFile }) {
         try {
           let context;
           const { session, base } = await lookup(event.sessionID);
-          ({ context, block } = await run("PreToolUse", { port: base.port, ...payloadOf(normalizeHookEvent("opencode", "PreToolUse", {
+          ({ context, block } = await run("PreToolUse", { ...hubFields({ ...session, ...event }), ...payloadOf(normalizeHookEvent("opencode", "PreToolUse", {
             ...base, ...(session?.parentID && { parent_session_ids: [session.parentID] }), tool: event.tool, input: event.input ?? event.args,
           })) }));
           if (context && !block && callOf(event)) stateOf(event.sessionID).advice.set(callOf(event), context);
@@ -666,8 +685,11 @@ if (isMain()) {
   let output = {};
   process.env.DOTSKILLS_HOOK_BRIDGE = "1";
   if (!hooksSkipped()) try {
-    const [host, event, target, briefed] = process.argv.slice(2), input = JSON.parse(fs.readFileSync(0, "utf8"));
-    if (host === "run") output = await runHooks(target, event, { ...input, ...payloadOf(normalizeHookEvent("opencode", event, input) ?? {}) });
+    const [host, event, target, briefed] = process.argv.slice(2);
+    let input;
+    try { input = JSON.parse(fs.readFileSync(0, "utf8")); } catch { /* 아래에서 깨진 입력으로 다룬다. */ }
+    if (!isObject(input)) output = host in HOST_PLUGINS ? {} : unread(host, event, await runHooks(target, event, null));
+    else if (host === "run") output = await runHooks(target, event, { ...input, ...payloadOf(normalizeHookEvent("opencode", event, input) ?? {}) });
     else if (host in HOST_PLUGINS) output = event === "SessionStart" ? await sessionStart(host, target, input, { byEngine: briefed === "--briefed" }) : {};
     else output = await { antigravity, grok }[host](event, target, input);
   } catch { output = {}; }

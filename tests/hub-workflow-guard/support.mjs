@@ -10,8 +10,8 @@ export const PLUGIN = path.join(ROOT, "plugins", "verify-harness"), HOOKS = path
 export const handler = (name) => path.join(PLUGIN, "hooks-handlers", `${name}.mjs`);
 export const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, typeof text === "string" ? text : JSON.stringify(text)); return file; };
 
-export const DENY = { code: 2, out: { decision: "deny", reasonCode: "NO_ISSUE", vars: { message: "[hub-workflow-guard/NO_ISSUE] 이슈가 없습니다. | a | b" } } };
-export const WARN = { code: 0, out: { decision: "warn", reasonCode: "STOP_LIMIT", vars: { message: "[hub-workflow-guard/STOP_LIMIT] 알림" } } };
+export const DENY = { code: 2, out: { decision: "deny", reasonCode: "NO_ISSUE", vars: { message: "[hub-workflow-guard/NO_ISSUE] 이슈가 없습니다. | dotskills hub issue list | http://127.0.0.1:4317/#/board" } } };
+export const WARN = { code: 0, out: { decision: "warn", reasonCode: "STOP_LIMIT", vars: { message: "[hub-workflow-guard/STOP_LIMIT] 알림 | dotskills doctor | http://127.0.0.1:4317/#/board" } } };
 export const ALLOW = { code: 0, out: { decision: "allow" } };
 
 const ENGINE = `import fs from "node:fs";
