@@ -47,6 +47,8 @@ const READS: &[(&str, &str)] = &[
     ("Bash", "awk 'BEGIN{while((getline l < \"server.key\")>0) print l}'"),
     ("Bash", "python -c \"print(open(f'{home}/id_rsa').read())\""),
     ("Bash", "cat server.key"),
+    ("Bash", "cat 'my server.key'"),
+    ("PowerShell", "Get-Content 'server.key','a b.txt'"),
     ("Bash", "cat ~/.ssh/id_rsa"),
     ("Bash", "cd ~/.ssh && cat id_ed25519"),
     ("Bash", "cat \"$HOME/.ssh/id_rsa\""),
@@ -128,6 +130,12 @@ const ALLOWED: &[(&str, &str)] = &[
     ("Bash", "find . -name '*.key' -delete"),
     ("Bash", "find . -name '*.key' | xargs rm"),
     ("Bash", "cat id_ed25519.pub"),
+    // 따옴표 안의 공백은 파일 이름의 일부다.
+    ("Bash", "cat 'server.key backup.pub'"),
+    ("Bash", "cat 'server.key notes.md'"),
+    ("Bash", "cat < 'server.key notes.md'"),
+    ("Bash", "python3 dump.py 'server.key notes.md'"),
+    ("PowerShell", "Get-Content 'server.key backup.pub'"),
     ("Bash", "cat ~/.ssh/id_rsa.pub"),
     ("Bash", "cat ~/.ssh/*.pub"),
     ("Bash", "cat < updater.key.pub"),
@@ -189,10 +197,22 @@ fn tool(name: &str, input: Value) -> Value {
     json!({"session_id": "s", "tool_name": name, "tool_input": input})
 }
 
+/// 출력의 JSON 이 거부라고 말하는지. 호스트마다 칸이 다르다.
+fn denies(out: &Output) -> bool {
+    let answer: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)));
+    answer.pointer("/hookSpecificOutput/permissionDecision").is_some_and(|v| v == "deny")
+        || answer.pointer("/decision").is_some_and(|v| v == "deny")
+        || answer.pointer("/block").and_then(Value::as_str).is_some_and(|v| !v.is_empty())
+}
+
 /// 막지 않은 것과 잘못 막은 것을 한꺼번에 알린다.
 fn check(home: &Sandbox, calls: impl IntoIterator<Item = Value>, code: i32) {
-    let wrong: Vec<_> = calls.into_iter().filter(|input| call(home, "claude", input, &[]).status.code() != Some(code)).map(|input| input.to_string()).collect();
-    assert!(wrong.is_empty(), "종료 코드가 {code} 이어야 하는 {}건\n{}", wrong.len(), wrong.join("\n"));
+    let right = |input: &Value| {
+        let out = call(home, "claude", input, &[]);
+        out.status.code() == Some(code) && denies(&out) == (code == 2)
+    };
+    let wrong: Vec<_> = calls.into_iter().filter(|input| !right(input)).map(|input| input.to_string()).collect();
+    assert!(wrong.is_empty(), "종료 코드 {code} 와 그에 맞는 거부 JSON 이어야 하는 {}건\n{}", wrong.len(), wrong.join("\n"));
 }
 
 #[test]
@@ -234,19 +254,23 @@ fn shell_metadata_and_public_keys_pass() {
 fn every_host_gets_the_reason_both_ways() {
     let home = Sandbox::new(json!([]));
     let calls = [
-        ("claude", tool("Read", json!({"file_path": "id_rsa"})), "/hookSpecificOutput/permissionDecisionReason"),
-        ("codex", tool("exec_command", json!({"cmd": "cat id_rsa"})), "/hookSpecificOutput/permissionDecisionReason"),
-        ("antigravity", json!({"conversationId": "s", "toolCall": {"name": "view_file", "args": {"AbsolutePath": "/srv/id_rsa"}}}), "/reason"),
-        ("antigravity", json!({"conversationId": "s", "toolCall": {"name": "run_command", "args": {"CommandLine": "type id_rsa"}}}), "/reason"),
-        ("opencode", json!({"sessionID": "s", "tool": "read", "input": {"filePath": "id_rsa"}}), "/block"),
-        ("grok", json!({"sessionId": "s", "toolName": "read_file", "toolInput": {"path": "id_rsa"}}), "/hookSpecificOutput/permissionDecisionReason"),
+        ("claude", tool("Read", json!({"file_path": "id_rsa"})), "/hookSpecificOutput/permissionDecisionReason", Some("/hookSpecificOutput/permissionDecision")),
+        ("codex", tool("exec_command", json!({"cmd": "cat id_rsa"})), "/hookSpecificOutput/permissionDecisionReason", Some("/hookSpecificOutput/permissionDecision")),
+        ("antigravity", json!({"conversationId": "s", "toolCall": {"name": "view_file", "args": {"AbsolutePath": "/srv/id_rsa"}}}), "/reason", Some("/decision")),
+        ("antigravity", json!({"conversationId": "s", "toolCall": {"name": "run_command", "args": {"CommandLine": "type id_rsa"}}}), "/reason", Some("/decision")),
+        ("opencode", json!({"sessionID": "s", "tool": "read", "input": {"filePath": "id_rsa"}}), "/block", None),
+        ("grok", json!({"sessionId": "s", "toolName": "read_file", "toolInput": {"path": "id_rsa"}}), "/hookSpecificOutput/permissionDecisionReason", Some("/hookSpecificOutput/permissionDecision")),
     ];
-    for (host, input, field) in calls {
+    for (host, input, field, decision) in calls {
         // 작업자도, JS 로 되돌린 세션도 막는다.
         for set in [&[][..], &[("DUALTRACK_CODEX", "1")], &[("DOTSKILLS_HOOK_ENGINE", "js")]] {
             let out = call(&home, host, &input, set);
             assert_eq!(out.status.code(), Some(2), "{host} {input}");
             let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+            // OpenCode 는 결정 칸이 따로 없고 `block` 에 적힌 사유가 곧 거부다.
+            if let Some(decision) = decision {
+                assert_eq!(answer.pointer(decision).and_then(Value::as_str), Some("deny"), "{host}: {answer}");
+            }
             let reason = answer.pointer(field).and_then(Value::as_str).unwrap_or_else(|| panic!("{host}: {answer}"));
             assert!(reason.contains("private key") && reason.contains(".pub"), "{reason}");
             assert!(String::from_utf8_lossy(&out.stderr).contains(reason), "{host}");
