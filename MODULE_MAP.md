@@ -33,11 +33,13 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `build.rs`, `discover.rs`, `inputs.rs`, `mod.rs`, `skillmd.rs`, `tree_hash.rs`
 
 ### `engine/src/hook`
-- 파일: `brief.rs`, `env_dump.rs`, `gate.rs`, `inline_code.rs`, `js.rs`, `mod.rs`, `normalize.rs`, `paths.rs`, `records.rs`, `render.rs`, `scope.rs`, `state.rs`, `target.rs`, `text.rs`
+- 파일: `brief.rs`, `env_dump.rs`, `gate.rs`, `inline_code.rs`, `js.rs`, `mod.rs`, `normalize.rs`, `paths.rs`, `private_key.rs`, `records.rs`, `render.rs`, `scope.rs`, `state.rs`, `target.rs`, `text.rs`
 - 역할: `dotskills hook <이벤트> --host <claude|codex|antigravity|opencode|grok>`. 볼 필요 없는 호출은 디스크를 열지 않고 넘기고, 결정 기억의 훅만 엔진에서 처리한다. 오류·시간 초과·알 수 없는 플러그인은 JS 훅으로 넘긴다.
 - 켜기: `dotskills hook-mode rust`. 되돌리기: `dotskills hook-mode js` 한 줄이면 등록과 이미 열린 세션이 함께 JS 로 돌아간다. 한 세션만 바꾸려면 환경변수 `DOTSKILLS_HOOK_ENGINE=js|rust` 를 쓴다. 정하지 않으면 js 다.
 - 규칙: 결정 기억의 규칙은 `plugins/decision-memory/lib` 와 두 벌이다. 한쪽을 고치면 `engine/tests/workflow/hook_differential.rs` 가 다른 쪽도 고치라고 알린다. 다섯 호스트의 입출력은 `tests/hook-golden-contract.json` 하나로 맞춘다.
 - 환경변수 값 출력 차단: `env_dump.rs` 와 `plugins/decision-memory/lib/env-dump.mjs` 가 같은 규칙이다. 기록과 상관없이 언제나 막고 작업자도 막는다. 명령 목록은 `tests/env-dump-guard.test.mjs` 하나이며 두 쪽의 시험이 함께 읽는다.
+- 개인키 본문 읽기 차단: `private_key.rs`. 읽기 도구의 경로와 셸의 읽기 명령을 보고 종료 코드 2 로 막는다. 엔진에만 있는 규칙이라 훅이 엔진에 등록돼 있고 matcher 가 그 도구를 포함할 때만 돈다. 막고 지나가는 명령의 목록은 `engine/tests/workflow/private_key_guard.rs` 에 있다.
+- 분할 계획: `env_dump.rs` 가 800줄에 닿으면 `private_key.rs` 와 함께 쓰는 낱말 나누기(`Splitter`·`pipelines`·`skip`·`plain`)를 떼어 낸다.
 
 ### `engine/src/hub`
 - 파일: `api.rs`, `artifacts.rs`, `base.rs`, `brief.rs`, `budget.rs`, `checkpoint.rs`, `clash.rs`, `cli.rs`, `dag.rs`, `error.rs`, `glob.rs`, `guardrails.rs`, `import_linear.rs`, `intel.rs`, `lexicon.rs`, `mod.rs`, `nfc.rs`, `replay.rs`, `reply.rs`, `request.rs`, `routes.rs`, `schema.rs`, `server.rs`, `settings.rs`, `sql.rs`, `sse.rs`, `store.rs`, `types.rs`
@@ -159,7 +161,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `mod.rs`
 
 ### `engine/tests/workflow`
-- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `hub_artifacts.rs`, `hub_brief.rs`, `hub_cli.rs`, `hub_contract.rs`, `hub_feed.rs`, `hub_guardrails.rs`, `hub_http.rs`, `hub_import.rs`, `hub_server.rs`, `hub_writes.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
+- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `hub_artifacts.rs`, `hub_brief.rs`, `hub_cli.rs`, `hub_contract.rs`, `hub_feed.rs`, `hub_guardrails.rs`, `hub_http.rs`, `hub_import.rs`, `hub_server.rs`, `hub_writes.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `private_key_guard.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
 - 크레이트 하나. 훅·점검표·프로젝트 시작.
 
 ### `engine/tests/workflow/gitrepo`

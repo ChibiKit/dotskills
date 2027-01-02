@@ -21,6 +21,7 @@ mod hub_server;
 mod hub_writes;
 mod kind;
 mod kind_id_suffix;
+mod private_key_guard;
 mod project_init_rollback;
 mod scripts_cli;
 mod hub_cli;

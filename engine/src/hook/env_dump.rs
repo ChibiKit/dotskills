@@ -11,19 +11,24 @@ use serde_json::Value;
 /// `env-dump.mjs` 의 `GUIDANCE` 와 같은 글.
 pub const GUIDANCE: &str = "환경변수 값이 그대로 출력되는 명령이라 막았습니다. 값 대신 존재나 이름만 확인하십시오: `Test-Path Env:<NAME>`, `Get-ChildItem Env: | Select-Object Name`, `[ -n \"$VAR\" ]`.";
 
-const MAX_DEPTH: usize = 8;
+pub(super) const MAX_DEPTH: usize = 8;
+
+/// 코드에 적어 둔 정규식을 만든다.
+pub(super) fn built_in(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("built-in pattern")
+}
 
 /// 한 번만 만드는 정규식. `\b` 는 JS 처럼 ASCII 로 센다.
 macro_rules! re {
     ($pattern:expr) => {{
-        static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-        RE.get_or_init(|| Regex::new($pattern).expect("built-in pattern"))
+        static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        RE.get_or_init(|| $crate::hook::env_dump::built_in($pattern))
     }};
 }
 pub(super) use re;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Shell {
+pub(super) enum Shell {
     Posix,
     PowerShell,
 }
@@ -31,10 +36,14 @@ use Shell::{Posix, PowerShell};
 
 /// 파이프라인의 한 단계. 낱말은 따옴표를 벗기지 않은 것이다.
 #[derive(Clone, Default)]
-struct Stage {
-    words: Vec<String>,
+pub(super) struct Stage {
+    pub(super) words: Vec<String>,
     /// 중괄호 안의 글.
-    blocks: Vec<String>,
+    pub(super) blocks: Vec<String>,
+    /// `<` 로 받는 파일. 따옴표를 벗기지 않은 것이다.
+    pub(super) inputs: Vec<String>,
+    /// 표준 입력으로 준 글: heredoc 의 본문과 `<<<` 뒤의 낱말.
+    pub(super) texts: Vec<String>,
     /// 표준 출력을 돌린 파일.
     to: Option<String>,
 }
@@ -43,7 +52,10 @@ struct Stage {
 enum Redirect {
     Nothing,
     Output,
-    /// 입력이나 오류 출력. 다음 낱말을 버린다.
+    Input,
+    /// `<<<` 뒤의 글.
+    Text,
+    /// 오류 출력. 다음 낱말을 버린다.
     Other,
 }
 
@@ -59,7 +71,7 @@ fn chars_of(text: &str) -> Vec<char> {
     text.chars().collect()
 }
 
-fn escapes(text: &[char], i: usize, shell: Shell) -> bool {
+pub(super) fn escapes(text: &[char], i: usize, shell: Shell) -> bool {
     let Some(next) = text.get(i + 1) else { return false };
     match shell {
         PowerShell => text[i] == '`',
@@ -99,7 +111,7 @@ fn nested_heredoc(text: &[char], i: usize, shell: Shell) -> Option<(String, usiz
 }
 
 /// `i` 에서 시작하는 조각(따옴표·괄호·이스케이프·글자 하나) 다음 자리. 닫히지 않으면 글의 끝.
-fn skip(text: &[char], start: usize, shell: Shell, depth: usize) -> usize {
+pub(super) fn skip(text: &[char], start: usize, shell: Shell, depth: usize) -> usize {
     let (c, end, mut i) = (text[start], text.len(), start);
     if escapes(text, i, shell) {
         return i + 2;
@@ -143,7 +155,7 @@ fn skip(text: &[char], start: usize, shell: Shell, depth: usize) -> usize {
 }
 
 /// 따옴표를 벗긴 낱말.
-fn plain(word: &str, shell: Shell) -> String {
+pub(super) fn plain(word: &str, shell: Shell) -> String {
     let (word, mut out, mut quote, mut i) = (chars_of(word), String::new(), None, 0);
     while i < word.len() {
         let c = word[i];
@@ -176,6 +188,8 @@ impl Splitter {
         match self.redirect {
             Redirect::Output => self.stage.to = Some(plain(&word, self.shell)),
             Redirect::Nothing => self.stage.words.push(word),
+            Redirect::Input => self.stage.inputs.push(word),
+            Redirect::Text => self.stage.texts.push(plain(&word, self.shell)),
             Redirect::Other => {}
         }
         self.redirect = Redirect::Nothing;
@@ -185,7 +199,7 @@ impl Splitter {
         self.end_word(text, i);
         self.redirect = Redirect::Nothing;
         let stage = std::mem::take(&mut self.stage);
-        if !stage.words.is_empty() {
+        if !stage.words.is_empty() || !stage.inputs.is_empty() {
             self.stages.push(stage);
         }
     }
@@ -199,9 +213,10 @@ impl Splitter {
 }
 
 /// 명령을 파이프라인들로 나눈다.
-fn pipelines(text: &[char], shell: Shell) -> Vec<Vec<Stage>> {
+pub(super) fn pipelines(text: &[char], shell: Shell) -> Vec<Vec<Stage>> {
     let mut at = Splitter { shell, all: Vec::new(), stages: Vec::new(), stage: Stage::default(), start: None, redirect: Redirect::Nothing };
-    let (mut marks, mut i) = (Vec::<String>::new(), 0);
+    // line 은 이 줄에서 시작한 첫 파이프라인의 자리다.
+    let (mut marks, mut line, mut i) = (Vec::<String>::new(), 0, 0);
     let continuation = if shell == PowerShell { '`' } else { '\\' };
     while i < text.len() {
         let (c, next) = (text[i], text.get(i + 1).copied());
@@ -216,8 +231,12 @@ fn pipelines(text: &[char], shell: Shell) -> Vec<Vec<Stage>> {
                 at.end_pipeline(text, i);
             }
             for mark in marks.drain(..) {
-                i = heredoc_end(text, i, &mark);
+                let end = heredoc_end(text, i, &mark);
+                let body = text_of(&text[i..end]);
+                at.all[line..].iter_mut().flatten().chain(&mut at.stages).for_each(|stage| stage.texts.push(body.clone()));
+                i = end;
             }
+            line = at.all.len();
             if text.get(i) == Some(&'\n') {
                 i += 1;
             }
@@ -242,10 +261,15 @@ fn pipelines(text: &[char], shell: Shell) -> Vec<Vec<Stage>> {
                 marks.push(mark);
                 i += length;
             } else {
+                let from = i;
                 while text.get(i) == Some(&'<') {
                     i += 1;
                 }
-                at.redirect = Redirect::Other;
+                at.redirect = match i - from {
+                    1 => Redirect::Input,
+                    3 => Redirect::Text,
+                    _ => Redirect::Other,
+                };
             }
         } else if c == '>' {
             let stream = at.start.filter(|&start| start + 1 == i).map(|start| text[start]).filter(|c| c.is_ascii_digit() || *c == '*');
@@ -277,7 +301,7 @@ fn pipelines(text: &[char], shell: Shell) -> Vec<Vec<Stage>> {
 }
 
 /// 여는 글자 다음부터 닫는 글자 앞까지. 닫히지 않은 글은 비어 있을 수 있다.
-fn inside(text: &[char], from: usize, end: usize) -> &[char] {
+pub(super) fn inside(text: &[char], from: usize, end: usize) -> &[char] {
     text.get(from..end.saturating_sub(1)).unwrap_or_default()
 }
 
@@ -293,7 +317,7 @@ fn wrapper_values(name: &str) -> Option<&'static [&'static str]> {
 }
 
 /// 실행 파일 이름. env·printenv 는 시스템의 것일 때만 그 이름으로 본다.
-fn executable(word: &str, shell: Shell) -> String {
+pub(super) fn executable(word: &str, shell: Shell) -> String {
     let file = plain(word, shell).to_lowercase();
     let base = file.rsplit(['/', '\\']).next().unwrap_or_default();
     let base = base.strip_suffix(".exe").unwrap_or(base);
@@ -302,7 +326,7 @@ fn executable(word: &str, shell: Shell) -> String {
 }
 
 /// 제어어·조건·대입·감싸는 명령을 건너뛴 자리부터. 값을 변수에 담는 PowerShell 문장은 출력하지 않으므로 빈 목록이다.
-fn command_start(words: &[String], shell: Shell) -> &[String] {
+pub(super) fn command_start(words: &[String], shell: Shell) -> &[String] {
     let is_variable = |word: &String| re!(r"^\$[A-Za-z0-9_:]+$").is_match(word);
     if words.first().is_some_and(is_variable) && words.get(1).is_some_and(|next| re!(r"^[+?]*=").is_match(next)) {
         return &[];
@@ -621,24 +645,26 @@ fn printed(text: &[char], after: &[Stage], shell: Shell, depth: usize) -> bool {
     })
 }
 
-/// 셸 도구 호출이 환경변수 값을 그대로 내는지.
-pub fn dumps_env(tool: &Tool) -> bool {
-    let name = tool.name.to_lowercase();
-    if !matches!(name.as_str(), "bash" | "powershell" | "shell" | "shell_command" | "exec_command") {
-        return false;
-    }
-    let (command, shell) = match ["command", "cmd"].iter().find_map(|key| tool.input.get(*key).filter(|value| !value.is_null())) {
-        Some(Value::String(command)) => {
+/// 셸 도구 호출의 명령과 그것을 읽는 셸.
+pub(super) fn shell_command(tool: &Tool) -> Option<(String, Shell)> {
+    let powershell = tool.name.eq_ignore_ascii_case("powershell");
+    match ["command", "cmd"].iter().find_map(|key| tool.input.get(*key).filter(|value| !value.is_null()))? {
+        Value::String(command) => {
             // 호스트에 따라 Bash 라는 이름으로 PowerShell 명령이 온다.
             let hint = re!(r"(?i)\$env:|\$\{env:|(?-u:\b)env:|::GetEnv|(?-u:\b)(?:Write-(?:Output|Host)|Get-ChildItem)(?-u:\b)");
-            (command.clone(), if name == "powershell" || hint.is_match(command) { PowerShell } else { Posix })
+            Some((command.clone(), if powershell || hint.is_match(command) { PowerShell } else { Posix }))
         }
-        Some(Value::Array(items)) => {
+        Value::Array(items) => {
             let quote = |word: &str| if re!(r"^[A-Za-z0-9_@%+=:,./-]+$").is_match(word) { word.to_owned() } else { format!("'{}'", word.replace('\'', r"'\''")) };
-            let Some(words) = items.iter().map(|item| item.as_str().map(quote)).collect::<Option<Vec<_>>>() else { return false };
-            (words.join(" "), if name == "powershell" { PowerShell } else { Posix })
+            let words = items.iter().map(|item| item.as_str().map(quote)).collect::<Option<Vec<_>>>()?;
+            Some((words.join(" "), if powershell { PowerShell } else { Posix }))
         }
-        _ => return false,
-    };
-    printed(&chars_of(&command), &[], shell, 0)
+        _ => None,
+    }
+}
+
+/// 셸 도구 호출이 환경변수 값을 그대로 내는지.
+pub fn dumps_env(tool: &Tool) -> bool {
+    matches!(tool.name.to_lowercase().as_str(), "bash" | "powershell" | "shell" | "shell_command" | "exec_command")
+        && shell_command(tool).is_some_and(|(command, shell)| printed(&chars_of(&command), &[], shell, 0))
 }

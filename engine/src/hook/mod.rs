@@ -2,7 +2,7 @@
 //!
 //! 1. [`classify`] 가 입력만 보고 볼 필요가 없는 호출을 거른다. 파일도 DB 도 열지 않는다.
 //! 2. 남은 것은 여기서 처리한다. 오류·시간 초과·패닉이면 JS 훅에 입력을 그대로 넘긴다.
-//! 3. JS 도 돌지 못하면 막지 않고 지나간다. 종료 코드 2 는 호스트가 거부로 읽으므로 내지 않는다.
+//! 3. JS 도 돌지 못하면 막지 않고 지나간다. 종료 코드 2 는 호스트가 거부로 읽으므로 개인키를 읽는 호출([`private_key`])에만 낸다.
 //!
 //! `--target` 은 등록된 명령의 마지막 인자다. 세션 시작의 Claude·Codex 는 스킬 폴더나 Codex 홈, 나머지는 `hooks.json` 이다.
 //! 되돌리기: `dotskills hook-mode js`, 또는 환경변수 `DOTSKILLS_HOOK_ENGINE=js`.
@@ -13,6 +13,7 @@ mod inline_code;
 mod js;
 pub mod normalize;
 pub mod paths;
+mod private_key;
 mod records;
 pub mod render;
 mod scope;
@@ -155,7 +156,9 @@ pub enum Plan {
     Pass,
     /// 기록과 상관없이 언제나 막는 사유.
     Deny(&'static str),
-    Native(NormalizedHookEvent, Work),
+    /// 개인키 파일의 본문을 읽는 호출. 사유와 함께 종료 코드 2 로 막는다.
+    DenyPrivateKey,
+    Native(Box<NormalizedHookEvent>, Work),
     Js,
 }
 
@@ -168,27 +171,28 @@ pub fn classify(host: Host, event: Event, raw: &[u8], env: Env) -> Plan {
         return Plan::Pass;
     }
     match event {
+        Event::PreToolUse if call.tool.as_ref().is_some_and(private_key::reads_private_key) => Plan::DenyPrivateKey,
         Event::PreToolUse if call.source.as_deref() != Some("poll_event") && call.tool.as_ref().is_some_and(env_dump::dumps_env) => {
             Plan::Deny(env_dump::GUIDANCE)
         }
         Event::PreToolUse if env.worker || call.source.as_deref() == Some("poll_event") => Plan::Pass,
         Event::PreToolUse => match call.tool.as_ref().and_then(target::call_target) {
-            Some(target) => Plan::Native(call, Work::Gate(target)),
+            Some(target) => Plan::Native(Box::new(call), Work::Gate(target)),
             None => Plan::Pass,
         },
         Event::SessionStart => match host {
             Host::Claude | Host::Codex if env.worker => Plan::Js,
-            Host::Claude | Host::Codex => Plan::Native(call, Work::StartWithPlugins),
+            Host::Claude | Host::Codex => Plan::Native(Box::new(call), Work::StartWithPlugins),
             Host::Antigravity | Host::OpenCode | Host::Grok if env.worker => Plan::Pass,
-            Host::Antigravity | Host::OpenCode | Host::Grok => Plan::Native(call, Work::Start),
+            Host::Antigravity | Host::OpenCode | Host::Grok => Plan::Native(Box::new(call), Work::Start),
         },
         // 적어 둔 글은 Grok 은 도구 결과에, Antigravity 는 다음 모델 호출에 붙인다.
-        Event::PostToolUse if host == Host::Grok && call.session.is_some() => Plan::Native(call, Work::Deliver),
+        Event::PostToolUse if host == Host::Grok && call.session.is_some() => Plan::Native(Box::new(call), Work::Deliver),
         Event::PostToolUse => Plan::Pass,
         Event::PreInvocation if host != Host::Antigravity => Plan::Pass,
         // 사용자 발화 뒤의 첫 호출은 프롬프트 훅이 함께 돈다.
         Event::PreInvocation if call.invocation == 0 => Plan::Js,
-        Event::PreInvocation if call.session.is_some() => Plan::Native(call, Work::Deliver),
+        Event::PreInvocation if call.session.is_some() => Plan::Native(Box::new(call), Work::Deliver),
         Event::PreInvocation => Plan::Pass,
     }
 }
@@ -269,7 +273,7 @@ fn budget() -> Duration {
 }
 
 /// 시간 안에 끝난 답. JS 로 넘겨야 하면 `Err`.
-fn within_budget(call: NormalizedHookEvent, work: Work, ctx: &Context) -> Result<Answer, Failure> {
+fn within_budget(call: Box<NormalizedHookEvent>, work: Work, ctx: &Context) -> Result<Answer, Failure> {
     let (send, receive) = mpsc::channel();
     let (commit, ctx) = (Arc::new(Commit::default()), ctx.clone());
     let shared = Arc::clone(&commit);
@@ -305,18 +309,27 @@ fn merge_start(ours: &str, others: Option<String>) -> Answer {
     Answer::context(text::trim(cut(&all).0).to_owned())
 }
 
-/// 답과, 어느 길로 갔는지.
-fn respond(host: Host, event: Event, target: Option<String>, raw: &[u8]) -> (String, &'static str) {
+/// 개인키를 읽는 호출의 답. 호스트는 종료 코드 2 와 stderr 를 읽는다.
+/// 같은 사유를 출력에도 적는다. 등록된 명령이 `엔진 || node …` 꼴이면 뒤의 명령이 종료 코드를 0 으로 덮기 때문이다.
+fn deny_private_key(host: Host, event: Event) -> (String, &'static str, i32) {
+    let reason = private_key::guidance();
+    eprintln!("{reason}");
+    (render(host, event, &Answer::Deny(reason.to_owned())), "native", 2)
+}
+
+/// 답과, 어느 길로 갔는지와, 종료 코드.
+fn respond(host: Host, event: Event, target: Option<String>, raw: &[u8]) -> (String, &'static str, i32) {
     let pass = || render(host, event, &Answer::Pass);
     let plan = classify(host, event, raw, Env::read());
     let (call, work) = match plan {
-        Plan::Pass => return (pass(), "pass"),
-        Plan::Deny(reason) => return (render(host, event, &Answer::Deny(reason.to_owned())), "native"),
+        Plan::Pass => return (pass(), "pass", 0),
+        Plan::Deny(reason) => return (render(host, event, &Answer::Deny(reason.to_owned())), "native", 0),
+        Plan::DenyPrivateKey => return deny_private_key(host, event),
         Plan::Native(call, work) => (Some(call), Some(work)),
         Plan::Js => (None, None),
     };
     let Some(dot) = paths::dot_home() else {
-        return (pass(), "pass");
+        return (pass(), "pass", 0);
     };
     let ctx = Context::new(dot, host, event, target);
     if let (Some(call), Some(work)) = (call, work) {
@@ -324,17 +337,17 @@ fn respond(host: Host, event: Event, target: Option<String>, raw: &[u8]) -> (Str
             let others = matches!(work, Work::StartWithPlugins).then(|| js::Js::start(host, event, &ctx, &["--briefed"]));
             match (within_budget(call, work, &ctx), others) {
                 (Ok(Answer::Context(ours)), Some(others)) => {
-                    return (render(host, event, &merge_start(&ours, others.and_then(|js| js.answer(&with_used(raw, &ours))))), "native");
+                    return (render(host, event, &merge_start(&ours, others.and_then(|js| js.answer(&with_used(raw, &ours))))), "native", 0);
                 }
                 (Ok(Answer::Pass | Answer::Deny(_)), Some(others)) => {
-                    return (others.and_then(|js| js.answer(raw)).unwrap_or_else(pass), "native");
+                    return (others.and_then(|js| js.answer(raw)).unwrap_or_else(pass), "native", 0);
                 }
-                (Ok(answer), None) => return (render(host, event, &answer), "native"),
+                (Ok(answer), None) => return (render(host, event, &answer), "native", 0),
                 (Err(Failure(why)), _) => eprintln!("dotskills hook: JS 훅으로 넘깁니다: {why}"),
             }
         }
     }
-    (js::run(host, event, &ctx, raw).unwrap_or_else(pass), "js")
+    (js::run(host, event, &ctx, raw).unwrap_or_else(pass), "js", 0)
 }
 
 pub fn run(args: &[OsString]) -> i32 {
@@ -352,14 +365,14 @@ pub fn run(args: &[OsString]) -> i32 {
     };
     let mut raw = Vec::new();
     let _ = std::io::stdin().lock().read_to_end(&mut raw);
-    let (output, path) = match words.first().and_then(|name| Event::parse(name)) {
+    let (output, path, code) = match words.first().and_then(|name| Event::parse(name)) {
         Some(event) if !skipped() => respond(host, event, value_of("--target").map(|t| t.to_string()), &raw),
         // 건너뛰라고 했거나 맡지 않는 이벤트.
-        _ => (render::nothing(host), "pass"),
+        _ => (render::nothing(host), "pass", 0),
     };
     let _ = std::io::stdout().lock().write_all(output.as_bytes());
     if std::env::var("DOTSKILLS_HOOK_TRACE").is_ok_and(|v| v == "1") {
         eprintln!("dotskills hook: {path} {}us", started.elapsed().as_micros());
     }
-    0
+    code
 }
