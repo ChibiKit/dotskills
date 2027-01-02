@@ -41,9 +41,9 @@ dotskills handles this once, on your machine, for every agent it finds.
 
 The measured comparison is under [Benchmarks](#without-dotskills-vs-with-dotskills).
 
-The core has no telemetry, and core plugins do not send your data anywhere. Most skill text
-and command output is currently in Korean. Skills work with prompts in any language, and you
-can [choose the language of the replies](#reply-language).
+The core has no telemetry, and core plugins do not send your data anywhere. Skills work with prompts in any
+language, and you can [choose the language of the replies](#reply-language). Command output is in English by default and
+in Korean with `DOTSKILLS_LANG=ko` or a Korean system locale. Most skill text is still in Korean.
 
 ## Supported Hosts
 
@@ -72,9 +72,9 @@ The installer detects which hosts you have and skips the rest.
 
 | Platform | Status | Engine |
 |---|---|---|
-| Windows 11, x64 | Main platform. Tests and benchmarks are run here | Built with Rust |
-| Windows 10, x64 | Same code as Windows 11. Not tested separately | Built with Rust |
-| macOS and Linux, x64 and arm64 | Code paths exist. Not tested for this release | Built with Rust |
+| Windows 11, x64 | Main platform. Tests and benchmarks are run here | Prebuilt, or built with Rust |
+| Windows 10, x64 | Same code as Windows 11. Not tested separately | Prebuilt, or built with Rust |
+| macOS and Linux, x64 and arm64 | Code paths exist. Not tested for this release | Prebuilt, or built with Rust |
 
 File locations and the limits of each host are in
 [Supported Hosts](https://github.com/ChibiKit/dotskills/wiki/Supported-Hosts).
@@ -82,9 +82,9 @@ File locations and the limits of each host are in
 ## Quick Start
 
 You need Git and Node.js 22.16 or later in the 22.x line, or 24 or later. Node.js 23 lacks the SQLite
-full-text search that `decision-memory` needs. Install [Rust](https://rustup.rs) too if you want
-`context-mode` and temporary-folder cleanup: no prebuilt engine is published yet, so the
-installer builds it on your machine. The other core plugins run on Node.js alone.
+full-text search that `decision-memory` needs. The installer downloads a prebuilt engine for Windows, macOS or Linux and
+checks its SHA-256. If none fits your computer, it builds the engine with [Rust](https://rustup.rs). `context-mode`, the hub and
+temporary-folder cleanup need the engine. The other core plugins run on Node.js alone.
 
 ```sh
 # Clone somewhere permanent. The installed commands refer back to this folder.
@@ -98,11 +98,11 @@ node scripts/cli.mjs doctor              # check the result
 
 Restart your agent and open a Git repository. The core plugins are ready.
 
-Add `~/.dotskills/bin` to your `PATH` to run every command as `dotskills <command>` from any folder. That
-program is the engine, so it is there only if Rust was available. Without Rust, run `npm link` in the clone.
+Add `~/.dotskills/bin` to your `PATH` to run the commands as `dotskills <command>` from any folder. That
+program is the engine. If it could not be installed, run `npm link` in the clone instead.
 The linked CLI supports `map check`. The native engine is required for `context`, `tmp-clean`, `hub`, `map index` and `map query`. Uninstalling keeps your decisions,
 journals and settings. How to uninstall, upgrades and per-OS notes are in
-[Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started).
+[Getting Started](https://github.com/ChibiKit/dotskills/wiki/Getting-Started) and [Troubleshooting](docs/reference/troubleshooting.md).
 
 ### Check your instruction files
 
@@ -116,9 +116,19 @@ dotskills instructions --restore <ID>
 
 `doctor --instructions` shows on one screen what each of the five hosts reads from its top-level instruction file: duplicates, conflicts, leftovers and damaged markers. It writes nothing, and `--json` prints the full report.
 
-`instructions` is a dry run by default. To apply, pass the IDs and the plan hash from the preview. Files are backed up first, text you did not select is left as it was, and nothing is written if a file changed in the meantime or its markers are damaged. `--restore` takes the apply ID and keeps files you edited afterwards. The messages are in Korean.
+`instructions` is a dry run by default. To apply, pass the IDs and the plan hash from the preview. Files are backed up first, text you did not select is left as it was, and nothing is written if a file changed in the meantime or its markers are damaged. `--restore` takes the apply ID and keeps files you edited afterwards. The messages follow the [output language](#output-language-of-the-cli).
 
 ## Key Features
+
+### New in v2.1.0
+
+- **Prebuilt engine.** Releases include the engine for Windows, macOS and Linux. You need Rust only to build it yourself.
+  See [engine installation](docs/reference/troubleshooting.md#engine-installation).
+- **Workflow guard.** In projects that use the hub, `hub-workflow-guard` checks four things before an agent works: issue, approved spec,
+  current brief and path ownership. Other projects are not affected. See [guardrails](docs/reference/guardrails.md#hub-workflow-guard).
+- **CLI in English and Korean.** Every command has `--help`, and wrong options exit with code 2. See the [CLI reference](docs/reference/cli.md).
+- **Evidence from real commits.** `R2Pass` and `Done` need a commit that exists in the repository and a review of the current content.
+  See [evidence](docs/reference/hub.md#evidence).
 
 ### Skills
 
@@ -162,7 +172,8 @@ remembering a rule. They add decisions to a prompt, shorten tool output or refus
 - `verify-harness` blocks edits that write API keys, tokens or personal home paths into
   source files. **Inside Rust projects it also blocks writing Python files.** You can
   [change that](https://github.com/ChibiKit/dotskills/wiki/Hooks-and-Guardrails#python-guard).
-- `py-guard`, the Python hook of `verify-harness`, goes by the nearest project file above the file being changed, not by the working directory. A Python app with its own project file inside a Rust repository is not blocked. Set `mode` in `~/.dotskills/py-allow.json` to `off`, `rust-only`, `auto` (default) or `always`, or use the **Guardrails** button of `dotskills hub serve`, which edits the same file.
+- `py-guard`, the Python hook of `verify-harness`, goes by the nearest project file above the file being changed, not by the working directory. A Python app with its own project file inside a Rust repository is not blocked. Set `mode` in `~/.dotskills/py-allow.json` to `off`, `rust-only`, `auto` (default) or `always`, or use the **Guardrails** button of `dotskills hub serve`, which edits the same file. From v2.1.0, a maturin or PyO3 package with `Cargo.toml` and `pyproject.toml` in the same folder is not blocked either.
+- `hub-workflow-guard` refuses work in a project that uses the hub until there is an issue, its spec is approved, the brief is current and no other issue owns the paths. Projects without a hub are not affected. See [guardrails](docs/reference/guardrails.md).
 - `decision-memory` refuses shell commands that would print all environment variables, or the value of one with a secret name such as `OPENAI_API_KEY`. It covers PowerShell, POSIX shells and one-line `node`, `bun`, `deno` and Python code. Checking names or whether a variable is set still works. It catches accidents and is not a sandbox.
 - `maintenance` removes a worktree only when it is clean, merged and not in use. An empty
   `.dotskills-protect` file in a project root turns cleanup off for that project.
@@ -242,7 +253,7 @@ Specs, issues and the artifact list live in SQLite. Artifact files live in `.dot
 - **For agents:** a short brief of the current task, cut to a token budget.
 
 SQLite is the single source of truth, in WAL mode and with FTS5 for finding similar specs. The hub is part of the Rust
-engine and adds no Cargo dependency. An install without Rust does not have it.
+engine and adds no Cargo dependency. An install without the engine does not have it.
 
 ### Start a hub
 
@@ -323,7 +334,9 @@ The web page is available in English, 한국어, 日本語, 简体中文, 繁體
 
 - `--owns`, `--reads`, `--needs` and `--fails` take comma-separated lists. In `--owns` and `--reads`, a comma inside braces belongs to the path, as in `src/{a,b}.rs`.
 - `--nodes-json` and `--add-node` take JSON or the path of a JSON file.
-- Results are JSON, except for `brief` and `serve`. `--json` prints them on one line. Errors are JSON on stderr with a `code`, and the exit code is 1.
+- `--base-version` and `--base-nodes` make `spec revise`, `spec approve` and `spec add-node` fail with `STALE_BRIEF` if someone changed the spec after you read it. See [concurrent edits](docs/reference/hub.md#editing-a-spec-at-the-same-time).
+- Results are JSON, except for `brief` and `serve`. `--json` prints them on one line.
+- `--help` exits 0. A missing subcommand or an unknown option exits 2. If a hub operation fails, it writes JSON with a `code` to stderr and exits 1. If you start the engine binary directly, wrong hub options also exit 1. See [exit codes](docs/reference/cli.md#exit-codes).
 - An issue is `Todo`, `InProgress`, `R1Review`, `R1Fix`, `R2Pass`, `Done` or `Canceled`.
 - `import-linear` matches projects by their Linear ID and issues by their identifier. A repeated import updates the items that changed in the export and skips the rest. With `--verify` it compares the hub with the export, and saves nothing if they differ. It does not compare `updatedAt`, which also changes when you edit an issue in the hub.
 
@@ -395,7 +408,8 @@ ignored. Options on the command line come before all of them. The last three app
 - **Claims.** A claim gets all of its paths or none. An owned path that overlaps one owned for another issue is refused with
   `claim_conflict`. Absolute paths and `..` are refused. Claims coordinate agents that use the hub. They do not lock files on disk.
 - **Evidence.** `R2Pass` needs a passing `R2Pass` stamp with a commit, a test command and a reviewer that is not the named
-  author. `Done` needs that stamp or a passing `DoneProof` stamp. The hub checks that the evidence is recorded. It does not run the tests.
+  author. `Done` needs that stamp or a passing `DoneProof` stamp. The latest evidence counts: the commit must exist in the Git repository,
+  the reviewed content must be unchanged (`briefScopeHash`), and no later check may have failed. The hub does not run the tests.
 - **Permanent rules.** Rules from `issue add-constraint` and nodes added with `--immutable` cannot be edited or deleted.
   Resolving a conflict with `supersede` keeps the old rule but marks it as replaced.
 - **Dependencies.** A `--needs` list that would create a cycle is refused.
@@ -594,15 +608,33 @@ To also reject replies in the wrong language, add a `Stop` hook that reads
 `last_assistant_message` and prints `{"decision": "block", "reason": "..."}`. Set a
 limit on how often it blocks, so a session cannot loop.
 
+### Output language of the CLI
+
+Help, errors and reports are in English by default. Korean is used if `DOTSKILLS_LANG` is `ko`, or if it is not set and your
+system locale is Korean. `DOTSKILLS_LANG=en` always gives English. This setting does not change the language of your agent's replies. See
+[output language](docs/reference/cli.md#output-language).
+
 ### What still depends on Korean
 
-- Command output, block messages and most skill text.
+- Most skill text, the messages of the hooks, and some output of the installer and the engine.
 - `decision-memory` recognizes only Korean phrases when it reminds the agent to record a
   decision. Recording and search work in any language. Japanese and Chinese text has no spaces
   between words, so related decisions are rarely found automatically. Use `dm.mjs search` there.
 - `humanizer-ko` edits Korean text only.
 
 ## Documentation
+
+These pages are part of the repository and match the version you cloned:
+
+| Reference page | Contents |
+|---|---|
+| [CLI](docs/reference/cli.md) | Commands, options, exit codes and output language |
+| [Hub](docs/reference/hub.md) | Issue states, evidence, concurrent edits and database upgrade |
+| [Guardrails](docs/reference/guardrails.md) | `hub-workflow-guard` and `py-guard` |
+| [Troubleshooting](docs/reference/troubleshooting.md) | Engine installation, several hosts and common errors |
+| [Project cards and PR evals](docs/guide.md) | `GUIDE.md`, `test-affected` and `eval-gate` |
+
+The wiki has more background:
 
 | Wiki page | Contents |
 |---|---|
