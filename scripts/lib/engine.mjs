@@ -299,7 +299,7 @@ function isCurrentEngine({ root, home, env, sourceHash, verifyVersion }) {
 /**
  * 소스가 그대로면 놓인 엔진을 쓰고, 아니면 검증한 릴리스 실행 파일 → cargo 빌드 순으로 엔진을 놓는다.
  * 둘 다 없으면 JS 플러그인만으로 설치를 마친다. 컴파일이 실패한 것은 그대로 실패(false)다.
- * force 면 언제나 새로 놓는다. DOTSKILLS_CARGO 로 cargo 를 직접 고른 때도 그것으로 빌드하라는 뜻이라 건너뛰지 않는다.
+ * force 면 언제나 cargo 로 새로 빌드한다. 릴리스는 보지도 않는다. DOTSKILLS_CARGO 로 cargo 를 직접 고른 때도 그것으로 빌드하라는 뜻이라 건너뛰지 않는다.
  */
 export function installEngine({ root, home, env, dry, force = false, reuse = !env.DOTSKILLS_CARGO, verifyVersion = verifyWindowsEngine, verifyPrebuilt = verifyEngine, download }) {
   if (!fs.existsSync(path.join(root, "engine", "Cargo.toml"))) {
@@ -327,7 +327,7 @@ export function installEngine({ root, home, env, dry, force = false, reuse = !en
   };
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), "dotskills-engine-"));
   try {
-    let prebuilt = fetchPrebuiltEngine({ root, env, stage, download });
+    let prebuilt = force ? { reason: "--force 는 릴리스를 쓰지 않습니다" } : fetchPrebuiltEngine({ root, env, stage, download });
     if (prebuilt.file) {
       // 해시가 맞아도 이 PC 에서 돌지 않을 수 있다(오래된 glibc 등). 놓기 전에 한 번 실행해 본다.
       try { verifyPrebuilt(prebuilt.file, root, env); }

@@ -66,20 +66,24 @@ async function removeProfile(profile) {
   removeTempDir(profile);
 }
 
-/** 끝내 달라고 했는지와 상관없이 정해진 시간 안에 프로세스를 끝내고 프로필을 지운다. */
-async function dispose({ child, port, scratch }, profile, graceMs = 0) {
+/** Browser.close 뒤 Chrome 이 스스로 끝나기를 기다리는 시간과, 강제로 끝낸 뒤 기다리는 시간. 더하면 8초다. */
+export const CLOSE_GRACE_MS = 3000, KILL_WAIT_MS = 5000;
+
+/** 끝내 달라고 했는지와 상관없이 정해진 시간 안에 프로세스를 끝내고 프로필을 지운다. steps 는 시험이 가짜 시계를 넣을 때만 준다. */
+export async function dispose({ child, port, scratch }, profile, graceMs = 0, steps = {}) {
+  const { wait, askHelpers, kill, remove } = { wait: (ms) => sleep(ms, undefined, { ref: false }), askHelpers: helperPids, kill: killTree, remove: removeProfile, ...steps };
   const running = child?.pid && child.exitCode === null && child.signalCode === null;
   try {
     if (!running) return;
     const exited = once(child, "exit");
-    const helpers = port && graceMs ? helperPids(port, graceMs) : []; // 기다리는 동안 물어 둔다
-    const within = (ms) => Promise.race([exited, sleep(ms, undefined, { ref: false })]);
+    const helpers = port && graceMs ? askHelpers(port, graceMs) : []; // 기다리는 동안 물어 둔다
+    const within = (ms) => Promise.race([exited, wait(ms)]);
     await within(graceMs);
     if (child.exitCode !== null || child.signalCode !== null) return;
-    await killTree(child, await helpers);
-    await within(5000);
+    await kill(child, await helpers);
+    await within(KILL_WAIT_MS);
   } finally {
-    try { await removeProfile(profile); } finally {
+    try { await remove(profile); } finally {
       if (scratch) await fs.promises.rm(scratch, { recursive: true, force: true, maxRetries: 5 });
     }
   }
@@ -239,7 +243,7 @@ async function start(url, profile, started) {
   }
   async function close() {
     send("Browser.close").catch(() => {}); // 답을 기다리지 않는다. 오지 않을 수 있다.
-    try { await dispose(started, profile, 3000); } finally { socket.close(); }
+    try { await dispose(started, profile, CLOSE_GRACE_MS); } finally { socket.close(); }
   }
   await send("Page.navigate", { url });
   return { send, evaluate, see, click, fill, key, shot, resize, close, errors, pid: child.pid };

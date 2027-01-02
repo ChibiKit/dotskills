@@ -143,19 +143,46 @@ test("릴리스: 믿을 수 없거나 받지 못하면 까닭을 알리고 직�
     ["이 PC 에서 돌지 않는다", "RELEASE", {}, { verifyPrebuilt: () => { throw new Error("GLIBC_2.39 not found"); } }, /돌지 않습니다\(GLIBC/],
   ];
   for (const [name, body, pin, options, why] of cases) {
-    const { urls, download } = box.release(body, pin), result = install({ tag: "built", force: true, download, ...options });
+    // 앞 경우가 놓은 엔진을 다시 쓰지 않게 치운다. --force 는 릴리스를 아예 보지 않으므로 여기서 쓰지 않는다.
+    fs.rmSync(box.home, { recursive: true, force: true });
+    const { urls, download } = box.release(body, pin), result = install({ tag: "built", download, ...options });
     assert.deepEqual([result.ok, result.builds, engine()], [true, 1, "FAKE-ENGINE-built"], `${name}: ${result.out}`);
     assert.match(result.out, why, name);
     assert.equal(urls.length, /https|형식/.test(why.source) ? 0 : 1, `${name}: 내려받기 횟수`);
   }
   box.write("engine/prebuilt.json", "{");
-  assert.match(install({ force: true }).out, /prebuilt\.json 을 읽지 못했습니다/);
+  fs.rmSync(box.home, { recursive: true });
+  assert.match(install().out, /prebuilt\.json 을 읽지 못했습니다/);
+});
+
+test("릴리스: --force 는 쓸 수 있는 릴리스가 있어도 내려받지 않고 cargo 로 한 번 빌드한다", (t) => {
+  const { install, release, engine } = sandbox(t), { urls, download } = release("RELEASE");
+  for (const tag of ["first", "again"]) {
+    const forced = install({ tag, force: true, download });
+    assert.deepEqual([forced.ok, forced.builds, urls.length, engine()], [true, 1, 0, `FAKE-ENGINE-${tag}`], forced.out);
+  }
+  const none = install({ force: true, download, env: { DOTSKILLS_CARGO: "none.js" } });
+  assert.deepEqual([none.ok, none.builds, urls.length, engine()], [true, 0, 0, "FAKE-ENGINE-again"], "cargo 가 없으면 전에 놓은 엔진을 둔다");
+  assert.match(none.out, /엔진 없이 설치합니다: --force/);
+});
+
+test("엔진의 Rust 시험 파일이 생기거나 바뀌어도 다시 빌드하고, 시험 자료는 세지 않는다", (t) => {
+  const { root, install, write } = sandbox(t);
+  install();
+  fs.mkdirSync(path.join(root, "engine", "tests", "store"), { recursive: true });
+  for (const text of ["// 새 파일\n", "// 바뀐 파일\n"]) {
+    write("engine/tests/store/foo.rs", text);
+    assert.deepEqual([install().builds, install().builds], [1, 0], text);
+  }
+  write("engine/tests/store/data.json", "{}");
+  assert.equal(install().builds, 0);
 });
 
 test("릴리스: 이 플랫폼 것이 없거나 소스가 다르면 조용히 직접 빌드하고, cargo 도 없으면 엔진 없이 마친다", (t) => {
   const box = sandbox(t), { install } = box;
   for (const pin of [{ assets: {} }, { sourceHash: "0".repeat(64) }]) {
-    const { urls, download } = box.release("RELEASE", pin), result = install({ force: true, download });
+    fs.rmSync(box.home, { recursive: true, force: true });
+    const { urls, download } = box.release("RELEASE", pin), result = install({ download });
     assert.deepEqual([result.builds, urls.length], [1, 0]);
     assert.doesNotMatch(result.out, /릴리스 엔진을 쓰지 않습니다/);
   }
@@ -177,10 +204,11 @@ test("소스 해시는 engine/ 밖에서 include_str! 로 끌어오는 실제 �
   assert.deepEqual(outside.filter((file) => !seen.has(file)), []);
 });
 
-test("uninstall 은 빌드 캐시를 지우고, 사용자의 build 폴더와 다른 홈이 쓰는 캐시는 남긴다", (t) => {
+/** 데이터 폴더 shared 를 함께 쓰는 여러 홈에서 실제 명령을 돌린다. */
+function uninstallBox(t) {
   const base = createTempDir("dotskills-test-uncache-");
   t.after(() => removeTempDir(base));
-  const shared = path.join(base, "data"), cache = path.join(shared, "build", "engine"), mine = path.join(shared, "build", "mine.txt");
+  const shared = path.join(base, "data"), cache = path.join(shared, "build", "engine");
   const cli = (name, ...args) => {
     const home = path.join(base, name);
     fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
@@ -189,6 +217,11 @@ test("uninstall 은 빌드 캐시를 지우고, 사용자의 build 폴더와 다
     assert.equal(result.status, 0, result.stdout + result.stderr);
     return result.stdout;
   };
+  return { base, shared, cache, cli };
+}
+
+test("uninstall 은 빌드 캐시를 지우고, 사용자의 build 폴더와 다른 홈이 쓰는 캐시는 남긴다", (t) => {
+  const { shared, cache, cli } = uninstallBox(t), mine = path.join(shared, "build", "mine.txt");
   cli("a", "install", "--host", "claude");
   cli("b", "install", "--host", "claude");
   assert.ok(fs.existsSync(cache), "준비: 설치가 빌드 캐시를 만든다");
@@ -206,3 +239,28 @@ test("uninstall 은 빌드 캐시를 지우고, 사용자의 build 폴더와 다
   cli("a", "uninstall");
   assert.ok(!fs.existsSync(path.join(shared, "build")), "빈 build 폴더도 남기지 않는다");
 });
+
+// 윈도우에서는 정션, 다른 곳에서는 심볼릭 링크다. 정션은 관리자 권한 없이 만들 수 있다.
+const LINKED = {
+  "build 가 링크다": { at: ["build"], kept: true },
+  "build/engine 이 링크다": { at: ["build", "engine"], kept: true },
+  "캐시 안에 링크가 있다": { at: ["build", "engine", "release", "deps"], kept: false },
+};
+for (const [name, { at, kept }] of Object.entries(LINKED)) for (const flags of [[], ["--purge-data"]]) {
+  test(`uninstall ${flags.join("")}: ${name} — 링크가 가리키는 폴더의 파일은 모두 남는다`, (t) => {
+    const { base, shared, cache, cli } = uninstallBox(t), outside = path.join(base, "outside"), link = path.join(shared, ...at);
+    const files = { "keep.txt": "1", "engine/keep.txt": "2", "engine/release/deps/keep.txt": "3", "release/keep.txt": "4" };
+    for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(outside, rel)), { recursive: true }); fs.writeFileSync(path.join(outside, rel), text); }
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(outside, link, "junction");
+    const survived = (when) => assert.deepEqual(Object.fromEntries(Object.keys(files).map((rel) => [rel, fs.existsSync(path.join(outside, rel)) && fs.readFileSync(path.join(outside, rel), "utf8")])), files, when);
+    cli("a", "install", "--host", "claude");
+    survived("설치");
+    const preview = cli("a", "uninstall", "--dry-run", ...flags);
+    survived("미리 보기");
+    const out = cli("a", "uninstall", ...flags);
+    survived("제거");
+    for (const text of [preview, out]) (kept ? assert.match : assert.doesNotMatch)(text, /링크라 지우지 않습니다/);
+    assert.equal(fs.existsSync(flags.length ? shared : kept ? link : cache), kept && !flags.length, "우리 것만 지운다");
+  });
+}

@@ -3,6 +3,9 @@
 import { closed, FAKE, FAKE_KEY, gone, JEV, ladder, noul, REAPED_MS } from "./support/ladder-env.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
+import { EventEmitter } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -147,7 +150,7 @@ test("임시 폴더를 쓰는 호출도 CLI 가 끝나면 바로 돌아오고, �
   const f = hanging(t, { clis: ["grok"], mode: { grok: "hang" } });
   for (const key of Object.keys(f.env).filter(k => k.startsWith("FAKE_CLI_"))) { process.env[key] = f.env[key]; t.after(() => { delete process.env[key]; }); }
   // 끊는 데 걸린 시간을 부모가 끝까지 기다렸는지 본다. 끝난 CLI 를 두고 더 기다리면 KILL_GRACE_MS(3초)를 꽉 채운다.
-  // 정리 몫은 상한의 20% 이고 최대 10초다. 20초를 주면 끊기가 느릴 때 정리에 0.9초만 남아, 바쁜 PC 에서는 node 두 개를 띄우기에도 모자란다. 그래서 몫이 가장 큰 50초를 준다.
+  // 정리 몫은 상한의 20% 이고 최대 10초다. 20초를 주면 끊기가 느릴 때 정리에 0.9초만 남아, 바쁜 PC 에서는 node 두 개를 띄우기에도 모자란다. 그래서 몫이 가장 큰 50초를 준다. 20초 상한의 계산은 아래 가짜 시계 시험이 지킨다.
   const timeoutMs = 50_000, launch = { file: process.execPath, args: [FAKE] }, t0 = Date.now();
   const r = await callCli({ name: "grok", model: "m", launch }, { prompt: "질문", timeoutMs }), ms = Date.now() - t0;
   assert.match(r.error, /시간 초과 \(40000ms\)/);
@@ -159,6 +162,48 @@ test("임시 폴더를 쓰는 호출도 CLI 가 끝나면 바로 돌아오고, �
   assert.match(short.error, /시간 초과 \(1200ms\)/);
   assert.ok(Date.now() - t1 < 1500 + 1000, `${Date.now() - t1}ms`);
   for (const call of f.asked()) await assertTreeGone(call);
+});
+
+/**
+ * 가짜 시계와 가짜 cli-guard 로 callCli 를 한 번 돌린다. 프로세스를 띄우지 않아 PC 가 바빠도 같은 시각이 나온다.
+ * answerMs·cleanupMs 는 답과 세션 정리가 끝나는 시각, killMs 는 끊으라고 한 뒤 끝나는 데 걸리는 시간이다. 없으면 영영 끝나지 않는다.
+ */
+async function virtualCall(t, { timeoutMs, answerMs, cleanupMs, killMs }) {
+  const started = [], pipe = () => Object.assign(new EventEmitter(), { setEncoding() { return this; }, end() {}, destroy() {} });
+  const later = (ms, run) => { if (ms !== undefined) setTimeout(run, ms); };
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const spawned = t.mock.method(childProcess, "spawn", (_file, args, { cwd }) => {
+    const cleanup = args.includes("delete"), guard = Object.assign(new EventEmitter(), { pid: 1, connected: true, stdin: pipe(), stdout: pipe(), stderr: pipe(), unref() {} });
+    guard.send = () => later(killMs, () => guard.emit("message", "ended"));
+    guard.disconnect = () => { guard.connected = false; fs.rmSync(cwd, { recursive: true, force: true }); guard.emit("exit", 0); };
+    started.push({ cleanup, at: Date.now() - 1_000_000 });
+    later(cleanup ? cleanupMs : answerMs, () => { if (!cleanup) guard.stdout.emit("data", '{"result":"{\\"q0\\":1}"}'); guard.emit("exit", 0); guard.emit("close", 0); });
+    return guard;
+  });
+  syncBuiltinESMExports();
+  try {
+    let result, ms;
+    callCli({ name: "grok", model: "m", launch: { file: "grok", args: [] } }, { prompt: "질문", timeoutMs }).then(r => { ms = Date.now() - 1_000_000; result = r; });
+    for (let now = 0; !result && now <= timeoutMs * 2; now += 10) { await new Promise(setImmediate); if (!result) t.mock.timers.tick(10); }
+    assert.ok(result, "상한의 두 배가 지나도 돌아오지 않는다");
+    return { result, ms, started };
+  } finally { spawned.mock.restore(); syncBuiltinESMExports(); t.mock.timers.reset(); }
+}
+
+test("상한 20초·3초를 가짜 시계로 지킨다: 끊기와 세션 정리가 늦거나 멈춰도 그 안에 돌아온다", async t => {
+  const quick = await virtualCall(t, { timeoutMs: 20_000, cleanupMs: 500, killMs: 1000 });
+  assert.match(quick.result.error, /시간 초과 \(16000ms\)/);
+  assert.ok(!("cleanupWarning" in quick.result), quick.result.cleanupWarning);
+  assert.deepEqual(quick.started, [{ cleanup: false, at: 0 }, { cleanup: true, at: 17_000 }], "CLI 가 끝나면 더 기다리지 않고 정리한다");
+  assert.equal(quick.ms, 17_500);
+  const stuck = await virtualCall(t, { timeoutMs: 20_000 });
+  assert.deepEqual(stuck.started.map(c => c.at), [0, 18_000], "끊기가 멈춰도 정리 몫의 절반은 남긴다");
+  assert.match(stuck.result.cleanupWarning, /grok 세션 정리 실패.*시간 초과/);
+  assert.ok(stuck.ms <= 20_000, `${stuck.ms}ms`);
+  const slow = await virtualCall(t, { timeoutMs: 3000, answerMs: 300 });
+  assert.deepEqual(slow.result.raw, { q0: 1 });
+  assert.match(slow.result.cleanupWarning, /grok 세션 정리 실패.*시간 초과/);
+  assert.ok(slow.ms <= 3000, `${slow.ms}ms`);
 });
 
 test("시험 도구: jev 가 상한 안에 끝나지 않으면 끝내고 실패한다", async t => {
@@ -211,7 +256,7 @@ test("jev 가 신호나 강제 종료로 끝나도 자식과 손자가 남지 �
 
 test("세션 정리: 요청의 상한 안에서 끝내고, 못 지운 것은 결과에 드러낸다", async t => {
   const slow = hanging(t, { clis: ["grok"], cleanup: { ms: 120_000 } }), t0 = Date.now();
-  // 답을 내보낼 몫은 남은 시간의 10% 다. 3초를 주면 0.3초뿐이라 바쁜 PC 에서는 프로세스를 띄우는 것만으로 넘는다.
+  // 답을 내보낼 몫은 남은 시간의 10% 다. 3초를 주면 0.3초뿐이라 바쁜 PC 에서는 프로세스를 띄우는 것만으로 넘는다. 3초 상한은 위의 가짜 시계 시험이 지킨다.
   const r = await slow.jev([...noul, "--timeout-ms", "8000"]);
   assert.ok(Date.now() - t0 < 15_000, `${Date.now() - t0}ms`);
   assert.ok(r.json.ms <= 8000, `정리를 끊는 시간까지 상한에 든다: ${r.json.ms}ms`);

@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BLOCKS, joinSegments, parseInstructionSegments, renderBlock } from "../scripts/lib/host-instructions.mjs";
+import { disableCodexPlugins } from "../scripts/lib/codex-homes.mjs";
 import { tomlValue } from "../scripts/lib/toml-values.mjs";
 
 const SEED = Number(process.env.DOTSKILLS_PROPERTY_SEED || 20270102), RUNS = Number(process.env.DOTSKILLS_PROPERTY_RUNS || 2000);
@@ -113,5 +114,35 @@ test("TOML: 깨진 글에서도 던지거나 멈추지 않는다", () => {
   forAll((r) => r.list(30, () => r.pick(pieces)).join(""), (text) => {
     const value = tomlValue(text, ["a"]);
     assert.ok(value === undefined || typeof value === "string");
+  });
+});
+
+test("TOML 고치기: 고른 플러그인만 꺼지고, 다시 고쳐도 같으며, 다른 키와 주석은 그대로다", () => {
+  const make = (r) => {
+    const sections = ["a", "b", "c-d"].flatMap((name) => ["dotskills", "other"].map((market) => ({ name, market }))).filter(() => r.chance(0.7));
+    const noise = () => r.list(3, () => r.pick(["# enabled = true", "  # [plugins.\"a@dotskills\"]", "", "note = \"enabled = true\" # 메모", "enabled_at = true"]));
+    const blocks = sections.map(({ name, market }) => {
+      const id = `${name}@${market}`, quote = r.pick(['"', "'"]);
+      const enabled = r.pick([null, "true", "false"]), lead = r.pick(["", "  "]), equals = r.pick([" = ", "=", "  =\t"]), tail = r.pick(["", " # 이유", "\t"]);
+      return { id, mine: market === "dotskills", name, header: `${r.pick(["", " "])}[plugins.${quote}${id}${quote}]${r.pick(["", " # 구역"])}`, before: noise(), enabled, line: (value) => `${lead}enabled${equals}${value}${tail}`, after: noise() };
+    });
+    const other = ['[mcp_servers.x]', 'command = "enabled = true"', "enabled = true # 남의 것"];
+    const order = r.chance(0.5), eol = r.pick(["\n", "\r\n"]), names = ["a", "b", "c-d"].filter(() => r.chance(0.5));
+    /** 기대하는 글은 고치는 코드와 따로, 줄을 짜 맞춰 만든다. */
+    const render = (off) => {
+      const body = blocks.flatMap((b) => {
+        const hit = off && b.mine && names.includes(b.name);
+        return [b.header, ...(hit && b.enabled === null ? ["enabled = false"] : []), ...b.before, ...(b.enabled === null ? [] : [b.line(hit ? "false" : b.enabled)]), ...b.after];
+      });
+      return ['model = "m" # 모델', ...(order ? [...other, ...body] : [...body, ...other]), ""].join(eol);
+    };
+    return { names, blocks: blocks.map(({ id, mine, name, enabled }) => ({ id, mine, name, enabled })), before: render(false), expected: render(true) };
+  };
+  forAll(make, ({ names, blocks, before, expected }) => {
+    const chosen = new Set(names), after = disableCodexPlugins(before, chosen);
+    assert.equal(after, expected);
+    assert.equal(disableCodexPlugins(after, chosen), after, "다시 고쳐도 같다");
+    for (const { id, mine, name, enabled } of blocks) assert.equal(tomlValue(after, ["plugins", id, "enabled"]), mine && chosen.has(name) ? "false" : enabled ?? undefined, id);
+    for (const key of [["model"], ["mcp_servers", "x", "command"], ["mcp_servers", "x", "enabled"]]) assert.equal(tomlValue(after, key), tomlValue(before, key), key.join("."));
   });
 });

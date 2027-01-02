@@ -96,7 +96,7 @@ test("T02: Browser.close 에 답이 없어도 정해진 시간 안에 프로세�
     WebSocket.prototype.send = function (data) { if (data.includes("Browser.close")) withheld.push(() => send.call(this, data)); else send.call(this, data); };
     const closed = page.close().then(() => "closed");
     // 답을 영영 주지 않으므로, 답을 기다리는 구현은 아무리 오래 두어도 끝나지 않는다.
-    // 45초는 정리 단계의 상한(3 + 15 + 5 + 10.5초)을 더한 것보다 길다. 평소에는 3초 남짓에 끝난다.
+    // 45초는 정리 단계의 상한(3 + 15 + 5 + 10.5초)을 더한 것보다 길다. 기다리는 시간의 원래 상한(8초)은 chrome-support.test.mjs 가 가짜 시계로 지킨다.
     const first = await Promise.race([closed, sleep(45_000, "still waiting", { ref: false })]);
     if (first !== "closed") { withheld.forEach((release) => release()); await closed; }
     assert.deepEqual([first, withheld.length, fs.readdirSync(temp)], ["closed", 1, []]);
