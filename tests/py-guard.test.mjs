@@ -8,6 +8,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
+import { shellTargets } from "../plugins/verify-harness/scripts/policy-targets.mjs";
 import { checkPythonPolicy, detectProjectKind, loadPyGuardConfig, shouldEnforcePyGuard } from "../plugins/verify-harness/scripts/py-guard.mjs";
 
 const HOOK = fileURLToPath(new URL("../plugins/verify-harness/hooks-handlers/on-pre-write.mjs", import.meta.url));
@@ -283,4 +284,92 @@ test("설치된 훅도 DOTSKILLS_HOME 의 설정으로 같은 판정을 낸다",
   assert.deepEqual([hook("apps/example-app/new.py"), hook("tools/new.py")], ["", "deny"]);
   box.configure({ allowPaths: ["tools"] });
   assert.equal(hook("tools/new.py"), "");
+});
+
+function policy(t) {
+  const { at, dotHome, shell } = sandbox(t, ["Cargo.toml"]);
+  const put = (file_path, locale) => checkPythonPolicy({ cwd: at(), tool_name: "Write", tool_input: { file_path } }, { dotHome, locale });
+  const seed = (name, text) => {
+    const file = at(name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+  return { put, shell, seed };
+}
+test("V2-06 hybrid package roots only", t => {
+  const { put, seed } = policy(t);
+  seed("pyproject.toml", '[tool.maturin]\npython-source = "bindings/py"\n');
+  for (const dir of ["python", "tests", "bindings/py"]) assert.equal(put(dir + "/pkg/mod.py").deny, false);
+  for (const dir of ["src", "pythonish", "bindings", "."]) assert.ok(put(dir + "/mod.py").deny);
+});
+test("V2-06 relative allowPaths are anchored", t => {
+  const { put, seed } = policy(t);
+  seed("home/.dotskills/py-allow.json", '{"allowPaths":["tools"]}');
+  assert.equal(put("tools/a.py").deny, false);
+  assert.ok(put("src/tools/a.py").deny);
+});
+test("V2-06 scoped inspection and tests allow no policy mutation", t => {
+  const { shell } = policy(t);
+  for (const cmd of ["dotskills doctor --json", "node scripts/cli.mjs --help", "node --test"]) {
+    assert.equal(shell("DOTSKILLS_HOME=tmp " + cmd), false);
+  }
+  for (const cmd of ["rm home/.dotskills/config.json", "echo x > home/.dotskills/py-allow.json", "node --test ; rm home/.dotskills/config.json"]) {
+    assert.ok(shell("DOTSKILLS_HOME=tmp " + cmd));
+  }
+});
+test("V2-06 Rust default explains exceptions in English and Korean", t => {
+  const { put } = policy(t);
+  assert.match(put("src/a.py", "en").reason, /Rust.*Python.*Guardrails.*allowPaths/);
+  assert.match(put("src/a.py", "ko").reason, /[가-힣].*Guardrails.*allowPaths/);
+});
+
+test("relative exceptions follow the repository across nested workspaces and outside cwd", t => {
+  for (const cargo of [true, false]) {
+    const box = sandbox(t, ["repo/.git/", "repo/apps/app/", ...cargo ? ["repo/Cargo.toml", "repo/apps/app/Cargo.toml"] : []],
+      { mode: cargo ? "auto" : "always", allowPaths: ["apps/app"] });
+    assert.equal(box.write("a.py", "repo/apps/app"), false);
+    assert.equal(box.write(box.at("repo/apps/app/a.py")), false);
+  }
+});
+
+test("nested cwd cannot rebase an exception", t => {
+  const box = sandbox(t, ["Cargo.toml", "src/"], { allowPaths: ["tools"] });
+  assert.ok(box.shell("touch tools/a.py", "src"));
+});
+
+test("hybrid Rust package declarations cannot be widened by edits", t => {
+  const box = sandbox(t, ["Cargo.toml", "pyproject.toml"]);
+  const content = '[tool.maturin]\npython-source = "src"';
+  assert.ok(box.check({ cwd: box.at(), tool_name: "Write", tool_input: { file_path: "pyproject.toml", content } }).deny);
+  assert.ok(box.shell("echo 'python-source = src' >> pyproject.toml"));
+  fs.writeFileSync(box.at("pyproject.toml"), content);
+  assert.ok(box.shell("cp replacement pyproject.toml"));
+});
+
+test("in-place sed and perl edits cannot change hybrid package roots", t => {
+  const { shell, seed, put } = policy(t);
+  seed("pyproject.toml", '[tool.maturin]\npython-source = "py"\n');
+  assert.ok(put("src/a.py").deny);
+  for (const cmd of ["sed -i", "sed -i.bak -e", "sed --in-place", "perl -pi -e", "perl -i.bak -pe"]) {
+    const edit = cmd + " 's/py/src/' other.txt 'pyproject.toml'";
+    assert.deepEqual([...shellTargets(edit)], [{ file: "other.txt" }, { file: "pyproject.toml" }]);
+    assert.ok(shell(edit), cmd);
+  }
+  for (const cmd of ["sed 's/py/src/' pyproject.toml", "perl -pe 's/py/src/' pyproject.toml",
+    "sed -i -e 's/py/src/' other.txt", "perl -pi -e 's/py/src/' other.txt"]) assert.equal(shell(cmd), false, cmd);
+});
+
+test("policy checks normalize quoted options, prefixes and wrappers", t => {
+  const { shell } = policy(t);
+  const file = "home/.dotskills/config.json";
+  for (const cmd of ['DOTSKILLS_HOME=x node --test "--test-reporter-destination=' + file + '" --test-reporter=tap',
+    'DOTSKILLS_HOME="a cat "q rm ' + file, "FOO=1 rm " + file, "sudo rm " + file,
+    "DOTSKILLS_HOME=x NODE_OPTIONS=--import=./e.mjs node --test", "DOTSKILLS_HOME=x node --test -r ./e.cjs"]) assert.ok(shell(cmd), cmd);
+});
+
+test("scoped read-only inspection accepts safe shell forms", t => {
+  const { shell } = policy(t);
+  for (const cmd of ["git status", "rg foo", "node --test 2>&1", "dotskills install --dry-run", "node scripts/cli.mjs install --dry-run"])
+    assert.equal(shell("DOTSKILLS_HOME=/tmp/x " + cmd), false, cmd);
+  assert.equal(shell("DOTSKILLS_HOME=$PWD/t node --test"), false);
 });

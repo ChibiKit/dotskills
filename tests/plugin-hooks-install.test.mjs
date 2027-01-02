@@ -11,30 +11,29 @@ import { ROOT, commandsOf, json, only, overlay, sandbox, write } from "./support
 /** OpenCode 서버를 흉내 낸다. 플러그인은 설치된 index.js 를 그대로 불러온다. */
 async function openCode(folder, directory, { sessions = {} } = {}) {
   const { default: plugin } = await import(`${pathToFileURL(path.join(folder, "index.js")).href}?${Math.random()}`);
-  const hooks = {}, prompts = [], messages = [];
-  let push, ended = false;
-  const queue = [];
-  const target = { hook: async (name, handle) => { hooks[name] = handle; return { dispose: async () => { delete hooks[name]; } }; } };
-  const ctx = {
-    location: { directory },
-    tool: target,
-    session: { ...target, get: async ({ sessionID }) => ({ id: sessionID, location: { directory }, ...sessions[sessionID] }), context: async () => messages, prompt: async (input) => { prompts.push(input.text); } },
-    event: { subscribe: async () => ({ async *[Symbol.asyncIterator]() { while (!ended) { if (queue.length) yield queue.shift(); else await new Promise((resolve) => { push = resolve; }); } } }) },
+  const prompts = [], messages = [];
+  const session = {
+    get: async ({ path: { id } }) => ({ data: { id, directory, ...sessions[id] } }),
+    messages: async () => ({ data: messages }),
+    promptAsync: async ({ body }) => { prompts.push(body.parts[0].text); },
   };
-  const dispose = await plugin.setup(ctx);
+  const hooks = await plugin({ directory, client: { session } });
   return {
     hooks, prompts,
-    say: async (text, sessionID = "s1") => { const event = { sessionID, prompt: { text } }; await hooks.prompt(event); return event.prompt.text; },
+    say: async (text, sessionID = "s1") => {
+      const parts = [{ type: "text", text }];
+      await hooks["chat.message"]({ sessionID }, { parts });
+      return parts[0].text;
+    },
     /** 답 하나를 끝내고, 이어서 시킨 글이 늘었는지 기다려 돌려준다. */
     answer: async (id, text, wait) => {
-      messages.push({ type: "assistant", id, content: [{ type: "text", text }] });
+      messages.push({ info: { role: "assistant", id }, parts: [{ type: "text", text }] });
       const before = prompts.length;
-      queue.push({ type: "session.idle", data: { sessionID: "s1" } });
-      push?.();
+      await hooks.event({ event: { type: "session.idle", properties: { sessionID: "s1" } } });
       for (let i = 0; i < 100 && prompts.length === before && (wait || i < 20); i++) await new Promise((resolve) => { setTimeout(resolve, 100); });
       return prompts.slice(before);
     },
-    close: async () => { ended = true; push?.(); await dispose(); },
+    close: async () => { await hooks.dispose?.(); },
   };
 }
 
@@ -106,17 +105,18 @@ test("OpenCode: 프롬프트·도구·압축·종료에서 결정 훅이 돈다"
     const asked = "앞으로 배포서버 하나로 하자", sent = await host.say(asked);
     assert.ok(sent.startsWith(`${asked}\n\n[dotskills 훅 — 사용자가 쓴 글이 아님]\n`) && sent.includes("알파"), sent);
     assert.equal(await host.say("[dotskills 훅 — 사용자가 쓴 글이 아님]\n기록하십시오"), "[dotskills 훅 — 사용자가 쓴 글이 아님]\n기록하십시오");
-    await assert.rejects(() => host.hooks["execute.before"]({ sessionID: "s1", tool: "edit", input: { filePath: "a" } }), /알파/);
-    await host.hooks["execute.before"]({ sessionID: "s1", tool: "edit", input: { filePath: "a" } });
-    await host.hooks["execute.before"]({ sessionID: "child", tool: "edit", input: { filePath: "a" } });
+    await assert.rejects(() => host.hooks["tool.execute.before"]({ sessionID: "s1", tool: "edit" }, { args: { filePath: "a" } }), /알파/);
+    await host.hooks["tool.execute.before"]({ sessionID: "s1", tool: "edit" }, { args: { filePath: "a" } });
+    await host.hooks["tool.execute.before"]({ sessionID: "child", tool: "edit" }, { args: { filePath: "a" } });
 
-    const compacting = { sessionID: "s1", system: [{ type: "text", text: "기본" }] }, after = { sessionID: "s1", system: "기본" }, other = { sessionID: "s2", system: "기본" };
-    await host.hooks.compaction(compacting);
-    assert.match(compacting.system[1].text, /알파/);
-    await host.hooks.context(after);
-    await host.hooks.context(other);
-    assert.match(after.system, /^기본\n\n[\s\S]*알파/);
-    assert.equal(other.system, "기본");
+    const compacting = { context: ["기본"] }, system = ["기본"], other = ["기본"];
+    await host.hooks["experimental.session.compacting"]({ sessionID: "s1" }, compacting);
+    assert.match(compacting.context[1], /알파/);
+    const context = host.hooks["experimental.chat.system.transform"];
+    await context({ sessionID: "s1" }, { system });
+    await context({ sessionID: "s2" }, { system: other });
+    assert.match(system.join("\n\n"), /^기본\n\n[\s\S]*알파/);
+    assert.deepEqual(other, ["기본"]);
     assert.match(await host.say("배포서버 다시 알려줘"), /알파/, "압축 뒤에는 관련 결정이 다시 붙는다");
 
     await host.say(asked);
@@ -162,7 +162,7 @@ test("로컬 플러그인: korean-reply 오버레이가 네 호스트에서 돌�
   answered("끝났습니다.");
   assert.deepEqual(shell(only(agy, "Stop", "hook-bridge.mjs"), { cwd: work, transcriptPath: transcript }), {});
 
-  const folder = at(".config", "opencode", "plugins", "dotskills-korean-reply"), listed = json(files.openCode).plugins;
+  const folder = at(".config", "opencode", "plugins", "dotskills-korean-reply"), listed = json(files.openCode).plugin;
   assert.ok(listed.includes(pathToFileURL(folder).href) && listed.includes(pathToFileURL(mine).href) && !listed.includes(pathToFileURL(old).href), listed.join("\n"));
   const host = await openCode(folder, work);
   try {
@@ -176,7 +176,7 @@ test("로컬 플러그인: korean-reply 오버레이가 네 호스트에서 돌�
   assert.ok(fs.existsSync(path.join(source, "SKILL.md")), "원본은 사용자의 것이다");
   for (const skill of [[".claude"], [".codex"], [".gemini", "config"], [".config", "opencode"]]) assert.equal(fs.existsSync(at(...skill, "skills", "korean-reply")), false, skill.join("/"));
   assert.ok(!["codex", "agy"].some((name) => fs.readFileSync(files[name], "utf8").includes("korean-reply")));
-  assert.deepEqual(json(files.openCode).plugins.filter((item) => item.includes("korean-reply")), [pathToFileURL(mine).href]);
+  assert.deepEqual(json(files.openCode).plugin.filter((item) => item.includes("korean-reply")), [pathToFileURL(mine).href]);
 }));
 
 test("로컬 플러그인을 읽지 못하면 이미 놓은 사본을 지우지 않고, 공개판에서 빠진 옛 설치본은 남겨 두고 알린다", () => sandbox(async ({ dot, files, at, cli, tryCli, useLocal }) => {
@@ -239,24 +239,29 @@ test("README 의 답변 언어 본보기를 그대로 따라 하면 규칙이 �
 test("OpenCode 설치본에서 파일 편집 정책이 동작하고 끄면 등록을 지운다", () => sandbox(async ({ at, work, cli, files }) => {
   cli("install", "--host", "opencode");
   const folder = at(".config", "opencode", "plugins", "dotskills-verify-harness");
-  assert.match(JSON.stringify(json(files.openCode).plugins), /dotskills-verify-harness/);
+  assert.match(JSON.stringify(json(files.openCode).plugin), /dotskills-verify-harness/);
+  const locale = process.env.DOTSKILLS_LOCALE;
+  process.env.DOTSKILLS_LOCALE = "ko";
   const host = await openCode(folder, work);
   try {
-    const edit = newString => host.hooks["execute.before"]({
-      sessionID: "s1", tool: "edit", input: { filePath: "sample.js", newString },
+    const edit = newString => host.hooks["tool.execute.before"]({
+      sessionID: "s1", tool: "edit" }, { args: { filePath: "sample.js", newString },
     });
     await assert.rejects(() => edit('key = "sk-' + "fake".repeat(7) + '"'), /하드코딩/);
     await edit("const key = process.env.KEY");
-    const marker = () => host.hooks["execute.before"]({
-      sessionID: "s1", tool: "write", input: { filePath: "requirements.txt", content: "" },
+    const marker = () => host.hooks["tool.execute.before"]({
+      sessionID: "s1", tool: "write" }, { args: { filePath: "requirements.txt", content: "" },
     });
     await marker(); // Rust 프로젝트가 아니면 막지 않는다
     write(path.join(work, "Cargo.toml"), "");
     await assert.rejects(marker, /마커.*사용자.*py-allow\.json/);
     write(path.join(work, "requirements.txt"), "");
     await marker();
-  } finally { await host.close(); }
+  } finally {
+    if (locale === undefined) delete process.env.DOTSKILLS_LOCALE; else process.env.DOTSKILLS_LOCALE = locale;
+    await host.close();
+  }
   cli("disable", "verify-harness");
-  assert.doesNotMatch(JSON.stringify(json(files.openCode).plugins), /dotskills-verify-harness/);
+  assert.doesNotMatch(JSON.stringify(json(files.openCode).plugin), /dotskills-verify-harness/);
   assert.equal(fs.existsSync(folder), false);
 }));

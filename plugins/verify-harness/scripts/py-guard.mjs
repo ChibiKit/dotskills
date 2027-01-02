@@ -15,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { withoutQuotedText, writesGuardrails } from "./guardrails-command.mjs";
-import { changesPolicyEnv, isPolicyTarget, nativePath, patchTargets, resolveTarget, shellTargets } from "./policy-targets.mjs";
+import { shellWords, changesPolicyEnv, isPolicyTarget, nativePath, patchTargets, resolveTarget, shellTargets } from "./policy-targets.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(HERE, "..");
@@ -87,12 +87,43 @@ const PYTHON_MARKERS = ["pyproject.toml", "requirements.txt", "setup.py", "setup
  *  - Cargo.toml 을 먼저 만나면 "rust", Python 마커를 먼저 만나면 "python", 아무것도 없으면 "unknown".
  * 같은 디렉토리에 Cargo.toml 과 Python 마커가 함께 있으면 Rust 로 본다(차단 유지, 안전측).
  */
+// Grant only explicit relative package roots. Unknown TOML shapes retain the Rust default.
+function pythonPackage(root, from) {
+  const relative = normalizePath(path.relative(root, from));
+  if (!relative) return false;
+  const roots = ["python", "tests"];
+  let table = "";
+  try {
+    for (const line of fs.readFileSync(path.join(root, "pyproject.toml"), "utf8").split(/\r?\n/)) {
+      const header = /^\s*\[([^\]]+)\]/.exec(line);
+      if (header) table = header[1];
+      const field = /^\s*([\w-]+)\s*=\s*(.*)/.exec(line);
+      if (!field) continue;
+      const key = table + "." + field[1];
+      const value = field[2].split("#")[0];
+      if (key === "tool.maturin.python-source") {
+        const dir = /^["']([^"']+)["']\s*$/.exec(value)?.[1];
+        if (dir) roots.push(dir);
+      } else if (["tool.setuptools.packages.find.where", "tool.maturin.python-packages", "tool.setuptools.packages"].includes(key)) {
+        for (const match of value.matchAll(/["']([^"']+)["']/g)) roots.push(match[1]);
+      } else if (key === "tool.setuptools.package-dir") {
+        for (const match of value.matchAll(/=\s*["']([^"']+)["']/g)) roots.push(match[1]);
+      }
+    }
+  } catch { return false; }
+  return roots.some(dir => {
+    const name = normalizePath(path.normalize(dir));
+    return !path.isAbsolute(dir) && name && !name.split("/").includes("..") &&
+      (relative === name || relative.startsWith(name + "/"));
+  });
+}
+
 export function detectProjectKind(from) {
   let dir = path.resolve(from || process.cwd());
   for (;;) {
     let names;
     try { names = new Set(fs.readdirSync(dir)); } catch { names = new Set(); }
-    if (names.has("Cargo.toml")) return "rust";
+    if (names.has("Cargo.toml")) return names.has("pyproject.toml") && pythonPackage(dir, path.resolve(from || process.cwd())) ? "python" : "rust";
     if (PYTHON_MARKERS.some(m => names.has(m))) return "python";
     const parent = path.dirname(dir);
     if (parent === dir) return "unknown";
@@ -122,11 +153,16 @@ function normalizePath(p) {
   return (process.platform === "win32" ? p.toLowerCase() : p).replaceAll("\\", "/").replace(/\/+$/, "");
 }
 
-/**
- * allowPaths 아래에 있는지. 상대 경로 예외는 작업 폴더와 대상의 모든 상위 폴더를 기준으로 푼다.
- * 그래서 저장소 밖에서 부르거나 `apps/example-app` 안에서 불러도 같은 예외가 맞는다.
- * `.` 과 `..` 로 시작하는 예외는 모든 파일에 맞게 되므로 작업 폴더 기준으로만 푼다.
- */
+// Relative entries belong to the target repository, even when invoked from outside it.
+function projectRoot(target, fallback) {
+  let workspace;
+  for (let dir = target; ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, ".git"))) return dir;
+    if (fs.existsSync(path.join(dir, "Cargo.toml"))) workspace = dir;
+    if (dir === path.dirname(dir)) return workspace ?? fallback;
+  }
+}
+
 function isPathAllowed(candidate, allowPaths, cwd = process.cwd()) {
   if (!candidate || !allowPaths.length) return false;
   const cleaned = String(candidate).trim().replace(/^["']|["']$/g, "");
@@ -135,26 +171,20 @@ function isPathAllowed(candidate, allowPaths, cwd = process.cwd()) {
   const target = normalizePath(path.resolve(base, nativePath(cleaned)));
   return allowPaths.some(entry => {
     const expanded = nativePath(entry.replaceAll("\\", "/")).replace(/^~(?=\/|$)/, () => os.homedir());
-    const root = normalizePath(path.resolve(base, expanded));
-    if (target === root || target.startsWith(root + "/")) return true;
-    if (path.isAbsolute(expanded)) return false;
-    const relative = normalizePath(path.normalize(expanded));
-    if (!relative || /^\.{1,2}(?:\/|$)/.test(relative)) return false;
-    return (target + "/").includes("/" + relative + "/");
+    const anchor = path.isAbsolute(expanded) || /^\.{1,2}(?:\/|$)/.test(expanded) ? base : projectRoot(target, base);
+    const root = normalizePath(path.resolve(anchor, expanded));
+    return target === root || target.startsWith(root + "/");
   });
 }
 
-export function buildPyBanReason(target, kind = "py-ban") {
-  if (kind === "python-exec" || kind === "batch-python-exec") {
-    return (
-      `error[py-exec-ban]: '${target}' — Python 실행이 차단되었습니다(allowPaths 예외 목록만 허용). ` +
-      `Rust화가 불필요한 경우가 아닌 한 모든 작업과 외부 툴은 Rust로 구현해야 하며, Python 실행 예외가 필요하면 사용자에게 직접 요청·승인받으십시오.`
-    );
-  }
-  return (
-    `error[py-ban]: '${target}' — Rust화가 불필요한 경우가 아닌 한 모든 작업과 외부 툴(가급적 Rust 이식)은 Rust로 구현해야 합니다. ` +
-    `마커·설정·예외 파일을 변경해 우회하지 마십시오. 사용자에게 py-allow.json 예외 승인을 요청하십시오.`
-  );
+const korean = locale => /^ko(?:[-_.]|$)/i.test(locale || process.env.DOTSKILLS_LOCALE || process.env.DOTSKILLS_LANG || process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || "en");
+
+export function buildPyBanReason(target, kind = "py-ban", locale) {
+  const code = ["python-exec", "batch-python-exec"].includes(kind) ? "py-exec-ban" : "py-ban";
+  const reason = korean(locale)
+    ? "Rust 프로젝트에서 성능 저하를 막기 위해 Python 사용을 제한합니다. 예외가 필요하면 사용자에게 Hub → Guardrails → allowPaths에 해당 경로를 추가해 달라고 요청하세요."
+    : "Rust projects restrict Python to avoid performance regressions. For an exception, ask the user to add the exact path in Hub → Guardrails → allowPaths (py-allow.json).";
+  return "error[" + code + "]: " + target + " — " + reason;
 }
 
 /**
@@ -192,7 +222,7 @@ function inlinePython(cmd) {
     for (;;) {
       rest = rest.replace(/^\s+/, "");
       if (/^(?:-c(?=\s|$)|-(?=\s|$|[);<&|])|(?:-\s*)?<<)/.test(rest)) {
-        return { kind: "inline-python", target: "인라인 Python 실행" };
+        return { kind: "inline-python", target: "Python -c / stdin" };
       }
       const opt = /^(?:-[XW]\s+\S+|-(?:3(?:\.\d+)?|[a-zA-Z]))(?=\s|$)/.exec(rest);
       if (!opt || /^-(?:m|V)$/.test(optionValue(opt[0]))) break;
@@ -269,7 +299,7 @@ export function detectPythonExecution(command, { cwd = process.cwd(), allowPaths
     if (!blocks(parsed.arg ? path.dirname(path.resolve(cwd || process.cwd(), nativePath(parsed.arg))) : cwd)) continue;
 
     if (parsed.inline) {
-      return { kind: "python-exec", target: `${interpToken} (인라인 코드)` };
+      return { kind: "python-exec", target: `${interpToken} (-c / stdin)` };
     }
     if (parsed.moduleName !== null) {
       if (isModuleAllowed(parsed.moduleName, interpToken, { cwd, allowPaths, allowModules })) {
@@ -367,8 +397,9 @@ export function checkPythonPolicy(payload, opts = {}) {
   // py-allow.json 과 설치된 훅의 보호는 mode 와 무관하게 유지한다.
   const dotHome = path.dirname(cfg.configPath);
   function protectedReason(label) {
+    if (!korean(opts.locale)) return { deny: true, reason: "error[py-allow-protected]: Guard policy, project markers and installed hooks are protected. Ask the user to manage exceptions in Hub → Guardrails → allowPaths (py-allow.json)." };
     return { deny: true, reason: "error[py-allow-protected]: " + label +
-      " — 마커 생성이나 설정·예외 파일 변경을 통한 우회는 금지합니다. 사용자에게 py-allow.json 예외 승인을 요청하십시오." };
+      " — 마커 생성이나 설정·예외 파일 변경을 통한 우회는 금지합니다. 사용자에게 Hub → Guardrails → allowPaths에서 py-allow.json 예외 승인을 요청하십시오." };
   }
   function checkTargets(targets, cwd = sessionCwd) {
     for (const { file, remove } of targets) {
@@ -382,7 +413,14 @@ export function checkPythonPolicy(payload, opts = {}) {
       if (!shouldEnforcePyGuard(path.dirname(target), cfg)) continue;
       if (remove) return protectedReason("Cargo.toml 삭제·이동 금지");
       if (isPathAllowed(target, cfg.allowPaths, cwd)) continue;
-      if (!isMarker) return { deny: true, reason: buildPyBanReason(file) };
+      if (!isMarker) return { deny: true, reason: buildPyBanReason(file, "py-ban", opts.locale) };
+      if (name === "pyproject.toml" && fs.existsSync(path.join(path.dirname(target), "Cargo.toml"))) {
+        // The same declarations that grant package roots must be user controlled.
+        const grants = /python-source|python-packages|package-dir|packages|where|tool\.(?:maturin|setuptools)/i;
+        if (grants.test(JSON.stringify(input)) || (fs.existsSync(target) && grants.test(fs.readFileSync(target, "utf8")))) {
+          return protectedReason("Rust 프로젝트의 Python 패키지 경로 보호");
+        }
+      }
       if (!fs.existsSync(target)) return protectedReason("Python 마커 파일 신규 생성 금지");
     }
   }
@@ -390,20 +428,21 @@ export function checkPythonPolicy(payload, opts = {}) {
   // 1) 셸 도구 검사
   if (["bash", "powershell", "shell", "shell_command", "exec_command", "run_command"].includes(toolLower)) {
     const cmd = String(input.command ?? input.cmd ?? input.CommandLine ?? "");
-    if (changesPolicyEnv(cmd)) return protectedReason("훅 환경변수 변경 금지");
+    const words = shellWords(cmd);
+    if (changesPolicyEnv(cmd, words)) return protectedReason("훅 환경변수 변경 금지");
     if (writesGuardrails(input.command ?? input.cmd ?? input.CommandLine, toolLower)) return protectedReason("허브를 통한 py-allow.json 변경 금지");
     const cwd = shellCwd(cmd, toolCwd(payload), dotHome);
-    const blocked = checkTargets(shellTargets(cmd, cwd), cwd);
+    const blocked = checkTargets(shellTargets(words, cwd), cwd);
     if (blocked) return blocked;
     const texts = withoutQuotedText(cmd, toolLower);
     const hit = firstHit(texts, inlinePython);
     if (hit && shouldEnforcePyGuard(cwd, cfg) && !isPathAllowed(cwd, cfg.allowPaths, sessionCwd)) {
-      return { deny: true, reason: buildPyBanReason(hit.target, hit.kind) };
+      return { deny: true, reason: buildPyBanReason(hit.target, hit.kind, opts.locale) };
     }
     if (cfg.blockPythonExec) {
       const execHit = firstHit(texts, text => detectPythonExecution(text, { cwd, allowPaths: cfg.allowPaths, allowModules: cfg.allowModules, blocks: dir => shouldBlockExec(dir, cfg) }));
       if (execHit) {
-        return { deny: true, reason: buildPyBanReason(execHit.target, execHit.kind) };
+        return { deny: true, reason: buildPyBanReason(execHit.target, execHit.kind, opts.locale) };
       }
     }
     return { deny: false };

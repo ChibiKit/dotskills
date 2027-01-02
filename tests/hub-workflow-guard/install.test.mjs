@@ -87,7 +87,7 @@ test("doctor 는 빠진 등록·겹친 등록·좁은 matcher·없는 파일·�
   assert.match(check("grok", grokFile, ({ hooks }) => { hub(hooks.PreToolUse, "verify-harness")[0].matcher = "Edit|Write|Bash|run_terminal_command|search_replace|Task|Agent"; }), /^warn matcher 에 빠진 도구: spawn_subagent/);
   assert.match(check("antigravity", files.agy, (value) => { value[AGY].PreToolUse[0].hooks[0].command = 'node "/없는/on-hub-pretool.mjs"'; }), /^warn 훅이 부르는 파일이 없습니다/);
   assert.match(check("claude", files.settings, (value) => { value.hooks.Stop.push({ hooks: [{ type: "command", command: 'node "/x/on-hub-stop.mjs"' }] }); }), /^warn Stop 등록이 2개/);
-  assert.match(check("opencode", files.openCode, (value) => { value.plugins = []; }), /^warn PreToolUse 등록이 없습니다/);
+  assert.match(check("opencode", files.openCode, (value) => { value.plugin = []; }), /^warn PreToolUse 등록이 없습니다/);
   assert.match(check("grok", grokFile, "{"), /^fail /);
   const policy = path.join(dot, "py-allow.json");
   assert.match(check("policy", policy, '{"hubWorkflowGuard":{"gates":{"spec":false}}}'), /^ok 켜짐\. 끈 게이트: spec/);

@@ -12,8 +12,45 @@ const assignment = new RegExp(
   "(?:^|[\\s;&|])(?:\\$env:)?(?:" + variables.join("|") + ")\\s*=|" +
   "(?:^|[\\s;&|])(?:(?:unset|setx)\\s+|(?:Set|Remove)-Item\\s+Env:)['\"]?(?:" + variables.join("|") + ")\\b", "i");
 
-export function changesPolicyEnv(command) {
-  return assignment.test(command);
+// Keep adjacent quoted and unquoted fragments in a single shell word.
+export function shellWords(command) {
+  return command.match(/2>&1|>>?|[;&|\r\n]|(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"';&|>])+|["']/g) ?? [];
+}
+
+const unquote = word => word.replace(/["']/g, "");
+const binding = /^[A-Za-z_]\w*=/;
+
+function invocation(tokens) {
+  const args = tokens.map(unquote);
+  const bindings = [];
+  let wrapped = false;
+  while (args.length) {
+    if (binding.test(args[0])) bindings.push(args.shift());
+    else if (/^(?:env|sudo|command|exec)$/i.test(args[0])) {
+      if (args.shift() !== "env") wrapped = true;
+      while (args[0]?.startsWith("-")) args.shift();
+    } else break;
+  }
+  return { bindings, wrapped, args };
+}
+
+export function changesPolicyEnv(command, words = shellWords(command)) {
+  const { bindings, wrapped, args } = invocation(words);
+  const known = item => variables.includes(item.split("=")[0].toUpperCase());
+  if (!assignment.test(command) && !bindings.some(known)) return false;
+  if (wrapped || !bindings.length || !bindings.every(known)) return true;
+  if (words.some(word => word !== "2>&1" && /[;&|\r\n<>()]|\x60|\$(?!PWD(?:\/|$))/.test(word))) return true;
+  if (args.at(-1) === "2>&1") args.pop();
+  if (args.some(arg => /^(?:--(?:fix|apply|write|restore|install|update|test-reporter-destination|import|require|eval|loader|experimental-loader|pre|output)|-[re])(?:=|$)/i.test(arg))) return true;
+  const cmd = args.shift()?.toLowerCase();
+  if (cmd === "node" && args[0] === "--test") return args.some(arg => /^-/.test(arg) && !/^--test(?:$|-(?:name-pattern|only|concurrency|timeout|reporter)(?:=|$))/.test(arg));
+  if (cmd === "dotskills" || (cmd === "node" && /(?:^|[\\/])cli\.mjs$/i.test(args[0]))) {
+    if (cmd === "node") args.shift();
+    return !/^(?:--help|--version|help|version|status|doctor|list)$/i.test(args[0]) &&
+      !(args[0] === "install" && args.includes("--dry-run"));
+  }
+  if (cmd === "git") return args[0] !== "status";
+  return !/^(?:cat|type|get-content|ls|dir|pwd|printenv|rg)$/i.test(cmd);
 }
 
 /** Git Bash 가 쓰는 `/c/repo` 를 `C:/repo` 로 바꾼다. 그대로 풀면 `C:\c\repo` 가 되어 보호와 프로젝트 판정을 모두 비켜 간다. */
@@ -65,26 +102,47 @@ export function* patchTargets(value) {
   }
 }
 
+// Both editors take the program as their first operand unless an option supplies it.
+function inPlaceFiles(cmd, args) {
+  const sed = cmd === "sed";
+  const inplace = sed ? /^(?:--in-place(?:=|$)|-[Enrzsu]*i)/ : /^-[apnwl]*i/;
+  const program = sed ? /^(?:-[Enrzsu]*[ef]|--(?:expression|file)(?:=|$))/ : /^-[apnwli]*[eE]/;
+  let editing = false, scripted = false;
+  const operands = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--") { operands.push(...args.slice(i + 1)); break; }
+    if (inplace.test(arg)) editing = true;
+    if (program.test(arg)) {
+      scripted = true;
+      if (/^(?:--expression|--file|-[a-zA-Z]*[efE])$/.test(arg)) i++;
+    } else if (arg && !arg.startsWith("-")) operands.push(arg);
+  }
+  return editing ? operands.slice(scripted ? 0 : 1) : [];
+}
+
 // shortcut: 정적 경로만 판정한다. 동적 셸 표현식까지 강제하려면 OS 권한으로 격리한다.
 export function* shellTargets(command, cwd) {
-  const words = command.match(/"[^"\r\n]*"|'[^'\r\n]*'|>>?|[;&|\r\n]|[^\s"';&|>]+/g) ?? [];
+  const words = Array.isArray(command) ? command : shellWords(command);
   let args = [];
   for (const word of [...words, ";"]) {
     if (!/^[;&|\r\n]$/.test(word)) { args.push(word); continue; }
     const tokens = args;
     args = [];
-    const unquote = s => s.replace(/^(['"])(.*)\1$/, "$2");
-    const positional = [];
+    const raw = [];
     for (let i = 0; i < tokens.length; i++) {
       if (/^>>?$/.test(tokens[i]) && tokens[i + 1]) yield { file: unquote(tokens[++i]) };
-      else positional.push(unquote(tokens[i]));
+      else raw.push(tokens[i]);
     }
+    const { args: positional } = invocation(raw);
     let cmd = positional.shift()?.toLowerCase();
     if (cmd === "git") cmd = positional.shift()?.toLowerCase();
     if (!cmd) continue;
     const files = positional.filter(s => s && !s.startsWith("-"));
     if (!files.length) continue;
-    if (/^(rm|del|erase|remove-item|unlink)$/.test(cmd)) {
+    if (cmd === "sed" || cmd === "perl") {
+      for (const file of inPlaceFiles(cmd, positional)) yield { file };
+    } else if (/^(rm|del|erase|remove-item|unlink)$/.test(cmd)) {
       for (const file of files) yield { file, remove: true };
     } else if (/^(mv|move|move-item|ren|rename|rename-item|cp|copy|copy-item)$/.test(cmd)) {
       const dest = files.pop();

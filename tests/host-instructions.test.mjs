@@ -9,7 +9,10 @@ import { BLOCKS, instructionSources, joinSegments, parseInstructionSegments, ren
 import { inspectInstructions } from "../scripts/lib/instruction-findings.mjs";
 import { applyPlan, buildPlan, restorePlan } from "../scripts/lib/instruction-plan.mjs";
 import { columns, maskHome } from "../scripts/lib/instruction-report.mjs";
-import { upsertCommonBlocks, upsertPrinciplesBlock } from "../scripts/lib/master-prompt-install.mjs";
+import os from "node:os";
+import { hostlessEnv } from "../scripts/lib/hostless-env.mjs";
+import { fakeEngineEnv } from "./support/fake-engine.mjs";
+import { globalInstructionFiles, installMasterPrompt, upsertCommonBlocks, upsertPrinciplesBlock } from "../scripts/lib/master-prompt-install.mjs";
 import { disablePlugins } from "../scripts/lib/ownership.mjs";
 import { ROOT, sandbox, write } from "./support/hook-sandbox.mjs";
 
@@ -373,3 +376,259 @@ test("기본 계획은 dotskills 블록만 담고, 사용자가 쓴 절은 --onl
   const mixed = buildPlan(inspectInstructions({ home, env }));
   assert.deepEqual([mixed.only.length, mixed.files[0].after], [1, installed("codex", user)]);
 }));
+
+function hostSandbox(t) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ds-host-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const at = p => path.join(home, p);
+  const env = { ...hostlessEnv(), ...fakeEngineEnv(), HOME: home, USERPROFILE: home,
+    DOTSKILLS_CODEX_BIN: at("none"), DOTSKILLS_PROTECT_SCAN_ROOTS: home };
+  const cli = (...args) => spawnSync(process.execPath, [CLI, ...args],
+    { env, cwd: home, encoding: "utf8", windowsHide: true });
+  const run = (...args) => {
+    const r = cli(...args);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  };
+  const files = Object.fromEntries(globalInstructionFiles({ home, env }));
+  const install = (...hosts) => installMasterPrompt({ root: ROOT, home, env, hosts });
+  const write = (file, text = "") => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+  return { home, env, at, cli, run, files, install, write };
+}
+const read = file => fs.readFileSync(file, "utf8");
+
+test("V2-01 OpenCode loads all four server functions and uninstall restores user config", async t => {
+  const { at, run, write } = hostSandbox(t);
+  const file = at(".config/opencode/opencode.json");
+  write(file, '{"plugin":["existing"]}');
+  run("install", "--host", "opencode");
+  const cfg = JSON.parse(read(file));
+  assert.equal("plugins" in cfg, false);
+  assert.equal(cfg.plugin.length, 5);
+  for (const url of cfg.plugin.slice(1)) {
+    const { default: plugin } = await import(url.endsWith(".js") ? url : url + "/index.js");
+    assert.equal(typeof plugin, "function");
+    const hooks = await plugin({ directory: path.dirname(file) });
+    assert.equal(typeof hooks["tool.execute.after"], "function");
+  }
+  run("uninstall");
+  assert.deepEqual(JSON.parse(read(file)), { plugin: ["existing"] });
+});
+
+test("V2-02 shared instruction symlinks survive install and repeated uninstall", t => {
+  const { at, run, files, write } = hostSandbox(t);
+  const target = at("dotfiles/rules.md"), user = "\uFEFF# User\r\nkeep me\r\n";
+  write(target, user);
+  for (const file of [files.claude, files.codex]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    try { fs.symlinkSync(target, file, "file"); }
+    catch (error) {
+      if (error.code === "EPERM" && process.platform === "win32") return t.skip("File symlink privilege required");
+      throw error;
+    }
+  }
+  run("install", "--host", "claude,codex", "--with", "master-prompt");
+  assert.equal(read(target).match(/<!-- BEGIN dotskills-/g)?.length, 4);
+  run("uninstall");
+  run("uninstall");
+  assert.equal(read(target), user);
+  for (const file of [files.claude, files.codex]) assert.ok(fs.lstatSync(file).isSymbolicLink());
+});
+
+for (const host of ["codex", "antigravity", "opencode", "grok"]) test("V2-03 worklog runs on " + host, t => {
+  const { home, env, files, install } = hostSandbox(t);
+  assert.ok(install(host).ok);
+  const text = read(files[host]);
+  assert.doesNotMatch(text, /~\/\.claude\/skills\/project-journal/);
+  const script = /node (~\/\S+worklog\.mjs) recent/.exec(text)[1].replace("~", home);
+  const result = spawnSync(process.execPath, [script, "recent", "--days", "3"], { cwd: home, env, windowsHide: true });
+  assert.equal(result.status, 0, String(result.stderr));
+});
+
+test("V2-04 Grok inherits Claude once and preserves manual instructions on upgrade", t => {
+  const { home, env, files, install, write } = hostSandbox(t);
+  write(files.grok, "manual\n");
+  assert.ok(install("grok").ok);
+  assert.ok(install("claude", "grok").ok);
+  assert.ok(read(files.grok).endsWith("manual\n"));
+  assert.match(read(files.grok), /--agent grok /);
+  const rules = rulesOf(inspectInstructions({ home, env }), "grok");
+  assert.ok(!rules.includes("dup-effective") && !rules.includes("conflict-agent"));
+  assert.ok(!install("claude", "grok").tier1.some(item => item.written));
+  assert.ok(!install("grok").tier1.some(item => item.written));
+  assert.equal(read(files.claude).match(/<!-- BEGIN dotskills-/g).length, 4);
+  disablePlugins({ root: ROOT, home, env, plugins: new Set(["master-prompt"]) });
+  assert.equal(read(files.grok), "manual\n");
+});
+
+test("V2-05 CLI rejects damaged instructions before creating any files", t => {
+  const { files, home, cli, write } = hostSandbox(t);
+  write(files.codex, "<!-- BEGIN dotskills-security -->\n");
+  const list = () => fs.readdirSync(home, { recursive: true });
+  if (process.platform === "win32") fs.mkdirSync(path.join(home, "AppData", "Roaming"), { recursive: true });
+  const before = list();
+  assert.equal(cli("install", "--host", "claude,codex", "--with", "master-prompt").status, 1);
+  assert.deepEqual(list(), before);
+});
+
+test("V2-05 remove only generated empty configs across reinstall", t => {
+  const { run, at, write } = hostSandbox(t);
+  const paths = [".codex/hooks.json", ".gemini/config/hooks.json", ".config/opencode/opencode.json"].map(at);
+  for (const file of paths) fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (const existing of [false, true]) {
+    if (existing) for (const file of paths) write(file, "{}");
+    for (let i = 0; i < 2; i++) run("install", "--host", "codex,antigravity,opencode");
+    assert.ok(paths.slice(0, 2).every(fs.existsSync));
+    const hasOpenCode = fs.existsSync(paths[2]);
+    run("uninstall");
+    assert.deepEqual(paths.map(file => fs.existsSync(file)), paths.map(() => existing));
+    assert.ok(hasOpenCode);
+  }
+});
+
+test("host directory links survive pruning and repeated uninstall", t => {
+  const { at, run, write, files } = hostSandbox(t);
+  write(at("dot/AGENTS.md"), "user\n");
+  fs.symlinkSync(at("dot"), at(".codex"), process.platform === "win32" ? "junction" : "dir");
+  run("install", "--host", "codex", "--with", "master-prompt");
+  assert.match(read(files.codex), /BEGIN dotskills-/);
+  run("uninstall");
+  run("uninstall");
+  assert.ok(fs.lstatSync(at(".codex")).isSymbolicLink());
+  assert.equal(read(files.codex), "user\n");
+});
+
+test("invalid OpenCode config leaves all hosts untouched", t => {
+  const { home, at, write, cli } = hostSandbox(t);
+  if (process.platform === "win32") fs.mkdirSync(at("AppData/Roaming"), { recursive: true });
+  for (const body of ["{bad", '{"plugins":"oops"}', '{"plugin":false}']) {
+    const file = at(".config/opencode/opencode.json");
+    write(file, body);
+    const entries = () => fs.readdirSync(home, { recursive: true });
+    const before = entries();
+    assert.equal(cli("install", "--host", "claude,codex,opencode").status, 1);
+    assert.deepEqual(entries(), before);
+    assert.equal(read(file), body);
+  }
+});
+
+test("external instruction links allow purge unless managed blocks remain", { skip: process.platform === "win32" }, t => {
+  const { at, files, cli, run, write } = hostSandbox(t);
+  const outside = hostSandbox(t).at("rules");
+  write(outside, "manual");
+  fs.mkdirSync(at(".claude"));
+  fs.symlinkSync(outside, files.claude);
+  run("install", "--host", "codex");
+  write(at(".dotskills/data"), "data");
+  run("uninstall", "--purge-data");
+  assert.ok(!fs.existsSync(at(".dotskills/data")));
+  run("install", "--host", "codex");
+  write(outside, installed("claude", "manual"));
+  const result = cli("uninstall");
+  assert.equal(result.status, 1);
+  assert.match(result.stdout + result.stderr, /블록이 남아/);
+  assert.match(read(outside), /BEGIN dotskills-/);
+});
+
+test("custom Grok home supplies the actual journal command", t => {
+  const { at, env, run } = hostSandbox(t);
+  env.GROK_HOME = at("custom-grok");
+  run("install", "--host", "grok", "--with", "master-prompt,project-journal");
+  assert.match(read(at("custom-grok/AGENTS.md")), /custom-grok\/skills\/project-journal\/scripts\/worklog.mjs/);
+  assert.ok(fs.existsSync(at("custom-grok/skills/project-journal/scripts/worklog.mjs")));
+});
+
+test("disabled journal installs neither commands nor skills", t => {
+  for (const config of [false, true]) {
+    const { at, files, run, write } = hostSandbox(t);
+    if (config) write(at(".dotskills/config.json"), '{"version":1,"enabledPlugins":{"project-journal":false}}');
+    run("install", "--host", "claude,codex,grok", "--with", "master-prompt", ...(config ? [] : ["--without", "project-journal"]));
+    assert.doesNotMatch(read(files.grok), /worklog\.|--agent grok/);
+    assert.doesNotMatch(read(files.codex), /worklog.mjs/);
+    assert.ok(!fs.existsSync(at(".codex/skills/project-journal")));
+    run("uninstall");
+    assert.equal(fs.existsSync(files.grok), false);
+  }
+});
+
+test("Claude reconciles managed Grok and doctor detects lost inheritance", t => {
+  const { home, env, files, install } = hostSandbox(t);
+  assert.ok(install("grok").ok && install("claude").ok);
+  assert.doesNotMatch(read(files.grok), /BEGIN dotskills-master/);
+  fs.unlinkSync(files.claude);
+  assert.ok(rulesOf(inspectInstructions({ home, env }), "grok").includes("missing-inheritance"));
+  assert.ok(install("grok").ok);
+  assert.match(read(files.grok), /BEGIN dotskills-master/);
+});
+
+test("read-only instruction parent rejects every host before writes", { skip: process.platform === "win32" || process.getuid() === 0 }, t => {
+  const { home, at, cli } = hostSandbox(t);
+  fs.mkdirSync(at(".gemini/config"), { recursive: true });
+  fs.chmodSync(at(".gemini"), 0o555);
+  try {
+    const entries = () => fs.readdirSync(home, { recursive: true });
+    const before = entries();
+    assert.equal(cli("install", "--host", "claude,antigravity", "--with", "master-prompt").status, 1);
+    assert.deepEqual(entries(), before);
+  } finally { fs.chmodSync(at(".gemini"), 0o755); }
+});
+
+test("OpenCode schema alone does not retain a generated config", t => {
+  const { at, run, write } = hostSandbox(t);
+  const file = at(".config/opencode/opencode.json");
+  run("install", "--host", "opencode");
+  write(file, JSON.stringify({ ...JSON.parse(read(file)), $schema: "https://opencode.ai/config.json" }));
+  run("uninstall");
+  assert.ok(!fs.existsSync(file));
+});
+
+test("linked host configs lose only managed registrations on uninstall", t => {
+  const { at, run, write } = hostSandbox(t);
+  const paths = [".claude/settings.json", ".codex/hooks.json", ".gemini/config/hooks.json", ".config/opencode/opencode.json"];
+  const configs = paths.map(at);
+  for (const [index, file] of configs.entries()) {
+    const target = at("dotfiles/" + index + ".json");
+    write(target, '{"user":true}');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    try { fs.symlinkSync(target, file, "file"); }
+    catch (error) {
+      if (process.platform === "win32" && error.code === "EPERM") return t.skip("File symlink privilege required");
+      throw error;
+    }
+  }
+  run("install", "--host", "claude,codex,antigravity,opencode");
+  for (const file of configs) assert.match(read(file), /dotskills/i);
+  run("uninstall");
+  run("uninstall");
+  for (const [index, file] of configs.entries()) {
+    assert.ok(fs.lstatSync(file).isSymbolicLink());
+    assert.equal(fs.readlinkSync(file), at("dotfiles/" + index + ".json"));
+    const expected = index < 2 ? { user: true, hooks: {} } : { user: true };
+    assert.deepEqual(JSON.parse(read(file)), expected);
+  }
+  const key = "maintenance@dotskills";
+  write(configs[0], JSON.stringify({ enabledPlugins: { [key]: true } }));
+  run("disable", "maintenance");
+  assert.equal(JSON.parse(read(configs[0])).enabledPlugins[key], false);
+  run("enable", "maintenance");
+  assert.equal(JSON.parse(read(configs[0])).enabledPlugins[key], true);
+  assert.ok(fs.lstatSync(configs[0]).isSymbolicLink());
+});
+
+test("uninstall restores OpenCode fallback and preserves existing or edited instructions", t => {
+  const { home, env, files, run, write } = hostSandbox(t);
+  write(files.claude, "fallback\n");
+  write(files.codex, "");
+  for (let i = 0; i < 2; i++) run("install", "--host", "codex,antigravity,opencode,grok", "--with", "master-prompt");
+  assert.match(read(files.opencode), /BEGIN dotskills-/);
+  fs.appendFileSync(files.antigravity, "manual\n");
+  run("uninstall");
+  assert.equal(fs.existsSync(files.opencode), false);
+  assert.equal(fs.existsSync(files.grok), false);
+  assert.equal(read(files.claude), "fallback\n");
+  assert.equal(read(files.codex), "");
+  assert.equal(read(files.antigravity), "manual\n");
+  assert.deepEqual(inspectInstructions({ home, env }).reads.find(item => item.host === "opencode").effectiveFiles, [files.claude]);
+});

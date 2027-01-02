@@ -127,7 +127,8 @@ const HOSTS = {
     if (!exists(file)) return [["opencode", "warn", `설정 파일이 없어 플러그인을 등록하지 못했습니다: ${file}`]];
     const value = readJsonOrEmpty(file), folder = path.join(dir, "plugins", `dotskills-${PLUGIN}`);
     if (!value) return [["opencode", "fail", `JSON 을 읽지 못했습니다: ${file}`]];
-    const listed = (Array.isArray(value.plugins) ? value.plugins : []).filter((item) => openCodePluginKey(item) === openCodePluginKey(folder)).length;
+    // 설치기는 plugin 에 적는다. 옛 판은 plugins 에 적었다.
+    const listed = [value.plugin, value.plugins].flatMap((list) => (Array.isArray(list) ? list : [])).filter((item) => openCodePluginKey(item) === openCodePluginKey(folder)).length;
     let hooksFile;
     try { hooksFile = JSON.parse(/"hooksFile":("(?:[^"\\]|\\.)*")/.exec(fs.readFileSync(path.join(folder, "index.js"), "utf8"))[1]); } catch { /* 아래에서 등록이 없다고 알린다. */ }
     const one = hooksFile ? fromPlugin(path.dirname(path.dirname(hooksFile))) : NONE, found = both(...Array(listed).fill(one));

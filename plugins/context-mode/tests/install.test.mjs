@@ -6,6 +6,18 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
+import { HostConfigPatch } from "../../../scripts/lib/host-config-patch.mjs";
+import { stageOpenCode } from "../../../scripts/lib/hook-files.mjs";
+
+function installOpenCode(options) {
+  const configs = new HostConfigPatch();
+  const finish = stageOpenCode({ configs, file: path.join(options.env.OPENCODE_CONFIG_DIR, "opencode.json") });
+  const result = installContextModeHooks({ ...options, configs });
+  finish();
+  assert.ok(configs.commit().ok);
+  return result;
+}
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, "..", "..", "..");
 const { installContextModeHooks } = await import(
@@ -20,7 +32,7 @@ function fakeEngine(home) {
   return file.replaceAll("\\", "/");
 }
 
-test("OpenCode opencode.json: plugins 배열에 file:/// URI로 등록하고 단수 plugin 키를 정리하며 기존 설정을 보존한다", () => {
+test("OpenCode migrates plugins to plugin and keeps existing entries", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cm-inst-"));
   try {
     const engine = fakeEngine(tmp), ocDir = path.join(tmp, ".config", "opencode");
@@ -34,7 +46,7 @@ test("OpenCode opencode.json: plugins 배열에 file:/// URI로 등록하고 단
       plugin: ["context-mode"],
     }, null, 2) + "\n", "utf8");
 
-    const res = installContextModeHooks({
+    const res = installOpenCode({
       root: ROOT,
       home: tmp,
       env: { OPENCODE_CONFIG_DIR: ocDir },
@@ -44,8 +56,8 @@ test("OpenCode opencode.json: plugins 배열에 file:/// URI로 등록하고 단
 
     const updated = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
     const expectedUri = pathToFileURL(path.join(ocDir, "plugins", "context-mode")).href;
-    assert.deepEqual(updated.plugins, [existingPlugin, expectedUri]);
-    assert.equal("plugin" in updated, false);
+    assert.deepEqual(updated.plugin, [existingPlugin, expectedUri]);
+    assert.equal("plugins" in updated, false);
     assert.deepEqual(updated.providers, { ollama: { name: "Ollama" } });
     assert.deepEqual(updated.mcp, { servers: { browse: { type: "local" } } });
     assert.ok(fs.readFileSync(path.join(ocDir, "plugins", "context-mode", "index.js"), "utf8").includes(JSON.stringify(engine)));
@@ -60,15 +72,14 @@ test("OpenCode 플러그인은 상한보다 작은 결과에는 엔진을 띄우
     const ocDir = path.join(tmp, "oc"), engine = fakeEngine(tmp);
     fs.mkdirSync(ocDir, { recursive: true });
     fs.writeFileSync(path.join(ocDir, "opencode.json"), "{}");
-    installContextModeHooks({ root: ROOT, home: tmp, env: { OPENCODE_CONFIG_DIR: ocDir } });
+    installOpenCode({ root: ROOT, home: tmp, env: { OPENCODE_CONFIG_DIR: ocDir } });
     // 엔진 대신 부른 사실만 남기는 파일로 바꿔 불러온다.
     const file = path.join(ocDir, "plugins", "context-mode", "index.js"), spy = path.join(ocDir, "spy.mjs");
     fs.writeFileSync(spy, "export const calls = [];\nexport const spawnSync = (file, args) => { calls.push([file, ...args]); return { status: 0, stdout: JSON.stringify({ overwriteResult: 'S' }) }; };\n");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('"node:child_process"', JSON.stringify(pathToFileURL(spy).href)));
     const { calls } = await import(pathToFileURL(spy).href), { default: plugin } = await import(pathToFileURL(file).href);
-    let after;
-    await plugin.setup({ tool: { hook: async (name, handle) => { after = handle; } } });
-    const run = async (output) => { const event = { tool: "bash", output }; await after(event); return event.output; };
+    const after = (await plugin({ directory: ocDir }))["tool.execute.after"];
+    const run = async output => { const result = { output }; await after({ tool: "bash", args: {} }, result); return result.output; };
     assert.equal((await run("a".repeat(8191))).length, 8191);
     assert.equal(calls.length, 0);
     assert.equal(await run("a".repeat(8192)), "S");

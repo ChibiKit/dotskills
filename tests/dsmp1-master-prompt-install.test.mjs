@@ -51,7 +51,12 @@ const skillDirs = home => ({
 });
 
 const webFile = home => path.join(home, ".dotskills", "MASTER_PROMPT.md");
-const run = home => installMasterPrompt({ root: ROOT, home, env: {}, dry: false });
+const run = home => {
+  // Test each host's own blocks independently of Grok's Claude compatibility.
+  fs.mkdirSync(path.join(home, ".grok"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".grok", "config.toml"), "compat.claude.agents = false");
+  return installMasterPrompt({ root: ROOT, home, env: {}, dry: false });
+};
 
 test("원본 SKILL.md 는 frontmatter 와 색인이고 영문 정본은 references/protocol.md 에 있다", () => {
   assert.ok(fs.existsSync(SKILL_SRC), SKILL_SRC);
@@ -198,7 +203,7 @@ test("쓰기 훅은 문서·테스트·주석을 보지 않으므로 하드코�
   for (const [file, text] of [["docs/a.md", secret], ["tests/a.mjs", secret], ["src/a.mjs", `// ${secret}`]]) assert.equal(findHardcoding(file, text).length, 0, file);
 
   const home = freshHome("secrets"), shortened = "- 비밀번호와 환경별 값(고정 드라이브 경로·주소·포트·모델명·임계값)은 코드에 적지 않고 환경변수·설정 파일·CLI 인자로 주입한다.";
-  installMasterPrompt({ root: ROOT, home, env: {} });
+  run(home);
   const files = Object.values(globalFiles(home)), texts = files.map((file) => fs.readFileSync(file, "utf8"));
   for (const text of texts) assert.match(text, /API 키·토큰·비밀번호, 개인 PC 절대 경로\(사용자 홈·고정 드라이브 경로\).*하드코딩하지 않는다/);
   files.forEach((file, i) => fs.writeFileSync(file, texts[i].replace(/- 소스 코드·스크립트에 API 키[^\n]*\n- 모든 환경별 값[^\n]*/, shortened)));
@@ -443,15 +448,20 @@ test("removeHeadingSection: 지운 곳 밖의 빈 줄과, 규격에 맞지 않�
   assert.equal(removeHeadingSection(`${keep}# A\n지울 글\n${odd}# AB\n다른 절\n`, "# A"), `${keep}${odd}# AB\n다른 절\n`);
 });
 
-test("F3: 설치는 원본을 백업하고, 손상된 호스트와 UTF-8 이 아닌 파일만 건너뛰며 줄 번호를 알린다", () => {
+test("F3: 설치는 원본을 백업하고, 손상된 호스트가 있으면 일괄 중단하고 줄 번호를 알린다", () => {
   const home = freshHome("safe-write"), files = globalFiles(home);
   const original = Buffer.from(`\uFEFF${USER.replaceAll("\n", "\r\n")}`), damaged = Buffer.from(`${SEC_BEGIN}\n${USER}`), legacy = Buffer.from([0xb0, 0xa1, 0x0a]);
   for (const [file, bytes] of [[files.claude, original], [files.codex, damaged], [files.antigravity, legacy]]) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes); }
   const res = run(home), at = (host) => res.tier1.find((item) => item.host === host).written;
   assert.equal(res.ok, false);
-  assert.deepEqual(["claude", "codex", "antigravity", "opencode", "grok"].map(at), [true, false, false, true, true]);
+  assert.deepEqual(["claude", "codex", "antigravity", "opencode", "grok"].map(at), [false, false, false, false, false]);
   assert.ok(fs.readFileSync(files.codex).equals(damaged) && fs.readFileSync(files.antigravity).equals(legacy));
   assert.ok(res.notes.some((note) => note.includes(files.codex) && note.includes("unclosed-begin:dotskills-security@L1")), res.notes.join("\n"));
+  assert.ok(fs.readFileSync(files.claude).equals(original));
+  assert.ok(!fs.existsSync(path.join(home, ".dotskills")));
+  fs.unlinkSync(files.codex);
+  fs.unlinkSync(files.antigravity);
+  assert.ok(run(home).ok);
   const state = path.join(home, ".dotskills", "state", "instructions"), [dir, ...others] = fs.readdirSync(state);
   assert.match(dir, /^install-/);
   assert.equal(others.length, 0);

@@ -72,6 +72,16 @@ const MEMORY_BODY = [
 ].join("\n");
 
 /** 호스트별 worklog 작성자 이름. 화면에도 이 이름을 쓴다. */
+const worklogRoots = { codex: "~/.codex/skills/", antigravity: "~/.gemini/config/skills/", opencode: "~/.config/opencode/skills/", grok: "~/.grok/skills/" };
+function memoryBody(host, { home, env, journal = true } = {}) {
+  if (!journal) return MEMORY_BODY.split("\n").filter(line => !line.includes("worklog.mjs")).join("\n");
+  let root = worklogRoots[host] ?? "~/.claude/skills/";
+  if (host === "grok" && env?.GROK_HOME) root = path.join(grokHome({ home, env }), "skills").split(path.sep).join("/") + "/";
+  const script = root + "project-journal/scripts/worklog.mjs";
+  return MEMORY_BODY.replaceAll("~/.claude/skills/project-journal/scripts/worklog.mjs", () => /\s/.test(script) ? JSON.stringify(script) : script)
+    .replaceAll("{{AGENT}}", HOST_AGENT[host] ?? "claude");
+}
+
 export const HOST_AGENT = { claude: "claude", codex: "codex", antigravity: "agy", opencode: "opencode", grok: "grok" };
 
 /** 넣는 순서대로 적는다. 뒤의 블록은 앞 블록 바로 아래에 놓인다. */
@@ -79,7 +89,7 @@ export const BLOCKS = [
   { id: "dotskills-master-principles", body: () => PRINCIPLES_BODY },
   { id: "dotskills-security", body: () => SECURITY_BODY },
   { id: "dotskills-noguess", body: () => NOGUESS_BODY },
-  { id: "dotskills-memory", body: (host) => MEMORY_BODY.replaceAll("{{AGENT}}", HOST_AGENT[host] ?? "claude") },
+  { id: "dotskills-memory", body: memoryBody },
 ];
 const OWNED = new Set(BLOCKS.map((block) => block.id));
 /** 예전에 쓰였고 지금은 넣지 않는 dotskills 블록. */
@@ -267,6 +277,11 @@ export function instructionSources({ home, env }) {
   const mirrorKeys = new Set(mirrors.filter(owns).map(pathKey));
   const isWritable = (file) => {
     const key = pathKey(file), inHome = path.relative(pathKey(home), key), real = inHome.startsWith("..") || path.isAbsolute(inHome) ? key : inHome;
+    const outside = relative => path.isAbsolute(relative) || relative === ".." || relative.startsWith(".." + path.sep);
+    if (outside(inHome) && (!outside(path.relative(home, file)) || isLink(file) || isLink(path.dirname(file)))) return false;
+    if (isLink(file)) {
+      try { if (!fs.statSync(file).isFile()) return false; } catch { return false; }
+    }
     return !mirrorKeys.has(key) && !ORCA_MANAGED.test(real.replaceAll("\\", "/"));
   };
   const sources = [
@@ -281,7 +296,7 @@ export function instructionSources({ home, env }) {
 }
 
 /** Grok 설정에서 Claude 지시 읽기를 껐는지(compat.claude.agents = false). 읽기만 하고 쓰지 않는다. */
-function claudeCompatOff(file) {
+export function claudeCompatOff(file) {
   try { return tomlValue(fs.readFileSync(file, "utf8"), ["compat", "claude", "agents"]) === "false"; } catch { return false; }
 }
 

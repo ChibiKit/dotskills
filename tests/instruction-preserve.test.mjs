@@ -25,6 +25,7 @@ const rulesOf = (state) => state.findings.map((finding) => [finding.rule, findin
 /** 다섯 호스트의 파일에 같은 글을 두고 설치와 해제를 차례로 돌린다. 단계마다 파일들의 글을 돌려준다. */
 function everyHost({ home, env }, text) {
   const files = globalInstructionFiles({ home, env }).map(([, file]) => file), read = () => files.map((file) => fs.readFileSync(file, "utf8"));
+  write(path.join(home, ".grok", "config.toml"), "compat.claude.agents = false");
   for (const file of files) write(file, text);
   const installed = installMasterPrompt({ root: ROOT, home, env }), after = read();
   const removed = disablePlugins({ root: ROOT, home, env, plugins: new Set(["master-prompt"]) });

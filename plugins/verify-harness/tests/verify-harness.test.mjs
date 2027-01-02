@@ -168,6 +168,7 @@ test("py-guard: Claude·Codex·Antigravity에서 .py 생성/편집, 셸 .py 쓰�
 
   // 1) Claude/Codex Write(.py) 차단 + 사용자 요청 안내
   const pyWrite = spawnSync(process.execPath, [preWrite], {
+    env: { ...process.env, DOTSKILLS_LOCALE: "ko" },
     input: JSON.stringify({
       cwd: rust,
       hook_event_name: "PreToolUse",
@@ -398,7 +399,7 @@ test("호스트별 쓰기와 셸 입력에 같은 정책을 적용한다", t => 
   function run(payload, handler = "on-pre-write.mjs") {
     const result = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, "hooks-handlers", handler)], {
       input: JSON.stringify({ cwd: home, ...payload }),
-      env: { ...process.env, DOTSKILLS_HOME: dot, CODEX_HOME: path.join(home, "host") }, encoding: "utf8",
+      env: { ...process.env, DOTSKILLS_HOME: dot, DOTSKILLS_LOCALE: "ko", CODEX_HOME: path.join(home, "host") }, encoding: "utf8",
     });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout ? JSON.parse(result.stdout) : null;
