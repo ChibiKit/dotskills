@@ -82,6 +82,11 @@ fn body(mode: &str) -> Value {
     json!({ "mode": mode, "blockPythonExec": true, "allowPaths": ["apps/example-app"] })
 }
 
+/// 모든 스위치가 같은 `hubWorkflowGuard`.
+fn every(on: bool) -> Value {
+    json!({ "enabled": on, "gates": { "issue": on, "spec": on, "freshness": on, "conflict": on } })
+}
+
 #[test]
 fn the_page_can_load_its_script() {
     let (status, head, body) = Server::new().request("GET", "/assets/guardrails.js", "", "");
@@ -93,12 +98,12 @@ fn the_page_can_load_its_script() {
 fn a_missing_file_shows_the_defaults_and_is_not_created_by_reading() {
     let server = Server::new();
     let path = server.file().display().to_string();
-    assert_eq!(without_version(server.get()), json!({ "mode": "auto", "blockPythonExec": false, "allowPaths": [], "configPath": path, "exists": false }));
+    assert_eq!(without_version(server.get()), json!({ "mode": "auto", "blockPythonExec": false, "allowPaths": [], "hubWorkflowGuard": every(true), "configPath": path, "exists": false }));
     assert!(!server.file().exists());
 
     let (status, reply) = server.put(&body("rust-only"));
     assert_eq!(status, 200, "{reply}");
-    assert_eq!(without_version(reply["data"].clone()), json!({ "mode": "rust-only", "blockPythonExec": true, "allowPaths": ["apps/example-app"], "configPath": path, "exists": true }));
+    assert_eq!(without_version(reply["data"].clone()), json!({ "mode": "rust-only", "blockPythonExec": true, "allowPaths": ["apps/example-app"], "hubWorkflowGuard": every(true), "configPath": path, "exists": true }));
     assert_eq!((server.get(), server.saved()), (reply["data"].clone(), body("rust-only")));
 }
 
@@ -232,6 +237,58 @@ fn a_refused_limit_says_which_one_and_how_far() {
 }
 
 /// 두 창이 같은 값을 읽은 뒤 차례로 저장한다.
+/// 이 칸을 모르는 옛 화면과 새 화면이 같은 서버를 함께 쓴다.
+#[test]
+fn an_old_page_neither_sees_nor_resets_the_hub_switches() {
+    let server = Server::new();
+    server.write(r#"{"hubWorkflowGuard":{"gates":{"spec":false,"later":1e400},"note":"keep"},"mode":"auto"}"#);
+    let mut guard = every(true);
+    guard["gates"]["spec"] = json!(false);
+    assert_eq!(server.get()["hubWorkflowGuard"], guard, "적지 않은 것은 켜진 것이다");
+    let (status, reply) = server.put(&body("off"));
+    assert_eq!((status, &reply["data"]["hubWorkflowGuard"]), (200, &guard), "{reply}");
+    let text = fs::read_to_string(server.file()).unwrap();
+    assert!(text.contains(r#""hubWorkflowGuard": {"gates":{"spec":false,"later":1e400},"note":"keep"}"#), "{text}");
+
+    let seen = server.get()["version"].clone();
+    let mut save = body("off");
+    (save["hubWorkflowGuard"], save["baseVersion"]) = (every(false), seen.clone());
+    let (status, reply) = server.put(&save);
+    assert_eq!((status, &reply["data"]["hubWorkflowGuard"]), (200, &every(false)), "{reply}");
+    let text = fs::read_to_string(server.file()).unwrap();
+    assert!(text.contains(r#""later": 1e400"#) && text.contains(r#""note": "keep""#), "{text}");
+    assert_eq!(server.put(&save).0, 409, "스위치만 바뀌어도 새 판이다");
+
+    // 업데이트 전에 연 화면은 세 칸의 해시를 들고 있다. 새 스위치를 건드린 사람이 없을 때만 받아 준다.
+    let old = |mode: &str| {
+        let fields = json!({ "mode": mode, "blockPythonExec": true, "allowPaths": ["apps/example-app"] });
+        format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(fields.to_string()))
+    };
+    let mut stale = body("off");
+    stale["baseVersion"] = json!(old("off"));
+    assert_eq!(server.put(&stale).0, 409);
+    (save["hubWorkflowGuard"], save["baseVersion"]) = (every(true), json!(null));
+    assert_eq!(server.put(&save).0, 200);
+    assert_eq!(server.put(&stale).0, 200);
+}
+
+#[test]
+fn hub_switches_must_be_whole_and_boolean() {
+    let server = Server::new();
+    let mut part = every(true);
+    part["gates"].as_object_mut().unwrap().remove("spec");
+    let mut typo = every(true);
+    typo["gates"]["isue"] = json!(true);
+    let mut text = every(true);
+    text["enabled"] = json!("true");
+    for bad in [json!(null), json!(true), json!([true, [true, true, true, true]]), part, typo, text] {
+        let mut save = body("off");
+        save["hubWorkflowGuard"] = bad.clone();
+        assert_eq!(server.put(&save).0, 400, "{bad}");
+    }
+    assert!(!server.file().exists());
+}
+
 #[test]
 fn a_save_over_settings_it_has_not_seen_is_refused() {
     let server = Server::new();

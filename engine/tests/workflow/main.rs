@@ -14,6 +14,7 @@ mod hub_artifacts;
 mod hub_brief;
 mod hub_contract;
 mod hub_feed;
+mod hub_guard;
 mod hub_guardrails;
 mod hub_http;
 mod hub_import;
