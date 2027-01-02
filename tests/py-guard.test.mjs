@@ -284,3 +284,40 @@ test("설치된 훅도 DOTSKILLS_HOME 의 설정으로 같은 판정을 낸다",
   box.configure({ allowPaths: ["tools"] });
   assert.equal(hook("tools/new.py"), "");
 });
+
+function policy(t) {
+  const { at, dotHome, shell } = sandbox(t, ["Cargo.toml"]);
+  const put = (file_path, locale) => checkPythonPolicy({ cwd: at(), tool_name: "Write", tool_input: { file_path } }, { dotHome, locale });
+  const seed = (name, text) => {
+    const file = at(name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+  return { put, shell, seed };
+}
+test("V2-06 hybrid package roots only", t => {
+  const { put, seed } = policy(t);
+  seed("pyproject.toml", '[tool.maturin]\npython-source = "bindings/py"\n');
+  for (const dir of ["python", "tests", "bindings/py"]) assert.equal(put(dir + "/pkg/mod.py").deny, false);
+  for (const dir of ["src", "pythonish", "bindings", "."]) assert.ok(put(dir + "/mod.py").deny);
+});
+test("V2-06 relative allowPaths are anchored", t => {
+  const { put, seed } = policy(t);
+  seed("home/.dotskills/py-allow.json", '{"allowPaths":["tools"]}');
+  assert.equal(put("tools/a.py").deny, false);
+  assert.ok(put("src/tools/a.py").deny);
+});
+test("V2-06 scoped inspection and tests allow no policy mutation", t => {
+  const { shell } = policy(t);
+  for (const cmd of ["dotskills doctor --json", "node scripts/cli.mjs --help", "node --test"]) {
+    assert.equal(shell("DOTSKILLS_HOME=tmp " + cmd), false);
+  }
+  for (const cmd of ["rm home/.dotskills/config.json", "echo x > home/.dotskills/py-allow.json", "node --test ; rm home/.dotskills/config.json"]) {
+    assert.ok(shell("DOTSKILLS_HOME=tmp " + cmd));
+  }
+});
+test("V2-06 Rust default explains exceptions in English and Korean", t => {
+  const { put } = policy(t);
+  assert.match(put("src/a.py", "en").reason, /Rust.*Python.*Guardrails.*allowPaths/);
+  assert.match(put("src/a.py", "ko").reason, /[가-힣].*Guardrails.*allowPaths/);
+});

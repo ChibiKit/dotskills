@@ -9,7 +9,10 @@ import { BLOCKS, instructionSources, joinSegments, parseInstructionSegments, ren
 import { inspectInstructions } from "../scripts/lib/instruction-findings.mjs";
 import { applyPlan, buildPlan, restorePlan } from "../scripts/lib/instruction-plan.mjs";
 import { columns, maskHome } from "../scripts/lib/instruction-report.mjs";
-import { upsertCommonBlocks, upsertPrinciplesBlock } from "../scripts/lib/master-prompt-install.mjs";
+import os from "node:os";
+import { hostlessEnv } from "../scripts/lib/hostless-env.mjs";
+import { fakeEngineEnv } from "./support/fake-engine.mjs";
+import { globalInstructionFiles, installMasterPrompt, upsertCommonBlocks, upsertPrinciplesBlock } from "../scripts/lib/master-prompt-install.mjs";
 import { disablePlugins } from "../scripts/lib/ownership.mjs";
 import { ROOT, sandbox, write } from "./support/hook-sandbox.mjs";
 
@@ -370,3 +373,114 @@ test("기본 계획은 dotskills 블록만 담고, 사용자가 쓴 절은 --onl
   const mixed = buildPlan(inspectInstructions({ home, env }));
   assert.deepEqual([mixed.only.length, mixed.files[0].after], [1, installed("codex", user)]);
 }));
+
+function hostSandbox(t) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ds-host-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const at = p => path.join(home, p);
+  const env = { ...hostlessEnv(), ...fakeEngineEnv(), HOME: home, USERPROFILE: home,
+    DOTSKILLS_CODEX_BIN: at("none"), DOTSKILLS_PROTECT_SCAN_ROOTS: home };
+  const cli = (...args) => spawnSync(process.execPath, [CLI, ...args],
+    { env, cwd: home, encoding: "utf8", windowsHide: true });
+  const run = (...args) => {
+    const r = cli(...args);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  };
+  const files = Object.fromEntries(globalInstructionFiles({ home, env }));
+  const install = (...hosts) => installMasterPrompt({ root: ROOT, home, env, hosts });
+  const write = (file, text = "") => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+  return { home, env, at, cli, run, files, install, write };
+}
+const read = file => fs.readFileSync(file, "utf8");
+
+test("V2-01 OpenCode loads all four server functions and uninstall restores user config", async t => {
+  const { at, run, write } = hostSandbox(t);
+  const file = at(".config/opencode/opencode.json");
+  write(file, '{"plugin":["existing"]}');
+  run("install", "--host", "opencode");
+  const cfg = JSON.parse(read(file));
+  assert.equal("plugins" in cfg, false);
+  assert.equal(cfg.plugin.length, 5);
+  for (const url of cfg.plugin.slice(1)) {
+    const { default: plugin } = await import(url.endsWith(".js") ? url : url + "/index.js");
+    assert.equal(typeof plugin, "function");
+    const hooks = await plugin({ directory: path.dirname(file) });
+    assert.equal(typeof hooks["tool.execute.after"], "function");
+  }
+  run("uninstall");
+  assert.deepEqual(JSON.parse(read(file)), { plugin: ["existing"] });
+});
+
+test("V2-02 shared instruction symlinks survive install and repeated uninstall", t => {
+  const { at, run, files, write } = hostSandbox(t);
+  const target = at("dotfiles/rules.md"), user = "\uFEFF# User\r\nkeep me\r\n";
+  write(target, user);
+  for (const file of [files.claude, files.codex]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    try { fs.symlinkSync(target, file, "file"); }
+    catch (error) {
+      if (error.code === "EPERM" && process.platform === "win32") return t.skip("File symlink privilege required");
+      throw error;
+    }
+  }
+  run("install", "--host", "claude,codex", "--with", "master-prompt");
+  assert.equal(read(target).match(/<!-- BEGIN dotskills-/g)?.length, 4);
+  run("uninstall");
+  run("uninstall");
+  assert.equal(read(target), user);
+  for (const file of [files.claude, files.codex]) assert.ok(fs.lstatSync(file).isSymbolicLink());
+});
+
+for (const host of ["codex", "antigravity", "opencode", "grok"]) test("V2-03 worklog runs on " + host, t => {
+  const { home, env, files, install } = hostSandbox(t);
+  assert.ok(install(host).ok);
+  const text = read(files[host]);
+  assert.doesNotMatch(text, /~\/\.claude\/skills\/project-journal/);
+  const script = /node (~\/\S+worklog\.mjs) recent/.exec(text)[1].replace("~", home);
+  const result = spawnSync(process.execPath, [script, "recent", "--days", "3"], { cwd: home, env, windowsHide: true });
+  assert.equal(result.status, 0, String(result.stderr));
+});
+
+test("V2-04 Grok inherits Claude once and preserves manual instructions on upgrade", t => {
+  const { home, env, files, install, write } = hostSandbox(t);
+  write(files.grok, "manual\n");
+  assert.ok(install("grok").ok);
+  assert.ok(install("claude", "grok").ok);
+  assert.ok(read(files.grok).endsWith("manual\n"));
+  assert.match(read(files.grok), /--agent grok /);
+  const rules = rulesOf(inspectInstructions({ home, env }), "grok");
+  assert.ok(!rules.includes("dup-effective") && !rules.includes("conflict-agent"));
+  assert.ok(!install("claude", "grok").tier1.some(item => item.written));
+  assert.ok(!install("grok").tier1.some(item => item.written));
+  assert.equal(read(files.claude).match(/<!-- BEGIN dotskills-/g).length, 4);
+  disablePlugins({ root: ROOT, home, env, plugins: new Set(["master-prompt"]) });
+  assert.equal(read(files.grok), "manual\n");
+});
+
+test("V2-05 CLI rejects damaged instructions before creating any files", t => {
+  const { files, home, cli, write } = hostSandbox(t);
+  write(files.codex, "<!-- BEGIN dotskills-security -->\n");
+  const list = () => fs.readdirSync(home, { recursive: true });
+  if (process.platform === "win32") fs.mkdirSync(path.join(home, "AppData", "Roaming"), { recursive: true });
+  const before = list();
+  assert.equal(cli("install", "--host", "claude,codex", "--with", "master-prompt").status, 1);
+  assert.deepEqual(list(), before);
+});
+
+test("V2-05 remove only generated empty configs across reinstall", t => {
+  const { run, at, write } = hostSandbox(t);
+  const paths = [".codex/hooks.json", ".gemini/config/hooks.json", ".config/opencode/opencode.json"].map(at);
+  for (const file of paths) fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (const existing of [false, true]) {
+    if (existing) for (const file of paths) write(file, "{}");
+    for (let i = 0; i < 2; i++) run("install", "--host", "codex,antigravity,opencode");
+    assert.ok(paths.slice(0, 2).every(fs.existsSync));
+    const hasOpenCode = fs.existsSync(paths[2]);
+    run("uninstall");
+    assert.deepEqual(paths.map(file => fs.existsSync(file)), paths.map(() => existing));
+    assert.ok(hasOpenCode);
+  }
+});

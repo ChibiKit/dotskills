@@ -13,7 +13,13 @@ const assignment = new RegExp(
   "(?:^|[\\s;&|])(?:(?:unset|setx)\\s+|(?:Set|Remove)-Item\\s+Env:)['\"]?(?:" + variables.join("|") + ")\\b", "i");
 
 export function changesPolicyEnv(command) {
-  return assignment.test(command);
+  if (!assignment.test(command)) return false;
+  // Only process-scoped assignments with literal arguments. Persistent changes,
+  // redirections, substitutions and command chains still require review.
+  const scoped = /^\s*(?:env\s+)?(?:[A-Z_][A-Z_0-9]*=(?:"[^"]+"|'[^']+'|[^\s]+)\s+)+(.+)$/i.exec(command);
+  if (!scoped || /[;&|\r\n<>$()]/.test(command) || command.includes(String.fromCharCode(96))) return true;
+  return !/^(?:node\s+--test(?:\s|$)|(?:node\s+\S*cli\.mjs|dotskills)\s+(?:--help|--version|help|version|status|doctor|list)(?:\s|$)|(?:cat|type|get-content|ls|dir|pwd|printenv)\b)/i.test(scoped[1]) ||
+    /(?:^|\s)--(?:fix|apply|write|restore|install|update|test-reporter-destination|import|require|eval)(?:[=\s]|$)/i.test(scoped[1]);
 }
 
 /** Git Bash 가 쓰는 `/c/repo` 를 `C:/repo` 로 바꾼다. 그대로 풀면 `C:\c\repo` 가 되어 보호와 프로젝트 판정을 모두 비켜 간다. */

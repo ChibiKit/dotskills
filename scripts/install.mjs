@@ -30,6 +30,7 @@ import { engineCodec } from "./lib/hooks/mode.mjs";
 import { HostConfigPatch, writtenRecords } from "./lib/host-config-patch.mjs";
 import { confineHostEnv } from "./lib/hostless-env.mjs";
 import { retireLegacyDecisionHooks } from "./lib/legacy-decision-hooks.mjs";
+import { stageOpenCode, discoverAgyConfigDirs } from "./lib/hook-files.mjs";
 import { seedLocalState } from "./lib/local-defaults.mjs";
 import { detectMachine, writeMachine } from "./lib/machine.mjs";
 import { installMasterPrompt } from "./lib/master-prompt-install.mjs";
@@ -97,7 +98,6 @@ async function run(args, env, home) {
     const file = path.join(ROOT, "scripts", "lib", name);
     return fs.existsSync(file) ? import(pathToFileURL(file).href) : null;
   };
-  if (!dry) seedLocalState({ root: ROOT, env, home });
 
   const registry = loadRegistry(ROOT);
   const machine = detectMachine({ env, home });
@@ -110,6 +110,14 @@ async function run(args, env, home) {
     return 1;
   }
   const isEnabled = (name) => resolved.get(name)?.enabled === true;
+  if (isEnabled("master-prompt")) {
+    const check = installMasterPrompt({ root: ROOT, home, env, hosts, dry: true, pruneProjectRules: flags.has("--prune-project-rules") });
+    if (!check.ok) {
+      for (const note of check.notes) console.error(note);
+      return 1;
+    }
+  }
+  if (!dry) seedLocalState({ root: ROOT, env, home });
   if (!dry) writeMachine(machine, { env, home });
 
   console.log(`호스트: ${hosts.join(", ") || "찾지 못함(--host 로 지정할 수 있습니다)"}`);
@@ -117,6 +125,9 @@ async function run(args, env, home) {
   for (const [name, { enabled, reason }] of resolved) if (!enabled) console.log(`  skipped: ${name} (${reason})`);
 
   // 호스트 설정은 여기에 모았다가 훅 등록이 끝난 자리에서 파일마다 한 번만 쓴다.
+  const openCodeConfig = path.join(env.OPENCODE_CONFIG_DIR || path.join(home, ".config", "opencode"), "opencode.json");
+  const missing = [openCodeConfig, ...[...codexHomes({ home, env }), ...discoverAgyConfigDirs({ home, env })]
+    .map(dir => path.join(dir, "hooks.json"))].filter(file => !fs.existsSync(file));
   const configs = new HostConfigPatch({ dry, codec: engineCodec({ home, env }) });
   const common = { root: ROOT, home, env, dry, hosts, configs };
   let code = 0;
@@ -209,6 +220,13 @@ async function run(args, env, home) {
   if (!installEngine({ root: ROOT, home: dotHome, env, dry })) failed();
 
   if (isEnabled("gortex")) step(installGortex({ ...common, dotHome, skipDownload: flags.has("--skip-gortex-download") }));
+  const createdConfigs = [];
+  if (!dry && hosts.includes("opencode") && missing.includes(openCodeConfig)) {
+    fs.mkdirSync(path.dirname(openCodeConfig), { recursive: true });
+    fs.writeFileSync(openCodeConfig, "{}\n", { flag: "wx" });
+    createdConfigs.push(openCodeConfig);
+  }
+  const finishOpenCode = hosts.includes("opencode") ? stageOpenCode({ configs, file: openCodeConfig, dry }) : null;
   step(installTierGuardHooks({ ...common, plugins: ["jev", "verify-harness", "blind-audit"].filter(isEnabled) }));
   if (isEnabled("maintenance")) step(installPushCleanupHooks(common));
   const contextHooks = isEnabled("context-mode") ? installContextModeHooks(common) : null;
@@ -228,8 +246,10 @@ async function run(args, env, home) {
     ...local.plugins,
   ] });
   step(pluginHooks);
+  finishOpenCode?.();
   const committed = configs.commit();
   step(committed);
+  createdConfigs.push(...committed.written.filter(file => missing.includes(file) && file !== openCodeConfig));
   if (!dry) writeHookRecords(writtenRecords(pluginHooks.records, recordedHooks, committed.failed), { home, env });
 
   // 공유 훅 파일이 maintenance 의 것이라, 그것을 불러오는 개인 정리 훅도 함께 켜고 끈다.
@@ -270,7 +290,7 @@ async function run(args, env, home) {
   }
 
   if (!dry) {
-    writeManifest(collectOwned({ ...ownership, foreign }), { home, env });
+    writeManifest({ ...collectOwned({ ...ownership, foreign }), createdConfigs }, { home, env });
     if (foreign.size) console.log(`설치 전부터 있던 파일 ${foreign.size}개는 소유 목록에 적지 않습니다. uninstall 해도 파일은 남습니다.`);
     if (copied.written) console.log("다음 세션부터 반영됩니다. 훅은 세션을 시작할 때 읽힙니다.");
   }

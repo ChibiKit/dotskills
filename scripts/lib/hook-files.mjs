@@ -181,3 +181,107 @@ export function discoverAgyConfigDirs({ home = os.homedir(), env = process.env }
 
   return candidates;
 }
+
+// The individual installers stage registrations under the legacy key. Keep that
+// representation inside the patch so retries replay the same migration.
+export function stageOpenCode({ configs, file, dry }) {
+  if (!fs.existsSync(file)) return () => {};
+  configs.editJson(file, value => {
+    for (const key of ["plugin", "plugins"]) {
+      if (key in value && !Array.isArray(value[key])) throw new TypeError(file + ": expected an array for " + key);
+    }
+    value.plugins = [...new Set([...(value.plugin ?? []), ...(value.plugins ?? [])])];
+    delete value.plugin;
+  });
+  return () => {
+    const generated = new Map();
+    const plugins = pathKey(path.join(path.dirname(file), "plugins"));
+    configs.editJson(file, value => {
+      for (const item of value.plugins) {
+        const folder = openCodePluginKey(item);
+        if (!folder || path.dirname(folder) !== plugins) continue;
+        const index = path.join(folder, "index.js");
+        if (!fs.existsSync(index) || !fs.lstatSync(index).isFile()) continue;
+        const body = fs.readFileSync(index, "utf8");
+        if (/dotskills\.context-mode|dotskills\.push-worktree-cleanup|export default openCodePlugin\(/.test(body)) generated.set(index, body);
+      }
+      const context = generated.has(path.join(plugins, "context-mode", "index.js"));
+      value.plugin = value.plugins.filter(item => !context || item !== "context-mode");
+      if (!value.plugin.length) delete value.plugin;
+      delete value.plugins;
+    });
+    if (dry) return;
+    // Both versions resolve the package entry. Adapt only the generated default
+    // export and keep its setup implementation local to that package.
+    for (const [index, body] of generated) {
+      if (body.includes("export default async function server(")) continue;
+      const module = body.replace(/^export default /m, "const plugin = ");
+      if (module === body) throw new Error("Unsupported OpenCode module: " + index);
+      if (!writeTextAtomic(index, module + "\nexport default " + server.toString() + "\n",
+        () => fs.readFileSync(index, "utf8") === body)) throw new Error("Concurrent plugin edit: " + index);
+    }
+  };
+}
+
+// Serialized into each generated plugin. Both OpenCode releases accept the
+// function form and expect mutations on the second argument of tool hooks.
+async function server({ directory, client }) {
+  const hooks = {};
+  const session = client?.session;
+  const request = id => ({ path: { id } });
+  const setup = {
+    location: { directory },
+    tool: {
+      hook(name, handle) {
+        hooks["tool." + name] = async (input, output) => {
+          const event = { ...input, input: output.args ?? input.args, output: output.output };
+          await handle(event);
+          if (name === "execute.after") output.output = event.output;
+        };
+      },
+    },
+    session: {
+      async get({ sessionID }) {
+        const info = (await session?.get(request(sessionID)))?.data;
+        return { ...info, location: { directory: info?.directory ?? directory } };
+      },
+      async context({ sessionID }) {
+        const messages = (await session.messages(request(sessionID))).data;
+        return messages.map(({ info, parts }) => ({ id: info.id, type: info.role, content: parts }));
+      },
+      prompt({ sessionID, text }) {
+        return session.promptAsync({ ...request(sessionID), body: { parts: [{ type: "text", text }] } });
+      },
+      hook(name, handle) {
+        if (name === "prompt") hooks["chat.message"] = async ({ sessionID }, { parts }) => {
+          const prompt = parts.find(part => part.type === "text");
+          if (prompt) await handle({ sessionID, prompt });
+        };
+        if (name === "context") hooks["experimental.chat.system.transform"] = async (input, output) => {
+          const event = { ...input, system: output.system };
+          await handle(event);
+          output.system = event.system;
+        };
+        if (name === "compaction") hooks["experimental.session.compacting"] = async (input, output) => {
+          const event = { ...input, system: output.context };
+          await handle(event);
+          output.context = event.system;
+        };
+      },
+    },
+    event: {
+      subscribe({ types }) {
+        const stream = new ReadableStream({
+          start(controller) {
+            hooks.event = async ({ event }) => {
+              if (types.includes(event.type)) controller.enqueue({ data: event.properties });
+            };
+          },
+        });
+        return stream;
+      },
+    },
+  };
+  await plugin.setup(setup);
+  return hooks;
+}
