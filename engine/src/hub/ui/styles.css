@@ -386,6 +386,9 @@ summary { padding: 10px 0; font-weight: 550; cursor: pointer; }
 .toggle { display: flex; align-items: center; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); cursor: pointer; }
 .toggle input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
 .guard-modes { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.guard-modes + .guard-modes { padding-top: 16px; border-top: 1px solid var(--line); }
+.guard-line { display: block; }
+.guard-mode:has(input:disabled) { cursor: default; opacity: .6; }
 .guard-modes legend { margin-bottom: 8px; padding: 0; }
 .guard-mode { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
 .guard-mode input { flex: none; width: 17px; height: 17px; margin: 2px 0 0; accent-color: var(--accent); }

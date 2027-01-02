@@ -36,7 +36,7 @@ const BODY_KEYS = {
   "POST revise": "title northStar note author addNodes updateNodes baseVersion baseNodes", "PATCH node": "title body priority checked baseVersion baseNodes", "DELETE node": "baseVersion baseNodes", "POST resolve": "action note amendedText", "POST generate": "",
   "POST issue": "title goal specId parentId priority assignee owns reads needs fails verifyCmd", "PATCH issue": "title goal status priority assignee owns reads needs fails verifyCmd briefHash",
   "POST claims": "agent patterns mode", "DELETE claims": "agent", "POST constraints": "title body createdBy", "POST artifact": "issueId specId title mimeType contentBase64 createdBy",
-  "PUT guardrails": "mode blockPythonExec allowPaths baseVersion",
+  "PUT guardrails": "mode blockPythonExec allowPaths hubWorkflowGuard baseVersion",
   "POST stamps": "stage commitSha testCmd testSummary reviewerModel authorModel artifactSha256 verdict notes briefHash",
 };
 
@@ -55,7 +55,7 @@ export const NEXT = {
 export function createHub() {
   const now = (minutesAgo = 0) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
   const db = { specs: [], nodes: [], revisions: [], conflicts: [], issues: [], claims: [], stamps: [], artifacts: [], events: [],
-    guardrails: { mode: "auto", blockPythonExec: false, allowPaths: [], configPath: "dotskills-home/py-allow.json", exists: false } };
+    guardrails: { mode: "auto", blockPythonExec: false, allowPaths: [], hubWorkflowGuard: { enabled: true, gates: { issue: true, spec: true, freshness: true, conflict: true } }, configPath: "dotskills-home/py-allow.json", exists: false } };
   const requests = [];
   const issued = [TOKEN];
   const gate = { issued, get token() { return issued.at(-1); }, set token(next) { issued.push(next); }, dbPath: "hub.db", artifactLimit: 20 * 1024 * 1024, refuse: [], hold: undefined }; // token: 지금 받는 토큰. refuse: 한 번씩 503 으로 대신할 요청 { method, path }. hold: 끝날 때까지 변경 요청의 답을 미루는 Promise
@@ -102,7 +102,7 @@ export function createHub() {
   /** 서버처럼 기획서가 바뀔 때마다 판을 하나 남긴다. */
   const saveVersion = (specId, author, note, nodeEdited) => { const spec = find("specs", specId); spec.version += 1; return addRevision(spec, author, note, 0, nodeEdited); };
   /** 서버처럼 화면이 고치는 세 값에서 정해진다. */
-  const guardrailsView = () => { const { mode, blockPythonExec, allowPaths } = db.guardrails; return { ...db.guardrails, version: crypto.createHash("sha256").update(JSON.stringify([mode, blockPythonExec, allowPaths])).digest("hex") }; };
+  const guardrailsView = () => { const { mode, blockPythonExec, allowPaths, hubWorkflowGuard } = db.guardrails; return { ...db.guardrails, version: crypto.createHash("sha256").update(JSON.stringify([mode, blockPythonExec, allowPaths, hubWorkflowGuard])).digest("hex") }; };
   /** base.rs 처럼 판과, `ids` 의 블록이 읽은 그대로인지 본다. "all" 은 승인이며, 더해지거나 지워진 블록도 안 된다. */
   const checkBase = (specId, { baseVersion, baseNodes }, ids) => {
     const { version } = find("specs", specId);
