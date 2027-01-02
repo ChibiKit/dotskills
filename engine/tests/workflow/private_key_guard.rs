@@ -49,6 +49,7 @@ const READS: &[(&str, &str)] = &[
     ("Bash", "cat server.key"),
     ("Bash", "cat 'my server.key'"),
     ("PowerShell", "Get-Content 'server.key','a b.txt'"),
+    ("PowerShell", "Get-Content (Join-Path $dir 'server.key' -Resolve)"),
     ("Bash", "cat ~/.ssh/id_rsa"),
     ("Bash", "cd ~/.ssh && cat id_ed25519"),
     ("Bash", "cat \"$HOME/.ssh/id_rsa\""),
@@ -133,6 +134,10 @@ const ALLOWED: &[(&str, &str)] = &[
     // 따옴표 안의 공백은 파일 이름의 일부다.
     ("Bash", "cat 'server.key backup.pub'"),
     ("Bash", "cat 'server.key notes.md'"),
+    // 따옴표 안의 구두점도 파일 이름의 일부다.
+    ("Bash", "cat 'server.key, backup.pub'"),
+    ("Bash", "cat \"server.key; backup.pub\""),
+    ("PowerShell", "Get-Content 'server.key, backup.pub'"),
     ("Bash", "cat < 'server.key notes.md'"),
     ("Bash", "python3 dump.py 'server.key notes.md'"),
     ("PowerShell", "Get-Content 'server.key backup.pub'"),
@@ -197,22 +202,24 @@ fn tool(name: &str, input: Value) -> Value {
     json!({"session_id": "s", "tool_name": name, "tool_input": input})
 }
 
-/// 출력의 JSON 이 거부라고 말하는지. 호스트마다 칸이 다르다.
-fn denies(out: &Output) -> bool {
-    let answer: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)));
-    answer.pointer("/hookSpecificOutput/permissionDecision").is_some_and(|v| v == "deny")
-        || answer.pointer("/decision").is_some_and(|v| v == "deny")
-        || answer.pointer("/block").and_then(Value::as_str).is_some_and(|v| !v.is_empty())
+/// Claude 의 답이 기대한 꼴인지. 막을 때는 Claude 의 결정 칸이 `deny` 이고, 지나갈 때는 빈 객체다. `ask`·`allow` 도 없어야 한다.
+fn answers(out: &Output, denied: bool) -> bool {
+    let Ok(answer) = serde_json::from_slice::<Value>(&out.stdout) else { return false };
+    if denied {
+        answer.pointer("/hookSpecificOutput/permissionDecision").is_some_and(|v| v == "deny")
+    } else {
+        answer == json!({})
+    }
 }
 
 /// 막지 않은 것과 잘못 막은 것을 한꺼번에 알린다.
 fn check(home: &Sandbox, calls: impl IntoIterator<Item = Value>, code: i32) {
     let right = |input: &Value| {
         let out = call(home, "claude", input, &[]);
-        out.status.code() == Some(code) && denies(&out) == (code == 2)
+        out.status.code() == Some(code) && answers(&out, code == 2)
     };
     let wrong: Vec<_> = calls.into_iter().filter(|input| !right(input)).map(|input| input.to_string()).collect();
-    assert!(wrong.is_empty(), "종료 코드 {code} 와 그에 맞는 거부 JSON 이어야 하는 {}건\n{}", wrong.len(), wrong.join("\n"));
+    assert!(wrong.is_empty(), "종료 코드 {code} 와 그에 맞는 답이어야 하는 {}건\n{}", wrong.len(), wrong.join("\n"));
 }
 
 #[test]

@@ -31,19 +31,35 @@ fn is_key_path(path: &str) -> bool {
     path.rsplit(['/', '\\']).next().unwrap_or_default().split(':').any(is_key_name)
 }
 
-/// 글을 어디에서 끊어 읽는지.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Boundary {
-    /// 코드·변수·파이프의 글. 공백에서도 끊는다.
-    Text,
-    /// 셸이 이미 나눈 파일 인자. 남은 공백은 따옴표 안의 것이라 파일 이름의 일부다.
-    FileArg,
+/// 낱말이 끝나는 글자. 공백도 여기에 든다.
+fn is_delimiter(c: char) -> bool {
+    c.is_whitespace() || ",{}()[]=;|<>@\"'`".contains(c)
 }
 
 /// 글에 적힌 첫 개인키 경로. 공백이 든 경로 하나일 수도, `--in=파일`·`{a,b}` 처럼 여럿이 붙은 것일 수도 있다.
-fn key_in(text: &str, boundary: Boundary) -> Option<&str> {
-    let pieces = text.split(move |c: char| (boundary == Boundary::Text && c.is_whitespace()) || ",{}()[]=;|<>@\"'`".contains(c));
-    std::iter::once(text).chain(pieces).find(|piece| is_key_path(piece))
+fn key_in(text: &str) -> Option<&str> {
+    std::iter::once(text).chain(text.split(is_delimiter)).find(|piece| is_key_path(piece))
+}
+
+/// 셸 낱말을 따옴표 밖에서만 끊는다. 따옴표 안의 공백과 구두점은 파일 이름의 일부다.
+fn arg_pieces(word: &str, shell: Shell) -> Vec<String> {
+    let chars: Vec<char> = word.chars().collect();
+    let (mut pieces, mut from, mut i) = (Vec::new(), 0, 0);
+    while i < chars.len() {
+        if escapes(&chars, i, shell) {
+            i += 2;
+        } else if matches!(chars[i], '"' | '\'') {
+            i = skip(&chars, i, shell, 0);
+        } else {
+            if is_delimiter(chars[i]) {
+                pieces.push(chars[from..i].iter().collect());
+                from = i + 1;
+            }
+            i += 1;
+        }
+    }
+    pieces.push(chars.get(from..).unwrap_or_default().iter().collect());
+    pieces
 }
 
 fn is_pattern_reader(name: &str) -> bool {
@@ -74,7 +90,7 @@ fn is_carrier(name: &str) -> bool {
 }
 
 /// 찾을 글이나 프로그램을 뺀, 파일일 수 있는 인자.
-fn files_of<'a>(name: &str, args: &'a [String]) -> Vec<&'a str> {
+fn files_of(name: &str, args: &[String]) -> Vec<usize> {
     let powershell = matches!(name, "select-string" | "sls");
     let named: &Regex = if powershell { re!(r"(?i)^-pattern$") } else { re!(r"^(?:-[A-Za-z]*[ef]|--(?:regexp|expression|file)(?:=.*)?|(?i:/[cg]:.*))$") };
     let (mut pattern_known, mut out, mut i) = (args.iter().any(|arg| named.is_match(arg)), Vec::new(), 0);
@@ -83,10 +99,10 @@ fn files_of<'a>(name: &str, args: &'a [String]) -> Vec<&'a str> {
         if powershell && arg.eq_ignore_ascii_case("-pattern") {
             i += 1;
         } else if powershell && re!(r"(?i)^-(?:literal)?path$").is_match(arg) {
-            out.extend(args.get(i).map(String::as_str));
+            out.extend((i < args.len()).then_some(i));
             i += 1;
         } else if arg.starts_with('-') || pattern_known {
-            out.push(arg);
+            out.push(i - 1);
         } else {
             pattern_known = true;
         }
@@ -104,7 +120,7 @@ fn code_reads(name: &str, code: &str) -> bool {
         re!(r#"//[^\n]*|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`[^`]*`"#)
     };
     let opens = re!(r"(?i)open|read|load|exec|spawn|system|(?-u:\b)(?:run|file|cat)(?-u:\b)").is_match(&code);
-    opens && strings.find_iter(&code).any(|found| key_in(&re!(r"\{[^{}]*\}").replace_all(found.as_str(), ""), Boundary::Text).is_some())
+    opens && strings.find_iter(&code).any(|found| key_in(&re!(r"\{[^{}]*\}").replace_all(found.as_str(), "")).is_some())
 }
 
 /// 파이프로 넘긴 낱말을 코드로 읽는다. PowerShell 의 `@'…'@` 안에서는 따옴표가 글자다.
@@ -157,32 +173,40 @@ impl Script {
             re!(r"(?P<value>[^;\n|]*)\|\s*while\s+(?:IFS=\S*\s+)?read\s+(?:-r\s+)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)"),
         ] {
             for found in binding.captures_iter(text) {
-                if let Some(key) = key_in(&found["value"], Boundary::Text) {
+                if let Some(key) = key_in(&found["value"]) {
                     self.names.insert(found["name"].to_owned(), key.to_owned());
                 }
             }
         }
     }
 
-    /// 낱말에 적힌 개인키 경로. 아는 변수는 담긴 경로로 바꾸어 본다.
-    fn key_of(&self, word: &str, boundary: Boundary) -> Option<String> {
+    /// 따옴표를 벗긴 글에서 아는 변수를 담긴 경로로 바꾼다.
+    fn filled(&self, word: &str) -> String {
         let word = plain(word, self.shell);
         let variable = re!(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?(?i:\.(?:FullName|PSPath|Path|Name)(?-u:\b))?");
-        let filled = variable.replace_all(&word, |found: &regex::Captures| self.names.get(&found[1]).unwrap_or(&found[0].to_owned()).clone());
-        key_in(&filled, boundary).map(str::to_owned)
+        variable.replace_all(&word, |found: &regex::Captures| self.names.get(&found[1]).unwrap_or(&found[0].to_owned()).clone()).into_owned()
     }
 
-    fn any_key<'a>(&self, words: impl IntoIterator<Item = &'a str>, boundary: Boundary) -> bool {
+    /// 코드·파이프의 글에 적힌 개인키 경로.
+    fn key_of(&self, word: &str) -> Option<String> {
+        key_in(&self.filled(word)).map(str::to_owned)
+    }
+
+    /// 파일 인자로 쓴 낱말 가운데 개인키 파일이 있는지. 낱말은 따옴표를 벗기지 않은 것이다.
+    fn any_file<'a>(&self, words: impl IntoIterator<Item = &'a String>) -> bool {
         // `-g '!*.key'` 와 `--exclude=*.key` 는 읽지 않겠다는 말이다.
-        words.into_iter().filter(|word| !word.starts_with('!') && !word.starts_with("--exclude")).any(|word| self.key_of(word, boundary).is_some())
+        let wanted = |word: &&String| Some(plain(word, self.shell)).is_some_and(|word| !word.starts_with('!') && !word.starts_with("--exclude"));
+        words.into_iter().filter(wanted).any(|word| {
+            is_key_path(&self.filled(word)) || arg_pieces(word, self.shell).iter().any(|piece| is_key_path(&self.filled(piece)))
+        })
     }
 
     /// 파이프라인의 한 단계가 개인키를 읽는지. `before` 는 앞 단계들이다.
     fn stage_reads(&self, stage: &Stage, before: &[Stage]) -> bool {
-        let given = before.iter().flat_map(|stage| &stage.words).find_map(|word| self.key_of(word, Boundary::Text));
+        let given = before.iter().flat_map(|stage| &stage.words).find_map(|word| self.key_of(word));
         let static_read = re!(r"(?i)\]::(?:ReadAll(?:Text|Lines|Bytes)|ReadLines|Open(?:Read|Text)?)\(");
-        stage.inputs.iter().any(|file| !file.starts_with('(') && self.key_of(file, Boundary::FileArg).is_some())
-            || stage.words.iter().any(|word| static_read.is_match(word) && self.key_of(word, Boundary::Text).is_some())
+        stage.inputs.iter().any(|file| !file.starts_with('(') && self.any_file([file]))
+            || stage.words.iter().any(|word| static_read.is_match(word) && self.key_of(word).is_some())
             || stage.words.iter().chain(&stage.inputs).any(|word| self.substitution_reads(word))
             || stage.blocks.iter().any(|block| self.reads_inner(block, self.shell, given.as_deref()))
             || self.command_reads(command_start(&without_assignment(&stage.words), self.shell), stage, before, given.is_some())
@@ -225,13 +249,13 @@ impl Script {
             "cat" | "type" if given && self.shell == Shell::PowerShell => true,
             "openssl" => {
                 let written = |at: usize| at > 0 && matches!(args[at - 1].as_str(), "-out" | "-keyout");
-                self.any_key(args.iter().enumerate().filter(|(at, _)| !written(*at)).map(|(_, arg)| arg.as_str()), Boundary::FileArg)
+                self.any_file(rest.iter().enumerate().filter(|(at, _)| !written(*at)).map(|(_, word)| word))
             }
             // `getline` 으로 여는 파일은 프로그램 안에 적는다.
-            "awk" | "gawk" | "mawk" if args.iter().any(|arg| arg.contains("getline")) => self.any_key(args.iter().map(String::as_str), Boundary::Text),
-            _ if is_pattern_reader(&name) => self.any_key(files_of(&name, &args), Boundary::FileArg),
-            _ if is_reader(&name) => self.any_key(args.iter().map(String::as_str), Boundary::FileArg),
-            _ if is_interpreter(&name) => self.interpreter_reads(&name, &args, stage, before),
+            "awk" | "gawk" | "mawk" if args.iter().any(|arg| arg.contains("getline")) => args.iter().any(|arg| key_in(&self.filled(arg)).is_some()),
+            _ if is_pattern_reader(&name) => self.any_file(files_of(&name, &args).into_iter().map(|at| &rest[at])),
+            _ if is_reader(&name) => self.any_file(rest),
+            _ if is_interpreter(&name) => self.interpreter_reads(&name, rest, stage, before),
             _ if is_posix_shell(&name) => match args.iter().position(|arg| re!(r"^-[a-z]*c$").is_match(arg)) {
                 Some(at) => args.get(at + 1).is_some_and(|script| self.reads_inner(script, Shell::Posix, None)),
                 None => stage.texts.iter().any(|script| self.reads_inner(script, Shell::Posix, None)),
@@ -247,7 +271,7 @@ impl Script {
                 let quoted = || args.iter().any(|arg| arg.contains(char::is_whitespace) && self.reads_inner(arg, Shell::Posix, None));
                 let program = |word: &String| Some(executable(word, self.shell)).filter(|name| is_reader(name) || is_interpreter(name) || is_posix_shell(name));
                 let Some((at, inner)) = rest.iter().enumerate().find_map(|(at, word)| Some((at, program(word)?))) else { return quoted() };
-                let found = matches!(name.as_str(), "find" | "xargs") && is_reader(&inner) && (given || self.any_key(args[..at].iter().map(String::as_str), Boundary::FileArg));
+                let found = matches!(name.as_str(), "find" | "xargs") && is_reader(&inner) && (given || self.any_file(&rest[..at]));
                 found || self.command_reads(&rest[at..], stage, before, false) || quoted()
             }
             _ => false,
@@ -255,9 +279,10 @@ impl Script {
     }
 
     /// 인터프리터가 한 줄 코드·표준 입력의 코드로 개인키를 열거나, 스크립트에 그 경로를 넘기는지.
-    fn interpreter_reads(&self, name: &str, args: &[String], stage: &Stage, before: &[Stage]) -> bool {
+    fn interpreter_reads(&self, name: &str, words: &[String], stage: &Stage, before: &[Stage]) -> bool {
         let (mut is_code, mut started) = (false, false);
-        for arg in args {
+        for word in words {
+            let arg = &plain(word, self.shell);
             if is_code {
                 if arg.starts_with('-') {
                     continue;
@@ -274,7 +299,7 @@ impl Script {
                 }
                 started = true;
             } else {
-                if self.any_key([arg.as_str()], Boundary::FileArg) {
+                if self.any_file([word]) {
                     return true;
                 }
                 started |= !arg.starts_with('-');
