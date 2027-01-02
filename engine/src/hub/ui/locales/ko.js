@@ -443,6 +443,7 @@ export default {
   "errorDetail.no_rule_to_supersede": "{conflictId}: 대체할 규칙이 더는 없습니다. 기존 규칙을 유지하거나 제안을 고쳐 쓰세요",
   "errorDetail.north_star_changed": "{conflictId}: 핵심 의도는 더 이상 이 충돌의 원인이 아닙니다. 기존 규칙 유지를 고르세요",
   "errorDetail.bad_artifact_hash": "산출물 SHA-256은 16진수 64자리여야 합니다",
+  "errorDetail.bad_commit": "커밋은 16진수 {min}~{max}자리인 Git SHA여야 합니다",
   "errorDetail.artifact_too_large": "산출물은 {maxBytes}바이트를 넘을 수 없습니다",
   "errorDetail.path_control_character": "{path}: 제어 문자를 쓸 수 없습니다",
   "errorDetail.path_absolute": "{path}: 저장소 루트를 기준으로 한 상대 경로로 적으세요",

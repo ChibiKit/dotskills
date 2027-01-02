@@ -443,6 +443,7 @@ export default {
   "errorDetail.no_rule_to_supersede": "{conflictId} ya no apunta a ninguna regla. Mantén la regla existente o corrige la propuesta",
   "errorDetail.north_star_changed": "El propósito central ya no causa {conflictId}. Mantén la regla existente",
   "errorDetail.bad_artifact_hash": "El SHA-256 del artefacto debe tener 64 dígitos hexadecimales",
+  "errorDetail.bad_commit": "El commit debe ser un SHA de Git de entre {min} y {max} dígitos hexadecimales",
   "errorDetail.artifact_too_large": "Un artefacto no puede superar los {maxBytes} bytes",
   "errorDetail.path_control_character": "{path}: no se permiten caracteres de control",
   "errorDetail.path_absolute": "{path}: escribe la ruta relativa a la raíz del repositorio",

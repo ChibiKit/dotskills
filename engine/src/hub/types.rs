@@ -8,6 +8,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 pub use super::clash::RuleClash;
+pub use super::commit::CommitId;
 pub use super::error::{HubError, HubResult, InputProblem, MissingProof, PathProblem};
 pub use super::proof::Evidence;
 
@@ -584,10 +585,16 @@ impl Node {
 }
 
 impl Stamp {
+    /// 가리키는 커밋. 형식을 검사하지 않던 허브의 기록에는 커밋이 아닌 값도 있다.
+    #[must_use]
+    pub fn commit(&self) -> Option<CommitId> {
+        self.commit_sha.parse().ok()
+    }
+
     fn has_evidence(&self, stage: StampStage) -> bool {
         self.stage == stage
             && self.verdict == StampVerdict::Pass
-            && !self.commit_sha.trim().is_empty()
+            && self.commit().is_some()
             && !self.test_cmd.trim().is_empty()
     }
 

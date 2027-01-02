@@ -63,6 +63,7 @@ pub enum InputProblem {
     NoRuleToSupersede { id: ConflictId },
     NorthStarChanged { id: ConflictId },
     BadArtifactHash,
+    BadCommit,
     ArtifactTooLarge { max_bytes: usize },
     Other(String),
 }
@@ -125,6 +126,7 @@ impl InputProblem {
             Self::NoRuleToSupersede { id } => ("no_rule_to_supersede", json!({ "conflictId": id })),
             Self::NorthStarChanged { id } => ("north_star_changed", json!({ "conflictId": id })),
             Self::BadArtifactHash => ("bad_artifact_hash", json!({})),
+            Self::BadCommit => ("bad_commit", json!({ "min": CommitId::MIN, "max": CommitId::MAX })),
             Self::ArtifactTooLarge { max_bytes } => ("artifact_too_large", json!({ "maxBytes": max_bytes })),
             Self::Other(_) => return None,
         })
@@ -142,6 +144,7 @@ impl fmt::Display for InputProblem {
                 write!(f, "the North Star no longer causes {id}; resolve it with keep-existing or pass the current northStar")
             }
             Self::BadArtifactHash => f.write_str("artifactSha256 must be 64 hex digits"),
+            Self::BadCommit => write!(f, "the commit must be a Git SHA of {} to {} hex digits", CommitId::MIN, CommitId::MAX),
             Self::ArtifactTooLarge { max_bytes } => write!(f, "an artifact must not exceed {max_bytes} bytes"),
             Self::Other(message) => f.write_str(message),
         }

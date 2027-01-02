@@ -23,7 +23,7 @@ fn spec(store: &mut HubStore) -> SpecId {
 fn stamp(stage: StampStage, reviewer: &str, author: &str) -> NewStamp {
     NewStamp {
         stage,
-        commit_sha: "abc123".into(),
+        commit_sha: "abc1234".into(),
         test_cmd: "cargo test".into(),
         test_summary: "ok".into(),
         reviewer_model: reviewer.into(),

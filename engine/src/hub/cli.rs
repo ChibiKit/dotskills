@@ -1,12 +1,13 @@
 //! `dotskills hub` 의 인자를 읽어 `HubStore` 를 부르고 결과를 JSON 으로 낸다. 규칙과 SQL 은 모두 저장소에 있다.
 use super::artifacts::{read_source, ArtifactMeta};
+use super::base::{Base, Target};
 use super::brief::{BriefFormat, BriefTarget};
 use super::budget::BudgetRequest;
 use super::checkpoint::Worktree;
 use super::intel::{ProposeAction, Resolution, ReviseSpec, SimilarSpec};
 use super::server::Port;
 use super::settings::Settings;
-use super::spec_cli::{self, Seen};
+use super::spec_cli;
 use super::store::*;
 use super::types::*;
 use serde::Serialize;
@@ -266,7 +267,7 @@ fn out(value: impl Serialize) -> Result<Value> {
 
 fn spec(store: &mut HubStore, a: &Args, semantic: Option<&dyn Semantic>) -> Result<Value> {
     let by = a.author().to_owned();
-    let seen = Seen::read(a.word(1), a.opt("base-version"), a.opt("base-nodes"))?;
+    let seen = spec_cli::seen(a.word(1), a.opt("base-version"), a.opt("base-nodes"))?;
     let stale = |e| Error(spec_cli::stale(e));
     match a.word(1) {
         "create" => {
@@ -306,7 +307,7 @@ fn spec(store: &mut HubStore, a: &Args, semantic: Option<&dyn Semantic>) -> Resu
                 update_nodes: Vec::new(),
             };
             let id = a.id("spec")?;
-            out(store.at_version(seen.map(|s| s.base(id)), |store| store.revise_spec(id, &change)).map_err(stale)?)
+            out(store.at_version(Base::of(Target::revise(id, &change), seen), |store| store.revise_spec(id, &change)).map_err(stale)?)
         }
         "list" => out(store.list_specs()?),
         "show" => {
@@ -321,7 +322,7 @@ fn spec(store: &mut HubStore, a: &Args, semantic: Option<&dyn Semantic>) -> Resu
                 ..SpecPatch::default()
             };
             let id = a.id("spec")?;
-            out(store.at_version(seen.map(|s| s.base(id)), |store| store.update_spec(id, &patch)).map_err(stale)?)
+            out(store.at_version(Base::of(Target::patch(id, &patch), seen), |store| store.update_spec(id, &patch)).map_err(stale)?)
         }
         "add-node" => {
             let id = a.id("spec")?;
@@ -337,7 +338,7 @@ fn spec(store: &mut HubStore, a: &Args, semantic: Option<&dyn Semantic>) -> Resu
                 position: a.number("position")?,
                 created_by: by,
             };
-            out(store.at_version(seen.map(|s| s.base(id)), |store| store.add_node(&node)).map_err(stale)?)
+            out(store.at_version(Base::of(Target::add_node(id), seen), |store| store.add_node(&node)).map_err(stale)?)
         }
         "conflicts" => out(store.list_conflicts(a.parsed("spec")?, a.parsed("status")?)?),
         "resolve-conflict" => {

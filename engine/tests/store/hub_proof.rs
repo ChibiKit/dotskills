@@ -40,6 +40,10 @@ impl Case {
     }
 
     fn stamp_by(&mut self, stage: StampStage, sha: &str, verdict: StampVerdict, reviewer: &str) {
+        self.try_stamp(stage, sha, verdict, reviewer).unwrap();
+    }
+
+    fn try_stamp(&mut self, stage: StampStage, sha: &str, verdict: StampVerdict, reviewer: &str) -> HubResult<Stamp> {
         let new = NewStamp {
             stage,
             commit_sha: sha.into(),
@@ -51,7 +55,13 @@ impl Case {
             verdict,
             notes: String::new(),
         };
-        self.store.add_stamp(self.id, &new).unwrap();
+        self.store.add_stamp(self.id, &new)
+    }
+
+    /// 커밋을 검사하지 않던 허브가 남긴 기록처럼, 가장 새 스탬프의 커밋을 그대로 바꿔 적는다.
+    fn recorded_as(&mut self, sha: &str) {
+        let db = Connection::open(self.store.path()).unwrap();
+        db.execute("UPDATE stamps SET commit_sha=?1 WHERE id=(SELECT max(id) FROM stamps)", [sha]).unwrap();
     }
 
     fn edit(&mut self, patch: IssuePatch) {
@@ -190,4 +200,103 @@ fn a_stamp_from_an_older_hub_counts_until_the_task_changes() {
     case.stamp(R2Fail, "abc1234", Fail);
     case.as_v202();
     case.refused("옛 기록도 가장 새 판정을 따른다");
+}
+
+/// 옛 허브에 있던 스탬프도 담당·우선순위·상위 이슈만 바꾼 것으로는 밀려나지 않는다.
+#[test]
+fn progress_does_not_outdate_a_stamp_from_an_older_hub() {
+    let progress = || IssuePatch { assignee: Some("someone".into()), priority: Some(IssuePriority::P0), ..IssuePatch::default() };
+    for before in [true, false] {
+        let mut case = Case::passed();
+        let parent = case.store.create_issue(&NewIssue { title: "Parent".into(), goal: "g".into(), ..NewIssue::default() }).unwrap().id;
+        if !before {
+            case.as_v202();
+        }
+        case.edit(progress());
+        case.edit(IssuePatch { parent_id: Some(Some(parent)), ..IssuePatch::default() });
+        if before {
+            case.as_v202();
+        }
+        case.done("진행 상황만 바꿨다");
+    }
+
+    let mut case = Case::passed();
+    case.edit(IssuePatch { goal: Some("Retry never".into()), ..progress() });
+    case.as_v202();
+    case.refused("내용도 함께 바꿨다");
+
+    // 무엇을 바꿨는지 적지 않던 허브의 편집은 내용을 바꾼 것으로 친다.
+    let mut case = Case::passed();
+    case.edit(progress());
+    Connection::open(case.store.path()).unwrap().execute("UPDATE events SET payload_json='{}' WHERE kind='issue.updated'", []).unwrap();
+    case.as_v202();
+    case.refused("무엇을 바꿨는지 알 수 없다");
+    case.stamp(R2Pass, "abc1234", Pass);
+    case.done("새로 검수했다");
+}
+
+/// `abc1234` 로 시작하는 서로 다른 두 커밋.
+fn two_commits() -> [String; 2] {
+    ["a", "b"].map(|rest| format!("abc1234{}", rest.repeat(33)))
+}
+
+#[test]
+fn a_stamp_must_name_a_commit() {
+    let mut case = Case::new();
+    for wrong in ["not-a-commit", "a", "abc123", "HEAD", "abc1234 def5678", "ａｂｃ１２３４", &"a".repeat(65)] {
+        for stage in [R1Pass, R2Pass, DoneProof] {
+            let error = case.try_stamp(stage, wrong, Pass, "model-b").expect_err(wrong);
+            assert_eq!(error.code(), "invalid_input", "{wrong}");
+        }
+    }
+    assert!(case.store.list_stamps(case.id).unwrap().is_empty());
+    for good in ["abc1234", " ABC1234 ", &"a".repeat(40), &"a".repeat(64)] {
+        case.stamp(R1Pass, good, Pass);
+    }
+}
+
+/// 검사하지 않던 허브가 남긴 값은 지우지 않되, 증거로도 치지 않는다.
+#[test]
+fn a_recorded_value_that_names_no_commit_proves_nothing() {
+    for wrong in ["not-a-commit", "a", "abc123"] {
+        let mut case = Case::new();
+        case.stamp(R2Pass, "abc1234", Pass);
+        case.recorded_as(wrong);
+        assert_eq!(case.to(IssueStatus::R2Pass).expect_err(wrong).code(), "proof_required");
+        case.stamp(R2Pass, "abc1234", Pass);
+        case.to(IssueStatus::R2Pass).unwrap();
+        case.recorded_as(wrong);
+        case.stamp(R1Pass, &format!("a{}", "b".repeat(39)), Pass);
+        case.refused(wrong);
+    }
+    for unknown in ["not-a-commit", "a", ""] {
+        let mut case = Case::passed();
+        case.stamp(R1Pass, "abc1234", Pass);
+        case.recorded_as(unknown);
+        case.refused("뒤의 기록이 어느 커밋인지 알 수 없다");
+        case.stamp(R2Pass, "abc1234", Pass);
+        case.done("새로 검수했다");
+    }
+}
+
+#[test]
+fn a_short_commit_that_fits_two_commits_needs_new_proof() {
+    let [first, second] = two_commits();
+    // 증거 뒤에 둘이 나타난다.
+    let mut case = Case::passed();
+    case.stamp(R1Pass, &first, Pass);
+    case.stamp(R1Pass, &second, Pass);
+    case.refused("증거의 abc1234 가 어느 쪽인지 알 수 없다");
+    case.stamp(R2Pass, "abc1234", Pass);
+    case.refused("줄인 값으로 다시 적어도 마찬가지다");
+    case.stamp(R2Pass, &second, Pass);
+    case.done("어느 커밋인지 밝혔다");
+
+    // 증거는 온전하지만 뒤의 기록이 줄여 적었다.
+    let mut case = Case::new();
+    case.stamp(R1Pass, &first, Pass);
+    case.stamp(R2Pass, &second, Pass);
+    case.to(IssueStatus::R2Pass).unwrap();
+    case.stamp(R1Pass, "abc1234", Pass);
+    case.refused("뒤의 abc1234 가 어느 쪽인지 알 수 없다");
 }

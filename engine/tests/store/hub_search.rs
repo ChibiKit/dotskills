@@ -229,7 +229,7 @@ fn v1_file_is_upgraded_without_losing_a_row() {
     let clash = propose(&mut store, "Sign-in latency", "Cut waiting time", wish);
     let _ = store.resolve_conflict(clash.conflicts[0].id, Resolution::Supersede, "encrypted now", "lead").unwrap();
     let issue = store.create_issue(&NewIssue { title: "결제인증모듈".into(), goal: "goal".into(), ..NewIssue::default() }).unwrap().id;
-    let stamp = json!({ "stage": "R1Pass", "commitSha": "abc", "testCmd": "t", "testSummary": "ok", "reviewerModel": "b", "authorModel": "a", "verdict": "pass" });
+    let stamp = json!({ "stage": "R1Pass", "commitSha": "abc1234", "testCmd": "t", "testSummary": "ok", "reviewerModel": "b", "authorModel": "a", "verdict": "pass" });
     store.add_stamp(issue, &serde_json::from_value(stamp).unwrap()).unwrap();
     let path = store.path().to_owned();
     drop(store);

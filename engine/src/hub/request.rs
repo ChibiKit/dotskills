@@ -1,5 +1,5 @@
 //! 요청 읽기: 머리를 형식 있는 값으로 바꾼다. 연결·시간·권한은 `server` 가 본다.
-use super::base::SeenSpec;
+use super::base::{self, SeenSpec};
 use super::server::{bad, ApiResult};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -87,11 +87,10 @@ impl Request {
     pub fn json_with_base<T: DeserializeOwned>(&self) -> ApiResult<(T, Option<SeenSpec>)> {
         let mut body: Map<String, Value> = self.json()?;
         let version = take(&mut body, "baseVersion", |value| {
-            value.as_i64().filter(|version| *version >= 1).ok_or_else(|| bad("baseVersion must be a positive integer"))
+            value.as_i64().and_then(base::seen_version).ok_or_else(|| bad("baseVersion must be a positive integer"))
         })?;
         let nodes = take(&mut body, "baseNodes", |value| {
-            let seen = value.as_object().and_then(|nodes| nodes.iter().map(|(id, at)| Some((id.parse().ok()?, at.as_str()?.to_owned()))).collect());
-            seen.ok_or_else(|| bad("baseNodes must map node ids to their updatedAt"))
+            base::seen_nodes(value).ok_or_else(|| bad("baseNodes must map node ids to their updatedAt"))
         })?;
         match (version, nodes) {
             (None, Some(_)) => Err(bad("baseNodes goes with baseVersion")),

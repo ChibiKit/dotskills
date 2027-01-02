@@ -443,6 +443,7 @@ export default {
   "errorDetail.no_rule_to_supersede": "{conflictId} が指すルールはもうありません。既存のルールを維持するか、提案を書き直してください",
   "errorDetail.north_star_changed": "「目指す姿」はもう {conflictId} の原因ではありません。既存のルールの維持を選んでください",
   "errorDetail.bad_artifact_hash": "成果物の SHA-256 は16進数64桁で入力してください",
+  "errorDetail.bad_commit": "コミットは16進数{min}〜{max}桁の Git SHA で入力してください",
   "errorDetail.artifact_too_large": "成果物は {maxBytes} バイト以下にしてください",
   "errorDetail.path_control_character": "{path}: 制御文字は使えません",
   "errorDetail.path_absolute": "{path}: リポジトリのルートからの相対パスで書いてください",

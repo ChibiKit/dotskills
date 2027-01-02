@@ -88,6 +88,60 @@ fn u02_a_revision_from_an_old_read_is_refused_whole() {
     server.post(&path, json!({ "note": "old client", "title": "Old client" })).data();
 }
 
+/// 밝힌 블록은 그 요청이 고치지 않아도 모두 견준다. 명령줄의 `--base-nodes` 와 같다.
+#[test]
+fn every_block_named_by_a_spec_write_is_compared() {
+    let server = Server::new();
+    let spec = spec(&server);
+    let (_, other) = (node(&server, &spec, "First"), node(&server, &spec, "Second"));
+    let path = format!("/api/specs/{spec}");
+    let seen = read(&server, &spec);
+    let refused = |seen: &Value| {
+        let before = read(&server, &spec);
+        for reply in [
+            server.post(&format!("{path}/revise"), based_on(seen, json!({ "note": "why", "title": "Mine" }))),
+            server.post(&format!("{path}/nodes"), based_on(seen, json!({ "kind": "Goal", "title": "Mine", "body": "" }))),
+            server.patch(&path, based_on(seen, json!({ "title": "Mine" }))),
+        ] {
+            assert_eq!(reply.fails(409, "STALE_BRIEF")["currentVersion"], before["spec"]["version"]);
+        }
+        assert_eq!(read(&server, &spec), before);
+    };
+    let mut stale = seen.clone();
+    stale["nodes"][1]["updatedAt"] = json!("stale");
+    refused(&stale);
+    server.patch(&format!("/api/nodes/{other}"), json!({ "title": "Theirs" })).data();
+    refused(&seen);
+    delete(&server, &other, &json!({})).data();
+    refused(&seen);
+    server.post(&format!("{path}/revise"), based_on(&read(&server, &spec), json!({ "note": "why", "title": "Mine" }))).data();
+}
+
+#[test]
+fn a_block_is_added_only_to_the_version_that_was_read() {
+    let server = Server::new();
+    let spec = spec(&server);
+    let path = format!("/api/specs/{spec}/nodes");
+    let new = |title: &str, base: Value| {
+        let mut body = json!({ "kind": "Goal", "title": title, "body": "" });
+        body.as_object_mut().unwrap().extend(base.as_object().unwrap().clone());
+        body
+    };
+    server.post(&path, new("One", json!({ "baseVersion": 1 }))).data();
+    assert_eq!(read(&server, &spec)["spec"]["version"], 2, "판을 밝힌 추가는 새 판이다");
+    assert_eq!(server.post(&path, new("Two", json!({ "baseVersion": 1 }))).fails(409, "STALE_BRIEF")["currentVersion"], 2);
+    server.post(&path, new("Two", json!({ "baseVersion": 0 }))).fails(400, "bad_request");
+    server.post(&path, new("Two", json!({ "baseNodes": {} }))).fails(400, "bad_request");
+    assert_eq!(titles(&read(&server, &spec)), ["One"]);
+
+    // 답을 잃고 다시 보낸 요청은 판이 올랐어도 처음의 답을 받는다.
+    let body = new("Two", json!({ "baseVersion": 2 }));
+    let first = keyed(&server, &path, "add", &body).data();
+    assert_eq!(keyed(&server, &path, "add", &body).data(), first);
+    server.post(&path, new("Three", json!({}))).data();
+    assert_eq!(titles(&read(&server, &spec)), ["One", "Two", "Three"]);
+}
+
 #[test]
 fn u03_a_block_changed_after_it_was_read_is_not_deleted() {
     let server = Server::new();

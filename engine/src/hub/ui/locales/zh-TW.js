@@ -443,6 +443,7 @@ export default {
   "errorDetail.no_rule_to_supersede": "{conflictId} 指向的規則已不存在。請保留現有規則或改寫提案",
   "errorDetail.north_star_changed": "核心目標已不再導致 {conflictId}。請改為保留現有規則",
   "errorDetail.bad_artifact_hash": "產出物 SHA-256 必須是 64 位十六進位數字",
+  "errorDetail.bad_commit": "提交必須是 {min} 到 {max} 位十六進位數字的 Git SHA",
   "errorDetail.artifact_too_large": "產出物不能超過 {maxBytes} 位元組",
   "errorDetail.path_control_character": "{path}：不允許使用控制字元",
   "errorDetail.path_absolute": "{path}：請填寫相對於儲存庫根目錄的路徑",

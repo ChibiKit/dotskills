@@ -2,7 +2,7 @@
 //! 상태 전이·증거·소유권·규칙 충돌은 명령줄과 같은 저장소가 판정한다.
 use super::{
     artifacts,
-    base::{Base, Relies, SeenSpec, Target},
+    base::{Base, Target},
     budget::BudgetRequest,
     intel::{ProposeSpec, Resolution, ResolveConflict, ReviseSpec},
     pool::{Lease, Pool},
@@ -71,10 +71,6 @@ fn stale(error: HubError) -> ApiError {
         HubError::StaleBrief { current } => current.parse().map_or_else(|_| HubError::StaleBrief { current }.into(), ApiError::stale_version),
         error => error.into(),
     }
-}
-
-fn base(target: Target, seen: Option<SeenSpec>) -> Option<Base> {
-    seen.map(|(version, nodes)| Base { target, version, nodes })
 }
 
 /// 본문에 `baseVersion` 과 `baseNodes` 만 받는 요청.
@@ -155,24 +151,23 @@ pub fn route(hub: &Hub, request: &Request, path: &[&str]) -> ApiResult<Response>
             let (mut patch, seen) = request.json_with_base::<SpecPatch>()?;
             let spec = id("spec", spec)?;
             patch.author = signed(patch.author);
-            let relies = if patch.status == Some(SpecStatus::Approved) { Relies::WholeSpec } else { Relies::TextOnly };
-            Response::ok(hub.write_at(base(Target::Spec(spec, relies), seen), |store| store.update_spec(spec, &patch))?)
+            Response::ok(hub.write_at(Base::of(Target::patch(spec, &patch), seen), |store| store.update_spec(spec, &patch))?)
         }
         (Post, ["specs", spec, "revise"]) => {
             let (mut change, seen) = request.json_with_base::<ReviseSpec>()?;
             let spec = id("spec", spec)?;
             change.author = signed(change.author);
-            let relies = Relies::Nodes(change.update_nodes.iter().map(|edit| edit.id).collect());
-            hub.create(request, base(Target::Spec(spec, relies), seen), |store| store.revise_spec(spec, &change))
+            hub.create(request, Base::of(Target::revise(spec, &change), seen), |store| store.revise_spec(spec, &change))
         }
         (Post, ["specs", spec, "nodes"]) => {
-            let (spec, mut node): (_, NewNode) = (id("spec", spec)?, request.json()?);
+            let (mut node, seen) = request.json_with_base::<NewNode>()?;
+            let spec = id("spec", spec)?;
             if node.spec_id.is_some() || node.issue_id.is_some() {
                 return Err(bad("the path names the spec; do not send specId or issueId"));
             }
             node.spec_id = Some(spec);
             node.created_by = signed(node.created_by);
-            hub.create(request, None, |store| store.add_node(&node))
+            hub.create(request, Base::of(Target::add_node(spec), seen), |store| store.add_node(&node))
         }
         (Post, ["specs", spec, "generate-issues"]) => {
             let spec = id("spec", spec)?;
@@ -181,12 +176,12 @@ pub fn route(hub: &Hub, request: &Request, path: &[&str]) -> ApiResult<Response>
         (Patch, ["nodes", node]) => {
             let (patch, seen) = request.json_with_base::<NodePatch>()?;
             let node = id("node", node)?;
-            Response::ok(hub.write_at(base(Target::Node(node), seen), |store| store.update_node(node, &patch, HUMAN))?)
+            Response::ok(hub.write_at(Base::of(Target::node(node), seen), |store| store.update_node(node, &patch, HUMAN))?)
         }
         (Delete, ["nodes", node]) => {
             let (NoFields {}, seen) = request.json_with_base()?;
             let node: NodeId = id("node", node)?;
-            hub.write_at(base(Target::Node(node), seen), |store| store.delete_node(node, HUMAN))?;
+            hub.write_at(Base::of(Target::node(node), seen), |store| store.delete_node(node, HUMAN))?;
             Response::ok(json!({ "deleted": node }))
         }
 

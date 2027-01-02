@@ -585,6 +585,10 @@ impl HubStore {
         if !new.artifact_sha256.is_empty() && !is_sha256(&new.artifact_sha256) {
             return Err(InputProblem::BadArtifactHash.into());
         }
+        // 비워 두면 기록으로만 남고 증거가 되지 않는다.
+        if !new.commit_sha.trim().is_empty() {
+            let _: CommitId = new.commit_sha.parse()?;
+        }
         if !new.stage.accepts(new.verdict) {
             return Err(HubError::invalid(format!("{} records a failed check, so its verdict must be fail", new.stage)));
         }

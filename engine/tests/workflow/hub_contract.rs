@@ -159,7 +159,7 @@ fn d04_a_failed_stage_cannot_carry_a_pass() {
     let issue = server.issue("Review");
     let path = format!("/api/issues/{issue}/stamps");
     let stamp = |stage: &str, verdict: &str| {
-        server.post(&path, json!({ "stage": stage, "commitSha": "abc", "testCmd": "cargo test", "testSummary": "ok", "reviewerModel": "r", "authorModel": "a", "verdict": verdict }))
+        server.post(&path, json!({ "stage": stage, "commitSha": "abc1234", "testCmd": "cargo test", "testSummary": "ok", "reviewerModel": "r", "authorModel": "a", "verdict": verdict }))
     };
     for stage in ["R1Fail", "R2Fail"] {
         stamp(stage, "pass").fails(400, "invalid_input");

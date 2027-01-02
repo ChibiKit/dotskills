@@ -1,4 +1,5 @@
 //! 행 읽기와 한 트랜잭션 안에서 여러 저장 연산이 함께 쓰는 조각. 이벤트 기록과 번호 발급도 여기 있다.
+use super::brief;
 use super::store::{ImportIssue, IssueFilter, IssuePatch, IssueSummary, NewEvent, NewIssue, NewNode, NewSpec, NodePatch};
 use super::dag::Dag;
 use super::types::*;
@@ -304,6 +305,7 @@ pub(super) fn insert_issue(tx: &Connection, new: &NewIssue) -> HubResult<Issue> 
 pub(super) fn edit_issue(tx: &Connection, mut issue: Issue, patch: &IssuePatch, agent: &str) -> HubResult<Issue> {
     ensure_open(&issue)?;
     let (id, patch) = (issue.id, patch.clone());
+    let before = brief::scope_hash(tx, &issue)?;
     set(&mut issue.title, patch.title);
     set(&mut issue.goal, patch.goal);
     set(&mut issue.priority, patch.priority);
@@ -334,7 +336,8 @@ pub(super) fn edit_issue(tx: &Connection, mut issue: Issue, patch: &IssuePatch, 
             text(&issue.needs), text(&issue.fails), issue.verify_cmd, issue.updated_at, issue.spec_id, issue.parent_id
         ],
     )?;
-    log(tx, Some(id), issue.spec_id, agent, "issue.updated", &issue.title, json!({}))?;
+    let payload = json!({ "scopeChanged": brief::scope_hash(tx, &issue)? != before });
+    log(tx, Some(id), issue.spec_id, agent, "issue.updated", &issue.title, payload)?;
     Ok(issue)
 }
 
