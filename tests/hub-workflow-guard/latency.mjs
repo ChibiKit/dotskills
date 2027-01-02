@@ -1,5 +1,5 @@
 /**
- * 지연 측정. 시험이 아니라 사람이 부른다: node tests/hub-workflow-guard/latency.mjs <엔진> [횟수=200]
+ * 지연 측정. 시험이 아니라 사람이 부른다: node tests/hub-workflow-guard/latency.mjs <엔진> [횟수=100]
  * 단계마다 따로 잰다. 훅 전체에는 node 를 띄우는 시간이 들어 있으므로 그 바탕값도 함께 낸다.
  */
 import fs from "node:fs";
@@ -9,7 +9,7 @@ import { createTempDir, removeTempDir } from "../../scripts/lib/tmp-cleanup.mjs"
 import { handler, write } from "./support.mjs";
 import { wantsHubCheck } from "../../plugins/verify-harness/scripts/hub-workflow-guard.mjs";
 
-const [engine, count = "200"] = process.argv.slice(2), runs = Number(count);
+const [engine, count = "100"] = process.argv.slice(2), runs = Number(count);
 if (!engine || !Number.isInteger(runs) || runs < 1) throw new Error("사용법: latency.mjs <엔진> [횟수]");
 const base = createTempDir("dotskills-test-latency-"), hub = path.join(base, "hub"), plain = path.join(base, "plain"), dot = path.join(base, "dot");
 const env = { ...process.env, DOTSKILLS_HOME: dot, DOTSKILLS_BIN: path.resolve(engine) };
