@@ -8,6 +8,7 @@ import { describeReport, instructionReport, summaryCheck } from "../lib/instruct
 import { detectMachine, findCommand, writeMachine } from "../lib/machine.mjs";
 import { disablePlugins, readManifest } from "../lib/ownership.mjs";
 import { loadLocalPlugins, loadRegistry, missingRequirements, resolveHosts, resolvePlugins } from "../lib/registry.mjs";
+import { inspectWorkflowHooks } from "../lib/workflow-hooks.mjs";
 import { engineFile, env, home, parse, ROOT, UsageError } from "./context.mjs";
 
 export function doctor(args) {
@@ -55,8 +56,12 @@ export function doctor(args) {
     else if (!commands.length) add("warn", "grok hooks", `등록된 훅이 없습니다(${file}). dotskills install 을 실행하십시오`);
     else add(gone.length ? "warn" : "ok", "grok hooks", gone.length ? `훅이 부르는 파일이 없습니다: ${gone[0]}. dotskills install 로 다시 놓으십시오` : `훅 ${commands.length}개. 대화형 세션에서는 /hooks-trust 로 폴더를 신뢰해야 돕니다`);
   }
-  const saved = loadConfig({ env, home }).config.enabledPlugins;
-  for (const [name, { enabled, reason, plugin }] of resolvePlugins({ registry, config, env, home })) {
+  const saved = loadConfig({ env, home }).config.enabledPlugins, resolved = resolvePlugins({ registry, config, env, home });
+  if (manifest && resolved.get("verify-harness")?.enabled) {
+    const runs = version?.status === 0;
+    for (const { status, name, detail } of inspectWorkflowHooks({ root: ROOT, home, env, hosts, engine: runs ? engineFile : null, version: runs ? version.stdout.trim() : "" })) add(status, name, detail);
+  }
+  for (const [name, { enabled, reason, plugin }] of resolved) {
     const missing = missingRequirements(plugin, { env, home });
     // 껐다고 적혀 있어도 등록이 남아 있으면 훅은 계속 돈다.
     const left = !enabled && saved[name] === false ? disablePlugins({ root: ROOT, env, home, plugins: new Set([name]), dry: true }) : null;

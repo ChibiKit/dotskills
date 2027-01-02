@@ -38,13 +38,14 @@ test("어떤 순서로 등록돼 있어도 다시 설치하면 신뢰한 자리�
     install();
     const fresh = read();
     assert.deepEqual(Object.keys(fresh).sort(), ["PostToolUse", "PreToolUse", "Stop"]);
-    assert.equal(fresh.Stop.length, secreview ? 2 : 1);
+    assert.equal(fresh.Stop.length, secreview ? 3 : 2);
+    const stopAt = fresh.Stop.toReversed().findIndex((entry) => entry.hooks[0].command.includes("secreview-worktree-cleanup")) + 1;
     assert.equal(fresh.PostToolUse.length, 3);
     // 실제 PC 처럼 설치기가 만드는 순서와 반대이고, 앞뒤에 남의 훅이 있다.
     const mixed = Object.fromEntries(Object.entries(fresh).map(([event, groups]) => [event, [group("node first.mjs", "Read"), ...groups.toReversed(), group("node last.mjs")]]));
     write(mixed);
     const trusted = positions(mixed);
-    if (secreview) assert.match(trusted["Stop:1:0"], /secreview-worktree-cleanup/);
+    if (secreview) assert.match(trusted[`Stop:${stopAt}:0`], /secreview-worktree-cleanup/);
     install();
     assert.deepEqual(positions(read()), trusted);
     install();
