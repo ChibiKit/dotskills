@@ -12,8 +12,41 @@ import path from "node:path";
 
 const WINDOWS = process.platform === "win32";
 // taskkill 은 WMI 로 모든 프로세스를 훑는다: 프로세스 1,100개인 PC 에서 4.5~5.5초, 16개가 함께 돌면 약 10초(실측). WMI 가 불안정하면 상태 1 로 실패한다.
-// shortcut: REAP_MS 안에 taskkill 이 한 번도 성공하지 못하면 CLI 만 끝내고 그 자식은 남을 수 있다. 실제로 보이면 WMI 를 쓰지 않는 나열로 바꾼다.
-const TASKKILL_MS = 15_000, REAP_MS = 30_000, RETRY_MS = 200;
+// 그래서 한 번 멈추거나 거듭 실패하면 WMI 를 쓰지 않는 TREE_KILL 도 함께 돌린다. 먼저 성공한 쪽에서 끝난다.
+const TASKKILL_MS = 10_000, TASKKILL_TRIES = 4, REAP_MS = 30_000, RETRY_MS = 200;
+
+/**
+ * 커널의 프로세스 목록(Toolhelp)으로 자손을 찾아 잎부터 끝낸다. 한 번에 2~3초, 40개가 함께 돌면 7초쯤 걸려(실측) taskkill 이 안 될 때만 쓴다.
+ * 부모가 끝나고 번호가 다시 쓰였으면 남의 프로세스가 자식처럼 보인다. 부모보다 먼저 시작한 것은 자식이 아니다.
+ * shortcut: 목록을 뜬 뒤에 새로 뜬 자손은 놓친다. 그런 CLI 가 보이면 Job Object 로 묶는다.
+ */
+const TREE_KILL = `
+$ErrorActionPreference = 'Stop'
+Add-Type -Namespace Jev -Name Native -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Entry { public uint size, usage, pid; public IntPtr heap; public uint module, threads, parent; public int priority; public uint flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string exe; }
+[DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool Process32FirstW(IntPtr snapshot, ref Entry entry);
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool Process32NextW(IntPtr snapshot, ref Entry entry);
+'@
+$snapshot = [Jev.Native]::CreateToolhelp32Snapshot(2, 0)
+$entry = New-Object Jev.Native+Entry
+$entry.size = [Runtime.InteropServices.Marshal]::SizeOf($entry)
+$children = @{}
+$more = [Jev.Native]::Process32FirstW($snapshot, [ref]$entry)
+while ($more) {
+  $children[[int]$entry.parent] = @($children[[int]$entry.parent]) + [int]$entry.pid
+  $more = [Jev.Native]::Process32NextW($snapshot, [ref]$entry)
+}
+$tree = New-Object Collections.ArrayList
+[void]$tree.Add([Diagnostics.Process]::GetProcessById(ROOT_PID))
+for ($i = 0; $i -lt $tree.Count; $i++) {
+  foreach ($id in $children[$tree[$i].Id]) {
+    if (!$id) { continue }
+    try { $p = [Diagnostics.Process]::GetProcessById($id); if ($p.StartTime -ge $tree[$i].StartTime) { [void]$tree.Add($p) } } catch { }
+  }
+}
+for ($i = $tree.Count - 1; $i -ge 0; $i--) { try { $tree[$i].Kill() } catch { } }
+`;
 
 const [cwdMode, file, ...args] = process.argv.slice(2), cwd = process.cwd();
 process.chdir(path.parse(cwd).root); // 여기 머물면 윈도우에서 작업 폴더를 지울 수 없다
@@ -36,16 +69,41 @@ process.once("disconnect", stop);
 
 function killGroup() { try { process.kill(-child.pid, "SIGKILL"); } catch { /* 남은 것이 없다 */ } }
 
-/** taskkill 을 한 번 부른다. 멈추면 그것을 끝내고 기다리지 않는다. @returns {Promise<boolean>} 성공했는지 */
-function taskkill(ms) {
+const tools = new Set();
+/** 시스템 폴더의 도구를 한 번 부른다. 멈추면 그것을 끝내고 기다리지 않는다. @returns {Promise<boolean>} 성공했는지 */
+function runTool(tool, args, ms) {
   return new Promise(resolve => {
     // PATH 가 비었거나 바뀌어도 찾도록 시스템 폴더의 것을 부른다.
-    const killer = spawn(path.join(process.env.SystemRoot || "", "System32", "taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    const timer = setTimeout(() => { killer.kill("SIGKILL"); resolve(false); }, ms);
-    const done = ok => { clearTimeout(timer); resolve(ok); };
+    const killer = spawn(path.join(process.env.SystemRoot || "", "System32", tool), args, { stdio: "ignore", windowsHide: true });
+    tools.add(killer);
+    const done = ok => { clearTimeout(timer); tools.delete(killer); resolve(ok); };
+    const timer = setTimeout(() => { killer.kill("SIGKILL"); done(false); }, ms);
     killer.once("error", () => done(false));
     killer.once("exit", code => done(code === 0));
   });
+}
+
+const taskkill = ms => runTool("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], ms);
+const treeKill = ms => runTool("WindowsPowerShell\\v1.0\\powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", TREE_KILL.replace("ROOT_PID", child.pid)], ms);
+
+/** 성공할 때까지 until 안에서 되풀이한다. */
+async function killTree(until) {
+  let killed = false, giveUp;
+  const over = () => killed || ended() || Date.now() >= until;
+  const stuck = new Promise(resolve => { giveUp = resolve; });
+  const repeat = async (attempt, onFail = () => {}) => {
+    while (!over()) {
+      if (await attempt(until - Date.now())) { killed = true; return; }
+      onFail();
+      await sleep(RETRY_MS);
+    }
+  };
+  let tries = 0;
+  const t0 = Date.now();
+  await Promise.race([
+    repeat(ms => taskkill(Math.min(TASKKILL_MS, ms)), () => { if (++tries >= TASKKILL_TRIES || Date.now() - t0 >= TASKKILL_MS) giveUp(); }),
+    stuck.then(() => repeat(treeKill)),
+  ]);
 }
 
 async function stop() {
@@ -53,8 +111,8 @@ async function stop() {
   stopping = true;
   if (WINDOWS) {
     // CLI 만 먼저 끝내면 taskkill 이 그 자식을 찾지 못하므로, 직접 끝내는 것은 마지막이다.
-    const until = Date.now() + REAP_MS;
-    while (!ended() && Date.now() < until && !await taskkill(Math.min(TASKKILL_MS, until - Date.now()))) await sleep(RETRY_MS);
+    await killTree(Date.now() + REAP_MS);
+    for (const tool of tools) tool.kill("SIGKILL"); // 진 쪽이 아직 돌고 있을 수 있다
   } else if (!ended()) killGroup();
   if (!ended()) child.kill("SIGKILL");
   await Promise.race([exited, sleep(1000)]);

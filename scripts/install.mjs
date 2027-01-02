@@ -204,7 +204,7 @@ async function run(args, env, home) {
     }
   }
 
-  if (!installEngine({ root: ROOT, home: dotHome, env, dry })) failed();
+  if (!installEngine({ root: ROOT, home: dotHome, env, dry, force })) failed();
 
   if (isEnabled("gortex")) step(installGortex({ ...common, dotHome, skipDownload: flags.has("--skip-gortex-download") }));
   step(installTierGuardHooks({ ...common, plugins: ["jev", "verify-harness", "blind-audit"].filter(isEnabled) }));

@@ -11,7 +11,7 @@ import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
-import { findChrome, openBrowser, until } from "./support/chrome.mjs";
+import { findChrome, openBrowser, SLOW_CLOSE_MS, until } from "./support/chrome.mjs";
 import { createHub, NEXT, scenario } from "./support/hub-mock.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -84,7 +84,7 @@ test("T02: Chrome 이 시작하지 못하면 서버와 프로필을 치우고 �
   removeTempDir(temp);
 });
 
-test("T02: Browser.close 에 답이 없어도 정해진 시간 안에 프로세스와 프로필을 치운다", { skip: !findChrome() && "Chrome 이 없다", timeout: 60_000 }, async () => {
+test("T02: Browser.close 에 답이 없어도 정해진 시간 안에 프로세스와 프로필을 치운다", { skip: !findChrome() && "Chrome 이 없다", timeout: 90_000 }, async () => {
   const temp = createTempDir("dotskills-hub-ui-close-");
   const saved = process.env.DOTSKILLS_TEST_TMP;
   const { send } = WebSocket.prototype;
@@ -95,7 +95,9 @@ test("T02: Browser.close 에 답이 없어도 정해진 시간 안에 프로세�
     assert.equal(fs.readdirSync(temp).length, 1, "이 시험의 프로필");
     WebSocket.prototype.send = function (data) { if (data.includes("Browser.close")) withheld.push(() => send.call(this, data)); else send.call(this, data); };
     const closed = page.close().then(() => "closed");
-    const first = await Promise.race([closed, sleep(8000, "still waiting")]);
+    // 답을 영영 주지 않으므로, 답을 기다리는 구현은 아무리 오래 두어도 끝나지 않는다.
+    // 상한은 정리 단계의 몫을 더한 SLOW_CLOSE_MS 다. 평소의 닫기(8초)와 느린 정리는 chrome-support.test.mjs 가 지킨다.
+    const first = await Promise.race([closed, sleep(SLOW_CLOSE_MS, "still waiting", { ref: false })]);
     if (first !== "closed") { withheld.forEach((release) => release()); await closed; }
     assert.deepEqual([first, withheld.length, fs.readdirSync(temp)], ["closed", 1, []]);
     assert.throws(() => process.kill(page.pid, 0), { code: "ESRCH" }, "Chrome 이 끝났다");

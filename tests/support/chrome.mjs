@@ -44,19 +44,19 @@ async function helperPids(port, ms) {
 
 /**
  * Windows 에서는 본체만 끝내면 나머지 프로세스가 몇 초 더 살아 프로필을 쥔다. 본체에게 물어 둔 번호로 함께 끝낸다.
- * taskkill /T 는 바쁜 PC 에서 5초를 넘기기도 해서, 번호를 얻지 못했을 때만 쓴다.
+ * taskkill /T 는 바쁜 PC 에서 5~10초 걸리기도 해서 번호를 얻지 못했을 때만 쓴다. 도중에 끊으면 남은 프로세스가 프로필을 쥐므로 넉넉히 기다린다.
  */
 async function killTree(child, pids) {
   if (process.platform === "win32") {
-    if (!pids.length) await new Promise((done) => execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], { timeout: 1500, windowsHide: true }, done));
+    if (!pids.length) await new Promise((done) => execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], { timeout: TASKKILL_MS, windowsHide: true }, done));
     for (const pid of pids) try { process.kill(pid); } catch { /* 이미 끝났다 */ }
   }
   child.kill("SIGKILL");
 }
 
-/** 끝난 프로세스의 파일 잠금은 조금 늦게 풀린다. 1.5초까지 다시 지우고, 그래도 남으면 removeTempDir 가 0.5초 더 해 본다. */
+/** 끝난 프로세스의 파일 잠금은 조금 늦게 풀리고, 바쁜 PC 에서는 몇 초 걸린다. 지워지면 바로 돌아오고, 10초까지 다시 지운다. 그래도 남으면 removeTempDir 가 0.5초 더 해 본다. */
 async function removeProfile(profile) {
-  const end = Date.now() + 1500;
+  const end = Date.now() + REMOVE_MS;
   for (let wait = 25; process.env.DOTSKILLS_KEEP_TMP !== "1"; wait = Math.min(wait * 2, 200)) {
     try { await fs.promises.rm(profile, { recursive: true, force: true }); break; } catch (error) {
       if (!["EBUSY", "EPERM", "ENOTEMPTY"].includes(error.code) || Date.now() + wait > end) break;
@@ -66,20 +66,28 @@ async function removeProfile(profile) {
   removeTempDir(profile);
 }
 
-/** 끝내 달라고 했는지와 상관없이 정해진 시간 안에 프로세스를 끝내고 프로필을 지운다. */
-async function dispose({ child, port, scratch }, profile, graceMs = 0) {
+/** Browser.close 뒤 Chrome 이 스스로 끝나기를 기다리는 시간과, 강제로 끝낸 뒤 기다리는 시간. 더하면 8초다. */
+export const CLOSE_GRACE_MS = 3000, KILL_WAIT_MS = 5000;
+/** 느린 정리의 몫: taskkill 을 기다리는 시간, 프로필을 다시 지우는 시간. */
+export const TASKKILL_MS = 15_000, REMOVE_MS = 10_000;
+/** 가장 느린 닫기의 상한. 0.5초는 removeTempDir 가 더 해 보는 시간이다. 도우미 번호는 CLOSE_GRACE_MS 안에 묻는다. */
+export const SLOW_CLOSE_MS = CLOSE_GRACE_MS + TASKKILL_MS + KILL_WAIT_MS + REMOVE_MS + 500;
+
+/** 끝내 달라고 했는지와 상관없이 정해진 시간 안에 프로세스를 끝내고 프로필을 지운다. steps 는 시험이 가짜 시계를 넣을 때만 준다. */
+export async function dispose({ child, port, scratch }, profile, graceMs = 0, steps = {}) {
+  const { wait, askHelpers, kill, remove } = { wait: (ms) => sleep(ms, undefined, { ref: false }), askHelpers: helperPids, kill: killTree, remove: removeProfile, ...steps };
   const running = child?.pid && child.exitCode === null && child.signalCode === null;
   try {
     if (!running) return;
     const exited = once(child, "exit");
-    const helpers = port && graceMs ? helperPids(port, graceMs) : []; // 기다리는 동안 물어 둔다
-    const within = (ms) => Promise.race([exited, sleep(ms, undefined, { ref: false })]);
+    const helpers = port && graceMs ? askHelpers(port, graceMs) : []; // 기다리는 동안 물어 둔다
+    const within = (ms) => Promise.race([exited, wait(ms)]);
     await within(graceMs);
     if (child.exitCode !== null || child.signalCode !== null) return;
-    await killTree(child, await helpers);
-    await within(1000);
+    await kill(child, await helpers);
+    await within(KILL_WAIT_MS);
   } finally {
-    try { await removeProfile(profile); } finally {
+    try { await remove(profile); } finally {
       if (scratch) await fs.promises.rm(scratch, { recursive: true, force: true, maxRetries: 5 });
     }
   }
@@ -132,6 +140,14 @@ async function start(url, profile, started) {
     started.scratch = fs.mkdtempSync(Buffer.byteLength(prefix) + 6 <= 62 ? prefix : "/tmp/c-");
     env.TMPDIR = env.TMP = env.TEMP = started.scratch;
   }
+  if (process.platform === "win32") {
+    // 홈에 AppData\Local 이 없으면 Chrome 은 기본 프로필 자리를 몰라 원격 디버깅을 거부하고, 끝나지도 않는다.
+    // 홈을 임시 폴더로 돌려 시험해도 뜨도록 Chrome 에게만 빠짐없는 홈을 준다.
+    const home = path.join(profile, "home");
+    fs.mkdirSync(path.join(home, "AppData", "Local"), { recursive: true });
+    for (const key of Object.keys(env)) if (key.toUpperCase() === "USERPROFILE") delete env[key];
+    env.USERPROFILE = home;
+  }
   const child = spawn(findChrome(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--window-size=1440,900", "about:blank"], { env, stdio: ["ignore", "ignore", "pipe"] });
   started.stderr = "";
   child.stderr.setEncoding("utf8").on("data", chunk => { started.stderr = (started.stderr + chunk).slice(-2048); });
@@ -142,6 +158,8 @@ async function start(url, profile, started) {
   const portFile = path.join(profile, "DevToolsActivePort");
   const port = await until(() => {
     if (failure) throw failure;
+    // 이 말을 하고도 끝나지 않는다. 20초를 기다리지 않고 까닭을 알린다.
+    if (/DevTools remote debugging requires/.test(started.stderr)) throw new Error("Chrome 이 원격 디버깅을 거부했다");
     return fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").split("\n")[0];
   }, "Chrome 시작", 20_000);
   started.port = port;
@@ -229,7 +247,7 @@ async function start(url, profile, started) {
   }
   async function close() {
     send("Browser.close").catch(() => {}); // 답을 기다리지 않는다. 오지 않을 수 있다.
-    try { await dispose(started, profile, 3000); } finally { socket.close(); }
+    try { await dispose(started, profile, CLOSE_GRACE_MS); } finally { socket.close(); }
   }
   await send("Page.navigate", { url });
   return { send, evaluate, see, click, fill, key, shot, resize, close, errors, pid: child.pid };

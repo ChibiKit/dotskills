@@ -1,0 +1,66 @@
+# 세 운영체제에서 Rust 엔진, Node 시험, 실제 엔진과 Chrome 을 쓰는 화면 시험을 모두 돌린다.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # 새 안정판의 새 경고로 갑자기 실패하지 않게 고정한다. release.yml 과 함께 올린다.
+  RUST_TOOLCHAIN: "1.101.0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Keep build output outside the checkout
+        run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/cargo-target" >> "$GITHUB_ENV"
+      # 경고가 하나라도 있으면 실패한다. v2.0.2 에 이미 있던 세 자리만 그 스크립트에 적어 두고 넘긴다.
+      - name: Clippy
+        run: node tests/support/clippy-baseline.mjs
+      - name: Rust tests
+        run: cargo test --manifest-path engine/Cargo.toml --locked
+      # 이 변수가 없으면 실제 엔진을 쓰는 시험이 건너뛰어진다.
+      - name: Build the engine for live tests
+        run: |
+          cargo build --manifest-path engine/Cargo.toml --locked
+          engine="$RUNNER_TEMP/cargo-target/debug/dotskills"
+          if [ "$RUNNER_OS" = "Windows" ]; then engine="$engine.exe"; fi
+          "$engine" --version
+          echo "DOTSKILLS_HUB_LIVE_ENGINE=$engine" >> "$GITHUB_ENV"
+      # Chrome 이 없으면 화면 시험이 조용히 건너뛰어지므로 여기서 멈춘다.
+      - name: Require Chrome
+        run: node --input-type=module -e 'import { findChrome } from "./tests/support/chrome.mjs"; const file = findChrome(); if (!file) throw new Error("Chrome not found"); console.log(file);'
+      - name: Node tests
+        run: node scripts/test-all.mjs
+      - name: Module map
+        run: node plugins/modular-build/scripts/module-map.mjs check --recursive
