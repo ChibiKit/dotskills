@@ -29,5 +29,12 @@ export const incompleteKeys = catalog => Object.entries(catalog)
   .filter(([, entry]) => LANGS.some(lang => !entry[lang]?.trim() || holes(entry[lang]) !== holes(entry[DEFAULT_LANG])))
   .map(([key]) => key);
 
-/** `--help` 는 어느 자리에서든 도움말이다(값은 -- 로 시작할 수 없다). `-h` 는 값이 아닌 것이 분명한 앞의 두 자리에서만 본다. */
-export const wantsHelp = ([first = '', second, ...rest]) => [first, second, ...rest].includes('--help') || first === '-h' || (second === '-h' && !first.startsWith('-'));
+/**
+ * 도움말을 달라는 것인지. 값과 검색어를 도움말로 읽지 않는다.
+ * --help 는 `--` 앞이면 어느 자리에서든 도움말이다(값은 -- 로 시작할 수 없다).
+ * -h 는 맨 앞이거나 하위 명령 바로 뒤일 때만 도움말이다. search 뒤는 검색어 자리여서 -h 도 검색어다.
+ */
+export function wantsHelp(args) {
+  const end = args.indexOf('--'), [first = '', second] = args;
+  return (end < 0 ? args : args.slice(0, end)).includes('--help') || first === '-h' || (second === '-h' && first !== 'search' && !first.startsWith('-'));
+}

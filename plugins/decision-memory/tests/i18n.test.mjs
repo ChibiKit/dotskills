@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { createTranslator, incompleteKeys, resolveLang } from "../lib/locale.mjs";
+import { createTranslator, incompleteKeys, resolveLang, wantsHelp } from "../lib/locale.mjs";
 import { MESSAGES } from "../lib/messages.mjs";
 
 const PLUGIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), HANGUL = /[가-힣]/;
@@ -69,6 +69,22 @@ test("dm 은 영어 환경에서 영어로, 한국어 환경에서 한국어로 
   assert.match(brief, /^## Decision memory[\s\S]*### Decisions already made\n- #1 \S+ \[critical\] Never force push\nSearch: [\s\S]*Showing 1 of 1/);
   assert.doesNotMatch(brief, HANGUL);
   assert.match(dm({ DOTSKILLS_LANG: "ko" }, "brief").text, /^## 결정 기억[\s\S]*\[치명\] Never force push/);
+});
+
+test("도움말 표시와 검색어를 가른다: search 뒤의 -h 와 -- 뒤의 글은 언제나 검색어다", (t) => {
+  for (const [line, want] of [["--help", true], ["-h", true], ["add -h", true], ["add decision --text --help", true], ["search --help", true], ["search x --help", true],
+    ["search -h", false], ["search x -h", false], ["--db -h", false], ["add decision --text -h", false], ["search -- --help", false], ["search -- -h", false], ["-- --help", false], ["", false]]) {
+    assert.equal(wantsHelp(line.split(" ").filter(Boolean)), want, line);
+  }
+  const run = box(t), dm = (...args) => run("scripts/dm.mjs", args, { DOTSKILLS_LANG: "en" });
+  for (const text of ["use -h for short help", "use --help for long help"]) assert.equal(dm("add", "decision", "--text", text).code, 0);
+  const found = (...args) => { const r = dm("search", ...args); assert.equal(r.code, 0, `${args.join(" ")}: ${r.text}`); return JSON.parse(r.text).map((row) => row.text); };
+  assert.ok(found("-h").includes("use -h for short help"));
+  assert.ok(found("--limit", "5", "-h").includes("use -h for short help"));
+  assert.ok(found("--limit", "5", "--", "-h").includes("use -h for short help"));
+  assert.ok(found("--", "--help").includes("use --help for long help"));
+  assert.match(dm("search", "--help").text, /^dm <command>/);
+  assert.deepEqual([dm("search", "--").code, dm("search", "--", "a", "b").code], [2, 2]);
 });
 
 test("안내·가져오기·백업 명령도 같은 규칙을 따른다", (t) => {

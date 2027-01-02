@@ -14,7 +14,7 @@ const COMMANDS = {
   disable: async () => (await import("./commands/plugins.mjs")).disable,
   doctor: async () => (await import("./commands/doctor.mjs")).doctor,
   instructions: async () => (await import("./commands/instructions.mjs")).instructions,
-  uninstall: async () => (await import("./commands/uninstall.mjs")).uninstall,
+  uninstall: async () => (await import("./commands/hook-mode.mjs")).uninstall,
   migrate: async () => (await import("./commands/migrate.mjs")).migrate,
   "hook-mode": async () => (await import("./commands/hook-mode.mjs")).hookMode,
 };

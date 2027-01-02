@@ -1,7 +1,7 @@
 /** engine — Rust 엔진의 하위 명령을 그대로 부른다. 입출력과 종료 코드를 이어 준다. */
 import { spawnSync } from "node:child_process";
 import { t } from "../lib/cli-i18n.mjs";
-import { engineFile, env, UsageError, wordsOf } from "./context.mjs";
+import { engineFile, env, optionsOnly, UsageError, wordsOf } from "./context.mjs";
 
 /** 엔진을 띄우지 못했을 때만 설치를 안내한다. 엔진이 돌았으면 종료 코드가 2 여도 그 오류는 엔진이 이미 알렸다. */
 export function runEngine(command, args) {
@@ -44,9 +44,10 @@ export function hub(args) {
   return runEngine("hub", args);
 }
 
-const CONTEXT = {
+/** engine/src/context/mod.rs 와 같아야 한다. 엔진은 search 의 검색어로 -x 꼴도 받는다. */
+export const CONTEXT = {
   hook: { values: ["--host"] },
-  search: { switches: ["--json"], values: ["--run", "--limit"] },
+  search: { switches: ["--json"], values: ["--run", "--limit"], freeText: true },
   stats: { switches: ["--json"] },
   prune: { switches: ["--json"], values: ["--max-age-hours"] },
 };
@@ -54,9 +55,16 @@ const CONTEXT = {
 /** context — 저장한 명령 출력. 엔진은 모르는 옵션을 조용히 버리므로 먼저 거른다. */
 export function context([action, ...rest]) {
   requireAction("context", action, Object.keys(CONTEXT));
-  wordsOf(rest, CONTEXT[action]);
+  (action === "search" ? wordsOf : optionsOnly)(rest, CONTEXT[action]);
   return runEngine("context", [action, ...rest]);
 }
 
-/** tmp-clean — 오래된 임시 폴더 정리. 옵션은 엔진이 확인하고 틀리면 2 를 돌려준다. */
-export const tmpClean = (args) => runEngine("tmp-clean", args);
+/** engine/src/tmpclean/mod.rs 의 Options::parse 와 같아야 한다. */
+export const TMP_CLEAN = { switches: ["--dry-run", "--json", "--auto"], values: ["--root", "--prefix", "--protect", "--config", "--days", "--now"] };
+
+/** tmp-clean — 오래된 임시 폴더 정리. 묻기만 하는 세 옵션은 홀로 쓸 때만 엔진이 안다. 옵션의 값은 엔진이 확인한다. */
+export function tmpClean(args) {
+  const asks = args.length === 1 ? ["--list-prefixes", "--list-protected"].includes(args[0]) : args.length === 2 && args[0] === "--check-protect";
+  if (!asks) optionsOnly(args, TMP_CLEAN);
+  return runEngine("tmp-clean", args);
+}

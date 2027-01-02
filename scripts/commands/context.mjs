@@ -24,16 +24,22 @@ export function parse(args, flags, positional = 0) {
   return { names, has: (flag) => used.includes(flag) };
 }
 
-/** 옵션이 모두 아는 것이고 값이 있는지 보고, 옵션과 값을 뺀 낱말을 돌려준다. 다른 프로그램에 그대로 넘길 인자를 먼저 거를 때 쓴다. */
-export function wordsOf(args, { switches = [], values = [] }) {
+/** 옵션이 모두 아는 것이고 값이 있는지 보고, 옵션과 값을 뺀 낱말을 돌려준다. 다른 프로그램에 그대로 넘길 인자를 먼저 거를 때 쓴다. -x 꼴도 모르는 옵션으로 보며, 낱말이 자유로운 검색어인 명령만 freeText 로 받아들인다. */
+export function wordsOf(args, { switches = [], values = [], freeText = false }) {
   const words = [];
   for (let at = 0; at < args.length; at++) {
     const arg = args[at];
-    if (!arg.startsWith("--")) words.push(arg);
+    if (!arg.startsWith("-") || (freeText && !arg.startsWith("--"))) words.push(arg);
     else if (values.includes(arg)) { if (!args[++at] || args[at].startsWith("--")) throw new UsageError(t("args.needsValue", { option: arg })); }
     else if (!switches.includes(arg)) throw new UsageError(t("args.unknownOption", { option: arg }));
   }
   return words;
+}
+
+/** 낱말을 받지 않는 명령의 인자. 옵션이 아닌 것이 하나라도 있으면 거절한다. */
+export function optionsOnly(args, spec) {
+  const words = wordsOf(args, spec);
+  if (words.length) throw new UsageError(t("args.unknownArgument", { names: words.join(" ") }));
 }
 
 /** node:util 의 parseArgs 를 부르고, 잘못 쓴 것은 UsageError 로 알린다. */

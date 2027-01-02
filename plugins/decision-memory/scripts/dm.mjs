@@ -16,6 +16,7 @@ function parse(args) {
   const valueOptions = new Set(['db', 'project', 'text', 'quote', 'scope', 'ref', 'agent', 'command', 'pid', 'notify', 'job', 'limit', 'kind', 'old', 'cwd', 'max-bytes', 'replaces', 'by', 'grade', ...enforceOptions]);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    if (arg === '--') { positional.push(...args.slice(i + 1)); break; }
     if (!arg.startsWith('--')) { positional.push(arg); continue; }
     const key = arg.slice(2);
     if (Object.hasOwn(values, key)) throw new DmError('cli.duplicateOption', {}, { usage: true });

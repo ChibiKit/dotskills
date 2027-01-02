@@ -68,6 +68,47 @@ test("모르는 명령과 옵션은 모두 2 로 끝나고 무엇이 틀렸는�
   });
 }));
 
+test("엔진이 없어도 map·tmp-clean 의 모르는 옵션은 2 로 끝난다", () => sandbox(async ({ env, work }) => {
+  const cases = [
+    [["tmp-clean", "--nope"], /Unknown option: --nope/], [["tmp-clean", "-x"], /Unknown option: -x/], [["tmp-clean", "stray"], /Unknown argument: stray/], [["tmp-clean", "--days"], /--days needs a value/],
+    [["tmp-clean", "--dry-run", "--list-prefixes"], /Unknown option: --list-prefixes/], [["tmp-clean", "--check-protect"], /Unknown option: --check-protect/],
+    [["map", "index", "--nope"], /Unknown option: --nope/], [["map", "index", "--json"], /Unknown option: --json/], [["map", "index", "-x"], /Unknown option: -x/], [["map", "index", "stray"], /Unknown argument: stray/],
+    [["map", "query", "word", "--nope"], /Unknown option: --nope/], [["map", "query", "-x"], /Unknown option: -x/], [["map", "query", "word", "--limit"], /--limit needs a value/],
+  ];
+  const results = await runAll(cases.map(([args]) => ({ args })), { env: { ...env, DOTSKILLS_ENGINE: path.join(work, "no-engine") }, cwd: work });
+  results.forEach((r, index) => { assert.equal(r.code, 2, `${r.name}: ${r.err}`); assert.match(r.err, cases[index][1], r.name); });
+}));
+
+/** 받은 인자를 그대로 적는 엔진 대역. */
+const ECHO = "console.log(JSON.stringify(process.argv.slice(2)));\n";
+
+test("context·hub 는 -x 와 남는 낱말을 엔진에 넘기지 않고 2 로 거절한다", () => sandbox(async ({ env, work }) => {
+  for (const name of ["context", "hub"]) write(path.join(work, name), ECHO);
+  const bad = [["context", "stats", "-x"], ["context", "stats", "stray"], ["context", "stats", "--json", "-x"], ["context", "prune", "-x"], ["context", "hook", "stray"], ["hub", "spec", "list", "-x"]];
+  for (const r of await runAll(bad.map((args) => ({ args })), { env: { ...env, DOTSKILLS_ENGINE: process.execPath }, cwd: work })) {
+    assert.deepEqual([r.code, r.out], [2, ""], r.name);
+    assert.match(r.err, /^Unknown (?:option: -x|argument: stray)/, r.name);
+  }
+}));
+
+test("엔진이 받는 호출은 인자 그대로 넘긴다. 검색어는 -h 나 -x 여도 검색어다", () => sandbox(async ({ env, work }) => {
+  for (const name of ["context", "map", "tmp-clean"]) write(path.join(work, name), ECHO);
+  const good = [["context", "search", "-h"], ["context", "search", "-x", "two words", "--limit", "3"], ["context", "stats", "--json"], ["context", "prune", "--max-age-hours", "-1"], ["map", "query", "a", "b", "--root", ".", "--json", "--with-guide", "--limit", "2"],
+    ["map", "index", "--root", ".", "--db", "x"], ["tmp-clean"], ["tmp-clean", "--list-prefixes"], ["tmp-clean", "--list-protected"], ["tmp-clean", "--check-protect", "."], ["tmp-clean", "--dry-run", "--json", "--auto", "--root", "a", "--root", "b", "--days", "3"]];
+  const results = await runAll(good.map((args) => ({ args })), { env: { ...env, DOTSKILLS_ENGINE: process.execPath }, cwd: work });
+  results.forEach((r, index) => { assert.equal(r.code, 0, `${r.name}: ${r.err}`); assert.deepEqual(JSON.parse(r.out), good[index].slice(1), r.name); });
+}));
+
+test("잘못 쓴 명령은 Rust 훅 모드를 바꾸지 않는다", () => sandbox(async ({ env, work, dot }) => {
+  const mode = path.join(dot, "state", "hook-engine");
+  for (const args of [["uninstall", "--nope"], ["uninstall", "-x"], ["uninstall", "--purge-data", "stray"], ["disable", "--nope"], ["disable", "nope"], ["enable", "nope"], ["enable"], ["hook-mode", "--nope"], ["hook-mode", "js", "--nope"], ["hook-mode", "js", "-x"]]) {
+    write(mode, "rust\n");
+    const [r] = await runAll([{ args }], { env, cwd: work });
+    assert.equal(r.code, 2, `${r.name}: ${r.err}`);
+    assert.equal(fs.readFileSync(mode, "utf8"), "rust\n", r.name);
+  }
+}));
+
 test("엔진이 낸 종료 코드는 그대로 전하고, 엔진을 띄우지 못했을 때만 설치를 안내한다", () => sandbox(async ({ env, work }) => {
   // node 를 엔진 자리에 둔다. 첫 인자인 명령 이름의 파일을 읽어 실행하므로, 그 파일이 정한 코드로 끝난다.
   for (const name of ["hub", "map", "context", "tmp-clean"]) write(path.join(work, name), 'console.error("engine said no"); process.exit(Number(process.env.ENGINE_CODE));\n');
@@ -97,6 +138,16 @@ test("허브와 설치기의 옵션 목록은 엔진과 설치기의 것과 같�
   const arms = (from, to) => [...between(from, to).matchAll(/^ {8}"([a-z-]+)" =>/gm)].map(([, name]) => name).sort();
   assert.deepEqual([...arms("let value = match command {", "_ =>"), "serve"].sort(), Object.keys(HUB.commands).sort());
   for (const group of ["spec", "issue", "artifact"]) assert.deepEqual(arms(`fn ${group}(store`, "other =>"), [...HUB.commands[group]].sort(), group);
+
+  const body = (text, from, to) => { const at = text.indexOf(from); assert.ok(at >= 0, from); return text.slice(at, text.indexOf(to, at)); };
+  const options = (text) => [...new Set([...text.matchAll(/"(--[a-z-]+)"/g)].map(([, name]) => name))].sort(), all = (...specs) => [...new Set(specs.flatMap(({ switches = [], values = [] }) => [...switches, ...values]))].sort();
+  const { CONTEXT, TMP_CLEAN } = await import("../scripts/commands/engine.mjs"), { MAP } = await import("../scripts/commands/map.mjs");
+  assert.deepEqual(options(body(read("engine", "src", "tmpclean", "mod.rs"), "fn parse(argv", "struct Report")), all(TMP_CLEAN));
+  assert.deepEqual(options(body(read("engine", "src", "map", "mod.rs"), "fn execute(", "if searching && words")), all(MAP.index, MAP.query));
+  const contexts = read("engine", "src", "context", "mod.rs");
+  for (const [name, spec] of Object.entries(CONTEXT)) assert.deepEqual(options(body(contexts, `fn run_${name}(`, "\n}\n")).filter((option) => option !== "--"), all(spec), name);
+  const { UNINSTALL_FLAGS } = await import("../scripts/commands/hook-mode.mjs");
+  assert.deepEqual(JSON.parse(/parse\(args, (\[.*?\])\)/.exec(read("scripts", "commands", "uninstall.mjs"))[1]), UNINSTALL_FLAGS);
 
   const installer = read("scripts", "install.mjs"), list = (name) => JSON.parse(new RegExp(`^const ${name} = (\\[.*\\]);$`, "m").exec(installer)[1]);
   assert.deepEqual([list("FLAGS"), list("LISTS")], [INSTALL_OPTIONS.switches, INSTALL_OPTIONS.values]);
