@@ -119,7 +119,7 @@ fn execute(args: &[String]) -> Result<String> {
             "--json" if searching => json = true,
             "--with-guide" if searching => with_guide = true,
             "--limit" if searching => {
-                let count = args.next().ok_or(USAGE)?.parse::<usize>()?;
+                let count = args.next().ok_or(USAGE)?.parse::<usize>().map_err(|_| USAGE)?;
                 if !(1..=100).contains(&count) {
                     return Err(USAGE.into());
                 }

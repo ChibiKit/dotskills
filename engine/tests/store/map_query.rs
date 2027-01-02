@@ -216,9 +216,9 @@ fn check_rejects_the_same_options_as_the_js_checker() {
     }
 }
 
-/// 색인과 검색도 값을 받는 옵션을 두 번 받지 않는다.
+/// 색인과 검색도 값을 받는 옵션을 두 번 받지 않고, 잘못된 개수는 사용법 오류다.
 #[test]
-fn index_and_query_reject_repeated_value_options() {
+fn index_and_query_reject_repeated_or_invalid_values() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("a.rs"), "pub fn lookup() {}").unwrap();
     for (args, code) in [
@@ -227,6 +227,10 @@ fn index_and_query_reject_repeated_value_options() {
         (&["index", "--db", "a.sqlite", "--root", ".", "--root", "."], 2),
         (&["index", "--db", "a.sqlite", "--db", "b.sqlite"], 2),
         (&["query", "lookup", "--db", "a.sqlite", "--limit", "1", "--limit", "2"], 2),
+        (&["query", "lookup", "--db", "a.sqlite", "--limit", "1", "--limit", "x"], 2),
+        (&["query", "lookup", "--db", "a.sqlite", "--limit", "x"], 2),
+        (&["query", "lookup", "--db", "a.sqlite", "--limit", "-1"], 2),
+        (&["query", "lookup", "--db", "a.sqlite", "--limit", "0"], 2),
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_dotskills")).arg("map").args(args).current_dir(tmp.path()).output().unwrap();
         assert_eq!(out.status.code(), Some(code), "{args:?}: {out:?}");
