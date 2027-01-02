@@ -6,7 +6,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { engineAssetName } from "../scripts/lib/engine-prebuilt.mjs";
-import { BASELINE, compare, diagnostics } from "./support/clippy-baseline.mjs";
 import { parseYaml } from "./support/yaml-subset.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url)), DIR = path.join(ROOT, ".github", "workflows");
@@ -58,29 +57,11 @@ test("CI: main 푸시와 PR 마다 세 운영체제에서 Rust·실제 엔진·N
   assert.deepEqual(ci.on.push, { branches: ["main"] });
   assert.deepEqual(job.strategy.matrix.os, ["windows-latest", "ubuntu-latest", "macos-latest"]);
   assert.equal(job.strategy["fail-fast"], false, "한 곳이 실패해도 나머지 결과를 본다");
-  const order = ["node tests/support/clippy-baseline.mjs", "cargo test --manifest-path engine/Cargo.toml --locked", "DOTSKILLS_HUB_LIVE_ENGINE=", "findChrome", "node scripts/test-all.mjs", "module-map.mjs check --recursive"].map((text) => [text, run.indexOf(text)]);
+  const order = ["cargo clippy --locked --manifest-path engine/Cargo.toml --all-targets -- -D warnings", "cargo test --manifest-path engine/Cargo.toml --locked", "DOTSKILLS_HUB_LIVE_ENGINE=", "findChrome", "node scripts/test-all.mjs", "module-map.mjs check --recursive"].map((text) => [text, run.indexOf(text)]);
   for (const [text, at] of order) assert.ok(at >= 0, `없다: ${text}`);
   assert.deepEqual(order.map(([, at]) => at), order.map(([, at]) => at).sort((a, b) => a - b), "엔진을 넘긴 뒤에 Node 시험을 돌린다");
-  assert.doesNotMatch(run, /clippy::|-A /, "규칙을 통째로 끄지 않는다");
+  assert.doesNotMatch(run, /clippy::|clippy-baseline|(?:^|\s)(?:-A|--allow|--cap-lints)\b/m, "규칙을 끄거나 아는 경고를 넘기지 않는다");
   assert.ok(!job.steps.some((step) => step["continue-on-error"]), "실패를 넘기지 않는다");
-});
-
-test("Clippy: 적어 둔 자리의 경고만 넘기고, 같은 규칙이라도 새로 생긴 것은 모두 잡는다", () => {
-  const message = ({ lint, file, code, line = 10, level = "warning" }) => JSON.stringify({ reason: "compiler-message", message: { level, code: lint ? { code: lint } : null, message: "글", rendered: "글", spans: [{ is_primary: true, file_name: file.replaceAll("/", "\\"), line_start: line, column_start: 1, text: [{ text: `    ${code}` }] }] } });
-  const check = (...items) => compare(diagnostics(['{"reason":"compiler-artifact"}', ...items.map(message), ""].join("\n")));
-  assert.deepEqual(check(...BASELINE, ...BASELINE), { unexpected: [], stale: [] }, "lib 과 lib 시험이 같은 자리를 두 번 알린다");
-  assert.deepEqual(check(), { unexpected: [], stale: BASELINE });
-  const [known] = BASELINE;
-  for (const [why, extra] of Object.entries({
-    "같은 규칙, 다른 파일": { ...known, file: "src/lib.rs" },
-    "같은 규칙과 파일, 다른 코드": { ...known, code: "pub enum Other {" },
-    "같은 코드가 한 번 더": { ...known, line: 99 },
-    "다른 규칙": { ...known, lint: "clippy::needless_return" },
-    "rustc 경고": { ...known, lint: "dead_code" },
-    "규칙 없는 오류": { ...known, lint: null, level: "error" },
-  })) assert.equal(check(...BASELINE, extra).unexpected.length, 1, why);
-  const end = (text) => JSON.stringify({ reason: "compiler-message", message: { level: "warning", code: null, message: text, spans: [] } });
-  assert.deepEqual([diagnostics(end("3 warnings emitted")).length, diagnostics(end("자리 없는 경고")).length], [0, 1]);
 });
 
 test("릴리스: 네 플랫폼을 설치기가 찾는 이름으로 만들고, 쓰기 권한은 올리는 작업에만 준다", () => {

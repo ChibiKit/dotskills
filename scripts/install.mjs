@@ -22,6 +22,7 @@ import { SESSION_PLUGINS } from "./hook-bridge.mjs";
 import { codexHomes, enabledCodexPlugins } from "./lib/codex-homes.mjs";
 import { codexCommand, findCodex } from "./lib/codex-launch.mjs";
 import { syncCodexPlugins } from "./lib/codex-sync.mjs";
+import { t } from "./lib/cli-i18n.mjs";
 import { installContextModeHooks } from "./lib/context-mode-install.mjs";
 import { copyPlugins } from "./lib/copy-plugins.mjs";
 import { installEngine, restorePrevEngine } from "./lib/engine.mjs";
@@ -63,7 +64,7 @@ async function run(args, env, home) {
   const dotHome = dotskillsHome({ env, home });
   if (args.includes("--restore-prev-engine") || args.includes("--reason")) {
     if (args.length !== 3 || args[0] !== "--restore-prev-engine" || args[1] !== "--reason" || !args[2].trim()) {
-      console.error("사용법: --restore-prev-engine --reason <이유>");
+      console.error(t("install.restoreUsage"));
       return 2;
     }
     return restorePrevEngine(dotHome, args[2]) ? 0 : 1;
@@ -74,22 +75,22 @@ async function run(args, env, home) {
     if (FLAGS.includes(args[i])) flags.add(args[i]);
     else if (LISTS.includes(args[i]) && args[i + 1] && !args[i + 1].startsWith("--")) lists[args[i]] = [...(lists[args[i]] ?? []), ...args[++i].split(",").map((name) => name.trim()).filter(Boolean)];
     else {
-      console.error(`알 수 없거나 충돌하는 옵션: ${args[i]}`);
+      console.error(t("install.badOption", { option: args[i] }));
       return 1;
     }
   }
   const dry = flags.has("--dry-run"), force = flags.has("--force");
-  const say = (line) => console.log(`${dry ? "[예정] " : ""}${line}`);
+  const say = (line) => console.log(`${dry ? t("report.planned") : ""}${line}`);
 
   // doctor 와 같은 설정을 본다: 사용자 설정에, 지금 폴더가 속한 프로젝트의 설정을 더한 것.
   const { ok: configOk, errors: configErrors, warnings: configWarnings, config, files: configFiles } = loadConfig({ env, home, cwd: process.cwd() });
   if (!configOk) {
-    console.error("설정에 문제가 있어 아무것도 바꾸지 않았습니다:");
+    console.error(t("install.badConfig"));
     for (const line of configErrors) console.error(`  ${line}`);
     return 2;
   }
 
-  if (configFiles.project) console.log(`프로젝트 설정을 함께 적용합니다: ${configFiles.project}`);
+  if (configFiles.project) console.log(t("install.projectConfig", { file: configFiles.project }));
   for (const line of configWarnings) console.log(`  ${line}`);
 
   // 개인 저장소에만 있는 설치 단계. 공개판에는 파일이 없으므로 건너뛴다.
@@ -112,9 +113,9 @@ async function run(args, env, home) {
   const isEnabled = (name) => resolved.get(name)?.enabled === true;
   if (!dry) writeMachine(machine, { env, home });
 
-  console.log(`호스트: ${hosts.join(", ") || "찾지 못함(--host 로 지정할 수 있습니다)"}`);
-  console.log(`플러그인: ${[...resolved].filter(([, item]) => item.enabled).map(([name]) => name).join(", ")}`);
-  for (const [name, { enabled, reason }] of resolved) if (!enabled) console.log(`  skipped: ${name} (${reason})`);
+  console.log(t("install.hosts", { hosts: hosts.join(", ") || t("install.noHosts") }));
+  console.log(t("install.plugins", { names: [...resolved].filter(([, item]) => item.enabled).map(([name]) => name).join(", ") }));
+  for (const [name, { enabled, reason }] of resolved) if (!enabled) console.log(t("install.skippedPlugin", { name, reason }));
 
   // 호스트 설정은 여기에 모았다가 훅 등록이 끝난 자리에서 파일마다 한 번만 쓴다.
   const configs = new HostConfigPatch({ dry, codec: engineCodec({ home, env }) });
@@ -133,9 +134,9 @@ async function run(args, env, home) {
   const turnedOff = disabledBy(loadConfig({ env, home }).config);
   if (turnedOff.size) {
     const gone = disablePlugins({ root: ROOT, home, env, plugins: turnedOff, dry });
-    if (gone.removed.length || gone.moved.length || gone.edited.length) say(`끈 플러그인 정리: 파일 ${gone.removed.length}개, 보관 폴더로 옮긴 파일 ${gone.moved.length}개, 설정 ${gone.edited.length}곳`);
-    if (gone.movedDir) say(`  옮긴 곳: ${gone.movedDir}`);
-    for (const line of [...gone.kept.map((file) => `고친 파일이라 남김: ${file}`), ...gone.problems]) say(`  ${line}`);
+    if (gone.removed.length || gone.moved.length || gone.edited.length) say(t("install.disabledCleanup", { files: gone.removed.length, moved: gone.moved.length, settings: gone.edited.length }));
+    if (gone.movedDir) say(t("install.movedTo", { dir: gone.movedDir }));
+    for (const line of [...gone.kept.map((file) => t("report.kept", { file })), ...gone.problems.map((line) => `  ${line}`)]) say(line);
   }
 
   const retiredPlugins = RETIRED_PLUGINS;
@@ -146,10 +147,10 @@ async function run(args, env, home) {
   const dropped = new Set(recordedItems.filter((item) => item.local && !listed.has(item.plugin)).map((item) => item.plugin));
   if (dropped.size) {
     const gone = removeOwned({ home, env, plugins: dropped, dry });
-    say(`설정에서 뺀 로컬 플러그인 정리(${[...dropped].join(", ")}): 파일 ${gone.removed.length}개, 설정 ${gone.edited.length}곳`);
-    for (const line of [...gone.kept.map((file) => `고친 파일이라 남김: ${file}`), ...gone.problems]) say(`  ${line}`);
+    say(t("install.droppedCleanup", { names: [...dropped].join(", "), files: gone.removed.length, settings: gone.edited.length }));
+    for (const line of [...gone.kept.map((file) => t("report.kept", { file })), ...gone.problems.map((line) => `  ${line}`)]) say(line);
   }
-  for (const name of new Set(recordedItems.map((item) => item.plugin))) if (retiredPlugins.has(name) && !listed.has(name)) console.log(`알림: ${name} 은(는) 이제 이 저장소에 없습니다. 설치본은 그대로 두었습니다. 계속 쓰려면 ~/.dotskills/local-plugins/${name} 에 원본을 두고 localPlugins 에 적으십시오.`);
+  for (const name of new Set(recordedItems.map((item) => item.plugin))) if (retiredPlugins.has(name) && !listed.has(name)) console.log(t("install.retired", { name }));
 
   const ownership = { root: ROOT, home, env, sources: [
     ...[...registry.values()].filter((plugin) => isEnabled(plugin.name)).map((plugin) => ({ name: plugin.name, dir: path.join(ROOT, plugin.dir) })),
@@ -168,18 +169,18 @@ async function run(args, env, home) {
     step(result);
   };
   for (const plugin of local.plugins) placeSkill({ skillName: plugin.name, source: plugin.dir });
-  for (const line of local.errors) console.error(`로컬 플러그인을 건너뜁니다: ${line}`);
+  for (const line of local.errors) console.error(t("install.localSkipped", { line }));
   if (local.errors.length && !dry) failed();
 
-  say(`설치: 파일 ${copied.written}개 · 동일하거나 기기별이라 건너뜀 ${copied.skipped}개`);
-  if (copied.newer) console.log(`로컬이 더 새것이라 건너뛴 파일 ${copied.newer}개 (덮어쓰려면 --force)`);
+  say(t("install.copied", { written: copied.written, skipped: copied.skipped }));
+  if (copied.newer) console.log(t("install.newer", { count: copied.newer }));
   for (const n of copied.notes.slice(0, 12)) console.log(`  ${n}`);
-  if (copied.notes.length > 12) console.log(`  … 외 ${copied.notes.length - 12}건`);
+  if (copied.notes.length > 12) console.log(t("install.moreNotes", { count: copied.notes.length - 12 }));
 
   const codex = hosts.includes("codex") ? findCodex(env.DOTSKILLS_CODEX_BIN) : null;
   const codexDirs = hosts.includes("codex") ? codexHomes({ home, env }) : [];
   const codexExcluded = new Set([...retiredPlugins, ...disabledBy(config), ...local.plugins.map((plugin) => plugin.name)]);
-  if (!codex) console.log("Codex 를 찾지 못해 Codex 플러그인 갱신과 훅 신뢰를 건너뜁니다.");
+  if (!codex) console.log(t("install.noCodex"));
   else {
     const runCodex = (argv, childEnv) => {
       const command = codexCommand(codex, argv);
@@ -193,13 +194,13 @@ async function run(args, env, home) {
     // 한 홈에만 켜 둔 dotskills 플러그인도 모든 홈에 맞춘다.
     const always = [...new Set([...[...resolved].filter(([, item]) => item.enabled && item.plugin.codexPlugin).map(([name]) => name), ...codexDirs.flatMap((dir) => enabledCodexPlugins(dir))])];
     for (const codexHome of codexDirs) {
-      if (codexDirs.length > 1) console.log(`Codex 홈: ${codexHome}`);
+      if (codexDirs.length > 1) console.log(t("install.codexHome", { dir: codexHome }));
       // 설치돼 있지 않은 마켓플레이스는 갱신 실패 경고만 내고 넘어간다.
       for (const [marketplace, names] of [["dotskills", always], ...loadLocalState({ env, home }).codexMarketplaces.map((name) => [name, []])]) {
         const sync = syncCodexPlugins({ dry, run: runCodex, env: { ...env, CODEX_HOME: codexHome }, marketplace, always: names, exclude: codexExcluded });
-        if (dry) for (const s of sync.steps.filter(s => s.startsWith("(예정)"))) console.log(`[예정] codex ${s.replace("(예정) ", "")}`);
-        else console.log(`Codex ${marketplace} 플러그인 갱신: ${sync.added.length ? sync.added.join(", ") : "없음"}`);
-        for (const w of sync.warnings) console.warn(`경고: ${w}`);
+        if (dry) for (const s of sync.steps.filter(s => s.startsWith("(예정)"))) console.log(`${t("report.planned")}codex ${s.replace("(예정) ", "")}`);
+        else console.log(t("install.codexSynced", { marketplace, names: sync.added.join(", ") || t("install.none") }));
+        for (const w of sync.warnings) console.warn(t("install.warning", { line: w }));
       }
     }
   }
@@ -246,31 +247,31 @@ async function run(args, env, home) {
       const result = spawnSync(process.execPath, trustArgs, { env: { ...env, CODEX_HOME: codexHome }, encoding: "utf8", windowsHide: true });
       if (result.stdout) process.stdout.write(result.stdout);
       if (result.stderr) process.stderr.write(result.stderr);
-      if (result.error || result.status !== 0) console.warn(`경고: Codex 훅 신뢰에 실패했습니다(${codexHome}). 설치는 계속합니다.`);
+      if (result.error || result.status !== 0) console.warn(t("install.trustFailed", { dir: codexHome }));
     }
-    console.log("다른 마켓플레이스 훅은 신뢰하지 않습니다. 필요하면 Codex 에서 /hooks 로 직접 신뢰하십시오.");
+    console.log(t("install.trustOthers"));
   }
 
   if (isEnabled("maintenance")) {
     const protect = syncTmpcleanProtect({ root: ROOT, dotHome, dry });
-    if (protect.file) say(`tmpclean 보호 경로 탐색: 신규 ${protect.added}개, 누적 ${protect.total}개 (${protect.file})`);
-    for (const line of protect.warnings) console.log(`알림: ${line}`);
+    if (protect.file) say(t("install.protect", { added: protect.added, total: protect.total, file: protect.file }));
+    for (const line of protect.warnings) console.log(t("install.notice", { line }));
   }
 
   if (isEnabled("jev") && !dry) {
     const missing = missingRequirements(registry.get("jev"), { home, env });
-    if (missing.length) console.log(`jev 최신 모델 캐시 갱신 건너뜀: ${missing.join("; ")}`);
+    if (missing.length) console.log(t("install.modelsSkipped", { reasons: missing.join("; ") }));
     else {
       const refresh = spawnSync(process.execPath, [path.join(ROOT, "plugins", "jev", "scripts", "jev.mjs"), "refresh-models"], { env: { ...env, DOTSKILLS_HOME: dotHome }, encoding: "utf8", timeout: 20000, windowsHide: true });
-      if (refresh.status === 0) console.log("jev 최신 모델 캐시 갱신 완료");
-      else console.warn(`경고: jev 모델 캐시 갱신 실패 (${(refresh.stderr || "").trim().split("\n")[0]})`);
+      if (refresh.status === 0) console.log(t("install.modelsDone"));
+      else console.warn(t("install.modelsFailed", { reason: (refresh.stderr || "").trim().split("\n")[0] }));
     }
   }
 
   if (!dry) {
     writeManifest(collectOwned({ ...ownership, foreign }), { home, env });
-    if (foreign.size) console.log(`설치 전부터 있던 파일 ${foreign.size}개는 소유 목록에 적지 않습니다. uninstall 해도 파일은 남습니다.`);
-    if (copied.written) console.log("다음 세션부터 반영됩니다. 훅은 세션을 시작할 때 읽힙니다.");
+    if (foreign.size) console.log(t("install.foreign", { count: foreign.size }));
+    if (copied.written) console.log(t("install.nextSession"));
   }
   return code;
 }

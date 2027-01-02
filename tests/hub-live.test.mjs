@@ -448,10 +448,17 @@ live("고양이 규칙은 고양시 기획서의 승인을 막지 않는다", as
   assert.deepEqual([cats.conflicts.length, await approve(cats.spec.id)], [1, 409]);
 }, { browser: false });
 
-test("dotskills 명령이 엔진의 hub 로 이어진다", () => {
-  const run = spawnSync(process.execPath, [path.join(ROOT, "scripts/cli.mjs"), "hub", "--help"], { encoding: "utf8", env: { ...process.env, DOTSKILLS_ENGINE: ENGINE } });
-  assert.deepEqual([run.status, run.stdout.startsWith("usage: dotskills hub")], [0, true], run.stderr);
-});
+live("dotskills 명령이 엔진의 hub 로 이어진다", async ({ root, hub }) => {
+  const cli = (...args) => spawnSync(process.execPath, [path.join(ROOT, "scripts/cli.mjs"), "hub", ...args], { encoding: "utf8", windowsHide: true, env: { ...process.env, DOTSKILLS_ENGINE: ENGINE } });
+  // --help 는 엔진 없이 명령이 직접 답한다. 이어졌는지는 저장소를 읽는 명령으로 본다.
+  const help = cli("--help");
+  assert.deepEqual([help.status, help.stdout.split("\n")[0]], [0, "dotskills hub <command> [--root DIR | --db FILE] [--json]"], help.stderr);
+  hub("spec", "create", "--title", "이어짐", "--north-star", "N");
+  const listed = cli("spec", "list", "--root", root, "--json");
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.deepEqual(JSON.parse(listed.stdout), hub("spec", "list"));
+  assert.ok(listed.stdout.includes("이어짐"));
+}, { browser: false });
 
 /* ---------- 화면과 서버의 쓰기 계약 ---------- */
 

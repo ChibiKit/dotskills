@@ -19,13 +19,13 @@ function requireAction(command, action, actions) {
 
 /**
  * 허브의 명령과 옵션. 엔진은 모르는 명령과 옵션에 1 을 돌려주므로 여기서 먼저 걸러 2 로 맞춘다.
- * engine/src/hub/cli.rs 와 같아야 한다. tests/cli-help.test.mjs 가 견준다.
+ * engine/src/hub/cli.rs 와 같아야 한다. guard-check 는 engine/src/hub/mod.rs 가 먼저 받으며, 거절이면 2 로 끝난다. tests/cli-help.test.mjs 가 견준다.
  */
 export const HUB = {
   commands: {
     init: [], spec: ["create", "propose", "revise", "list", "show", "approve", "add-node", "conflicts", "resolve-conflict"],
-    issue: ["list", "show", "create", "move", "add-constraint"], claim: [], event: [], stamp: [], artifact: ["list", "add"],
-    brief: [], checkpoint: [], "import-linear": [], serve: [],
+    issue: ["list", "show", "create", "move", "link-spec", "set-owns", "add-constraint"], claim: [], event: [], stamp: [], artifact: ["list", "add"],
+    brief: [], checkpoint: [], "guard-check": [], "import-linear": [], serve: [],
   },
   switches: ["--json", "--auto", "--open", "--no-open", "--verify", "--release", "--checked", "--immutable", "--semantic", "--force-new", "--strict-budget"],
   values: ["--root", "--db", "--issue", "--spec", "--agent", "--title", "--north-star", "--author", "--created-by", "--kind", "--body", "--priority", "--position",

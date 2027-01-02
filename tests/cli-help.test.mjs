@@ -95,6 +95,7 @@ test("엔진이 받는 호출은 인자 그대로 넘긴다. 검색어는 -h 나
   for (const name of ["context", "map", "tmp-clean", "hub"]) write(path.join(work, name), ECHO);
   const good = [["context", "search", "-h"], ["context", "search", "-x", "two words", "--limit", "3"], ["context", "stats", "--json"], ["context", "prune", "--max-age-hours", "-1"], ["map", "query", "a", "b", "--root", ".", "--json", "--with-guide", "--limit", "2"],
     ["map", "index", "--root", ".", "--db", "x"], ["tmp-clean"], ["tmp-clean", "--list-prefixes"], ["tmp-clean", "--list-protected"], ["tmp-clean", "--check-protect", "."], ["tmp-clean", "--dry-run", "--json", "--auto", "--root", "a", "--root", "b", "--days", "3"],
+    ["hub", "guard-check", "--json", "--root", "."], ["hub", "issue", "link-spec", "HUB-1", "--spec", "SPEC-1", "--brief-hash", "h"], ["hub", "issue", "set-owns", "HUB-1", "--owns", "src/**", "--brief-hash", "h"],
     ...[["revise", "--note", "n"], ["approve"], ["add-node", "--kind", "Goal", "--title", "t"]].map(([action, ...rest]) => ["hub", "spec", action, "SPEC-1", ...rest, "--base-version", "3", "--base-nodes", "{\"N-1\":\"2026-01-01\"}"])];
   const results = await runAll(good.map((args) => ({ args })), { env: { ...env, DOTSKILLS_ENGINE: process.execPath }, cwd: work });
   results.forEach((r, index) => { assert.equal(r.code, 0, `${r.name}: ${r.err}`); assert.deepEqual(JSON.parse(r.out), good[index].slice(1), r.name); });
@@ -137,7 +138,14 @@ test("허브와 설치기의 옵션 목록은 엔진과 설치기의 것과 같�
   assert.deepEqual(quoted(flags.slice(0, split)).map((name) => `--${name}`).sort(), [...HUB.switches].sort());
   assert.deepEqual(quoted(flags.slice(split + 6)).map((name) => `--${name}`).sort(), [...HUB.values].sort());
   const arms = (from, to) => [...between(from, to).matchAll(/^ {8}"([a-z-]+)" =>/gm)].map(([, name]) => name).sort();
-  assert.deepEqual([...arms("let value = match command {", "_ =>"), "serve"].sort(), Object.keys(HUB.commands).sort());
+  assert.deepEqual([...arms("let value = match command {", "_ =>"), "serve", "guard-check"].sort(), Object.keys(HUB.commands).sort());
+  const guard = read("engine", "src", "hub", "workflow", "mod.rs"), known = [...HUB.switches, ...HUB.values];
+  assert.match(read("engine", "src", "hub", "mod.rs"), /Some\("guard-check"\) => workflow::run/);
+  const asks = [...guard.slice(guard.indexOf("fn parse(args"), guard.indexOf("pub(super) fn run(")).matchAll(/"(--[a-z-]+)"/g)].map(([, name]) => name);
+  assert.deepEqual([asks.length > 0, asks.filter((name) => !known.includes(name))], [true, []], "guard-check 의 옵션");
+  for (const group of ["spec", "issue"]) for (const action of HUB.commands[group]) assert.match(HELP[`hub ${group}`].en, new RegExp(`^  ${action} `, "m"), `도움말: ${group} ${action}`);
+  for (const command of Object.keys(HUB.commands)) assert.match(HELP.hub.en, new RegExp(`^  ${command} `, "m"), `도움말: ${command}`);
+  for (const option of ["--base-version", "--base-nodes"]) assert.ok(HELP["hub spec"].en.includes(option) && HELP["hub spec"].ko.includes(option), option);
   for (const group of ["spec", "issue", "artifact"]) assert.deepEqual(arms(`fn ${group}(store`, "other =>"), [...HUB.commands[group]].sort(), group);
 
   const body = (text, from, to) => { const at = text.indexOf(from); assert.ok(at >= 0, from); return text.slice(at, text.indexOf(to, at)); };
@@ -178,4 +186,29 @@ test("CLI 는 영어 환경에서 영어로, 한국어 환경에서 한국어로
     assert.equal(r.code, codes.get(r.name) ?? r.code, `${r.name}: 언어가 종료 코드를 바꾸지 않는다`);
     codes.set(r.name, r.code);
   }
+}));
+
+test("install 과 uninstall 이 직접 내는 글은 영어가 기본이고, 한국어 환경에서만 한국어다", () => sandbox(async ({ env, work, dot }) => {
+  // 단계마다 따로 있는 설치 모듈(scripts/lib)이 돌려주는 글은 아직 한국어다. 여기서는 두 파일이 정하는 글만 본다.
+  for (const file of ["install.mjs", "commands/uninstall.mjs"]) {
+    const code = read("scripts", file).split("\n").filter((line) => !/^\s*(?:\/\/|\/?\*)/.test(line)).map((line) => line.replace(/ \/\/ .*$/, "").replaceAll("(예정)", "")).join("\n");
+    assert.doesNotMatch(code, HANGUL, file);
+  }
+  const said = {
+    install: { en: [/^\[planned\] Installed: files \d+/m, /^Hosts: claude$/m, /^Plugins: /m, /^Codex was not found|^Codex home|plugins updated|^Hooks from other|^ {2}skipped: /m], ko: [/^\[예정\] 설치: 파일 \d+개/m, /^호스트: claude$/m, /^플러그인: /m] },
+    uninstall: { en: [/^\[planned\] Removed: files/m, /^Kept: decision records/m], ko: [/^\[예정\] 지움: 파일/m, /^남겨 둠: /m] },
+  };
+  const manifest = path.join(dot, "state", "install-manifest.json");
+  write(manifest, { version: 1, files: [], hooks: [] });
+  for (const [name, { en, ko }] of Object.entries(said)) for (const [locale, want] of [[{}, en], [{ LANG: "C.UTF-8" }, en], [{ DOTSKILLS_LANG: "ko" }, ko]]) {
+    if (!Object.keys(locale).length && /^ko/i.test(Intl.DateTimeFormat().resolvedOptions().locale)) continue; // 한국어 시스템의 기본은 한국어다
+    const [r] = await runAll([{ args: [name, "--dry-run", ...(name === "install" ? ["--host", "claude"] : [])], locale }], { env, cwd: work });
+    assert.equal(r.code, 0, r.out + r.err);
+    for (const line of want) assert.match(r.out, line, `${name} ${JSON.stringify(locale)}`);
+  }
+  fs.rmSync(manifest);
+  const [refused] = await runAll([{ args: ["uninstall", "--purge-data"] }], { env, cwd: work });
+  assert.equal(refused.code, 1);
+  assert.match(refused.err, /The data was not deleted: there is no installation list/);
+  assert.doesNotMatch((refused.out + refused.err).replaceAll(work, "").replaceAll(dot, ""), HANGUL);
 }));

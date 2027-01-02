@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { t } from "../scripts/lib/cli-i18n.mjs";
 import { HostConfigPatch } from "../scripts/lib/host-config-patch.mjs";
 import { engineCodec, setHookEngine } from "../scripts/lib/hooks/mode.mjs";
 import { openCodePlugin } from "../scripts/hook-bridge.mjs";
@@ -115,7 +116,8 @@ test("훅을 모르는 엔진이나 읽지 못하는 설정이면 rust 로 바�
   assert.match(refused.stderr, /바꾸지 않았습니다/);
   assert.deepEqual(snapshot([files.settings, files.agy]), before);
   write(files.agy, "{ 깨진 글");
-  assert.throws(() => setHookEngine("rust", { env, home, ...yes }), /JSON 을 읽지 못했습니다/);
+  // 이 프로세스에서 바로 부르므로 글의 언어는 시험을 돌리는 환경을 따른다.
+  assert.throws(() => setHookEngine("rust", { env, home, ...yes }), (error) => error.message.split("\n")[0] === t("doctor.badJson", { file: files.agy }));
   assert.equal(fs.readFileSync(files.settings, "utf8"), before[0]);
   assert.equal(fs.existsSync(path.join(dot, "state", "hook-engine")), false);
   // 되돌리기는 읽지 못하는 파일이 있어도 나머지를 되돌린다.

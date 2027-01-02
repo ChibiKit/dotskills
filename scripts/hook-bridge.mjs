@@ -35,10 +35,10 @@ export function hookEngine(env = process.env) {
 }
 const engineFile = () => process.env.DOTSKILLS_BIN || path.join(dotHome(), "bin", process.platform === "win32" ? "dotskills.exe" : "dotskills");
 const dotHome = () => process.env.DOTSKILLS_HOME || path.join(os.homedir(), ".dotskills");
-/** 답하지 못하거나 정해진 꼴(LINE)로 답하지 않으면 통과가 아니라 차단으로 보는 훅(hub-workflow-guard). 허브가 없는 폴더와 다시 온 Stop 에서는 다른 훅과 같다. */
+/** 답하지 못하거나 정해진 꼴(isLine)로 답하지 않으면 통과가 아니라 차단으로 보는 훅(hub-workflow-guard). 허브가 없는 폴더와 다시 온 Stop 에서는 다른 훅과 같다. */
 const STRICT = /[\\/]on-hub-\w+\.mjs"/;
 // 플러그인의 hub-fallback.mjs 에 있는 isLine·hasHub 와 같은 뜻이다. 그 파일이 없어도 막아야 해서 여기에도 둔다.
-const LINE = /^\[hub-workflow-guard\/[A-Z_]+\] \S.* \| \S.* \| http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/#\/\S*$/;
+const LINE = /^\[hub-workflow-guard\/[A-Z_]+\] \S.* \| \S.* \| http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/#\/\S*$/, isLine = (text) => Number(LINE.exec(text)?.[1]) < 65_536;
 const hasHub = (dir) => { try { fs.statSync(path.join(dir, ".dotskills", "hub.sqlite")); return true; } catch (error) { return error.code !== "ENOENT"; } };
 const underHub = (dir) => { for (let at = path.resolve(dir || "."), up; ; at = up) { if (hasHub(at)) return at; if ((up = path.dirname(at)) === at) return null; } };
 /** 그때의 안내. 글과 포트는 플러그인의 hub-fallback.mjs 가 정하고, 그것마저 못 읽을 때만 여기서 짧게 적는다. */
@@ -237,7 +237,7 @@ export async function runHooks(hooksFile, event, input, { briefed = false } = {}
     const result = await runHook(hook, root, payload, briefed).catch(() => ({}));
     if (result.output === undefined && result.code !== 0 && result.code !== 2 && mustAnswer(hook, payload ?? {})) return stuck(root, payload ?? {});
     const said = interpret(result);
-    return said.block && STRICT.test(hook.command) && !LINE.test(said.block) ? stuck(root, payload ?? {}) : said;
+    return said.block && STRICT.test(hook.command) && !isLine(said.block) ? stuck(root, payload ?? {}) : said;
   }));
   const join = (key) => results.map((result) => result[key]).filter((text) => typeof text === "string" && text.trim()).join("\n\n");
   return { context: join("context"), block: join("block") };

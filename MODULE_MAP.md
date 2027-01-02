@@ -321,4 +321,4 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 역할: 훅 쪽의 시험. 판정은 `engine/tests/workflow/hub_guard.rs` 가 본다. `live.test.mjs` 는 `DOTSKILLS_HUB_LIVE_ENGINE` 이 있을 때 실제 엔진으로 잇는다. `latency.mjs` 는 시험이 아니라 손으로 부르는 측정이다.
 
 ### `tests/support`
-- 파일: `affected-repo.mjs`, `chrome.mjs`, `clippy-baseline.mjs`, `count-spawns.cjs`, `fake-codex.mjs`, `fake-engine.mjs`, `hook-sandbox.mjs`, `hub-mock.mjs`, `yaml-subset.mjs`
+- 파일: `affected-repo.mjs`, `chrome.mjs`, `count-spawns.cjs`, `fake-codex.mjs`, `fake-engine.mjs`, `hook-sandbox.mjs`, `hub-mock.mjs`, `yaml-subset.mjs`

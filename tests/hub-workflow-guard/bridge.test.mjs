@@ -46,6 +46,15 @@ test("훅이 던지거나 늦거나 없으면 허브 안에서는 막고, 허브
   }
 });
 
+test("다리도 포트가 1~65535 를 벗어난 안내를 내보내지 않는다", async (t) => {
+  const f = fixture(t), line = (port) => `[hub-workflow-guard/ISSUE] 이유 | a | http://127.0.0.1:${port}/#/board`;
+  for (const [port, shown] of [["65535", line(65535)], ["65536", null], ["99999", null]]) {
+    const reason = reasonOf(await f.run(BRIDGE, ["grok", "PreToolUse", broken(f, `export const handle = async () => ({ hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: ${JSON.stringify(line(port))} } });`)], { toolName: "write", toolInput: { path: "a" } }));
+    if (shown) assert.equal(reason, shown);
+    else assert.match(reason, /^\[hub-workflow-guard\/UNREADABLE\] .* \| dotskills doctor \| http:\/\/127\.0\.0\.1:4317\/#\/board$/);
+  }
+});
+
 async function openCode(t, f, hooksFile = HOOKS, seen = {}) {
   const saved = { ...process.env };
   // 플러그인은 서버 안에서 돌아 이 프로세스의 환경을 자식에게 넘긴다.

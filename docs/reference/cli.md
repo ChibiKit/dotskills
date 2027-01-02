@@ -162,8 +162,9 @@ what handles the decision hooks. The default is `js`.
 dotskills hub <command> [--root DIR | --db FILE] [--json]
 ```
 
-The commands are `init`, `spec`, `issue`, `claim`, `stamp`, `artifact`, `brief`, `checkpoint`, `event`, `import-linear` and
-`serve`. The [hub page](hub.md) explains the workflow and the rules behind them.
+The commands are `init`, `spec`, `issue`, `claim`, `stamp`, `artifact`, `brief`, `checkpoint`, `guard-check`, `event`,
+`import-linear` and `serve`. The [hub page](hub.md) explains the workflow and the rules behind them.
+`guard-check` is called by the hooks and exits 2 when it refuses a tool call.
 
 ## Project map and tests
 

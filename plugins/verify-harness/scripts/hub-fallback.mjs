@@ -15,8 +15,8 @@ export const PATHS = ["file_path", "filePath", "path", "target_file", "notebook_
 export const EDITS = /^(?:edit|write|multiedit|notebookedit|apply_patch|patch|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|search_replace|hashline_edit|strreplace|editnotebook)$/i;
 const PATCHED = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$/gm;
 
-/** 안내가 정해진 한 줄인가. */
-export const isLine = (text) => /^\[hub-workflow-guard\/[A-Z_]+\] \S.* \| \S.* \| http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/#\/\S*$/.test(text);
+/** 안내가 정해진 한 줄인가. 포트까지 열 수 있는 주소여야 한다. */
+export const isLine = (text) => portOf(Number(/^\[hub-workflow-guard\/[A-Z_]+\] \S.* \| \S.* \| http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/#\/\S*$/.exec(text)?.[1])) !== undefined;
 
 /** 허브가 있는가. ENOENT 만 없는 것이다. 볼 수 없으면 있다고 보고, 엔진이 읽지 못한다고 알린다. */
 function hasHub(dir) {

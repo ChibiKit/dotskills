@@ -4,8 +4,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
-import { BRIDGE, HOOKS, fixture, handler, lineOf, reasonOf, write } from "./support.mjs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { hostlessEnv } from "../../scripts/lib/hostless-env.mjs";
+import { BRIDGE, HOOKS, ROOT, fixture, handler, lineOf, reasonOf, write } from "./support.mjs";
 
 const ENGINE = process.env.DOTSKILLS_HUB_LIVE_ENGINE && path.resolve(process.env.DOTSKILLS_HUB_LIVE_ENGINE);
 const live = (name, run) => test(name, { skip: !ENGINE && "DOTSKILLS_HUB_LIVE_ENGINE 이 필요하다", timeout: 180_000 }, run);
@@ -63,6 +64,26 @@ live("네 게이트는 차례로 막고, 고치면 통과한다", async (t) => {
   const mine = { ...env, DOTSKILLS_HUB_ISSUE: "HUB-1" }, docs = { tool_name: "Write", tool_input: { file_path: file("docs/b.md") } };
   blocked(await pre(docs, mine), "OWNERSHIP");
   assert.equal(await pre({ tool_name: "Write", tool_input: { file_path: file("src/c.js") } }, mine), null);
+});
+
+live("dotskills hub 명령도 guard-check 와 두 복구 명령, 명세의 판 옵션을 엔진까지 그대로 넘긴다", async (t) => {
+  const { hub, work, env, file } = project(t);
+  const cli = (args, input = "") => { const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(ROOT, "scripts", "cli.mjs"), "hub", ...args], { cwd: work, env: { ...hostlessEnv(env), DOTSKILLS_HOME: env.DOTSKILLS_HOME, DOTSKILLS_ENGINE: ENGINE, DOTSKILLS_LANG: "en" }, input, encoding: "utf8", windowsHide: true }); return { status, stdout, stderr }; };
+  const good = (...args) => { const r = cli([...args, "--json"]); assert.equal(r.status, 0, r.stdout + r.stderr); return JSON.parse(r.stdout); };
+  hub("issue", "create", "--title", "T", "--goal", "G", "--owns", "src/**", "--assignee", "me");
+  hub("issue", "move", "HUB-1", "--to", "InProgress");
+  hub("spec", "create", "--title", "S", "--north-star", "N");
+  const hash = () => hub("brief", "HUB-1").brief_hash;
+  assert.equal(good("issue", "link-spec", "HUB-1", "--spec", "SPEC-1", "--brief-hash", hash()).specId, "SPEC-1");
+  assert.deepEqual(good("issue", "set-owns", "HUB-1", "--owns", "lib/**", "--brief-hash", hash()).owns, ["lib/**"]);
+  const asked = cli(["guard-check", "--json", "--root", work], JSON.stringify({ event: "PreToolUse", projectRoot: work, cwd: work, agent: "me", toolName: "Edit", toolInput: { file_path: file("lib/a.js") } }));
+  assert.equal(asked.status, 2, asked.stdout + asked.stderr);
+  assert.equal(JSON.parse(asked.stdout).decision, "deny");
+  const version = hub("spec", "show", "SPEC-1").spec.version;
+  const stale = cli(["spec", "approve", "SPEC-1", "--base-version", String(version + 1), "--base-nodes", "{}"]);
+  assert.equal(stale.status, 1);
+  assert.match(stale.stdout + stale.stderr, /STALE_BRIEF/);
+  assert.equal(good("spec", "approve", "SPEC-1", "--base-version", String(version), "--base-nodes", "{}").status, "approved");
 });
 
 live("py-guard 와 서로 덮지 않는다: 하나를 꺼도 다른 하나는 막는다", async (t) => {

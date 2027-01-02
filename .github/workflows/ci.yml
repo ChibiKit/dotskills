@@ -44,9 +44,9 @@ jobs:
           rustup default "$RUST_TOOLCHAIN"
       - name: Keep build output outside the checkout
         run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/cargo-target" >> "$GITHUB_ENV"
-      # 경고가 하나라도 있으면 실패한다. v2.0.2 에 이미 있던 세 자리만 그 스크립트에 적어 두고 넘긴다.
+      # 경고가 하나라도 있으면 실패한다. 넘기는 경고는 없다.
       - name: Clippy
-        run: node tests/support/clippy-baseline.mjs
+        run: cargo clippy --locked --manifest-path engine/Cargo.toml --all-targets -- -D warnings
       - name: Rust tests
         run: cargo test --manifest-path engine/Cargo.toml --locked
       # 이 변수가 없으면 실제 엔진을 쓰는 시험이 건너뛰어진다.

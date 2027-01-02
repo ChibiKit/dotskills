@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { DENY, WARN, edit, fixture, lineOf, reasonOf, write } from "./support.mjs";
+import { isLine } from "../../plugins/verify-harness/scripts/hub-fallback.mjs";
 import { wantsHubCheck } from "../../plugins/verify-harness/scripts/hub-workflow-guard.mjs";
 
 const all = (list) => Promise.all(list.map((run) => run()));
@@ -121,6 +122,22 @@ test("엔진의 안내가 정해진 한 줄이 아니면 그대로 내보내지 
     f.answers({ code: 2, out: { decision: "deny", vars: { message } } });
     const { code, command } = lineOf(await f.pre(edit()));
     assert.deepEqual([code, command], ["UNREADABLE", "dotskills doctor"], message);
+  }
+});
+
+test("안내의 포트는 1~65535 여야 한다. 벗어난 주소는 정상 안내 한 줄로 바꾼다", async (t) => {
+  const f = fixture(t), message = (port) => `[hub-workflow-guard/ISSUE] 이유 | a | http://127.0.0.1:${port}/#/board`;
+  for (const port of ["0", "65536", "99999", "04317", "123456"]) {
+    assert.equal(isLine(message(port)), false, port);
+    for (const answer of [{ code: 2, out: { decision: "deny", vars: { message: message(port) } } }, { code: 0, out: { decision: "warn", vars: { message: message(port) } } }]) {
+      f.answers(answer);
+      const { code, command, port: shown } = lineOf(await f.pre(edit()));
+      assert.deepEqual([code, command, shown], ["UNREADABLE", "dotskills doctor", 4317], `${answer.out.decision} ${port}`);
+    }
+  }
+  for (const port of ["1", "4317", "65535"]) {
+    f.answers({ code: 2, out: { decision: "deny", vars: { message: message(port) } } });
+    assert.equal(reasonOf(await f.pre(edit())), message(port));
   }
 });
 

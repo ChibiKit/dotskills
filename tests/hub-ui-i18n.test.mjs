@@ -66,6 +66,13 @@ test("사전: 번역하지 않고 남긴 영어 문장이 없다", () => {
   }
 });
 
+test("독일어: 읽는 사람을 언제나 du 로 부른다", () => {
+  // 문장 첫머리의 Sie 는 "그들" 일 수도 있지만, 사전에는 그런 문장이 없다. Ihr·Ihnen 은 존칭이다.
+  const formal = /\b(?:Sie|Ihnen|Ihr(?:e[mnrs]?)?)\b/;
+  assert.deepEqual(Object.entries(dictionaries.de).filter(([, text]) => formal.test(text)), []);
+  for (const file of ["../engine/src/hub/workflow/messages.json", "../plugins/verify-harness/scripts/hub-workflow-messages.json"]) assert.doesNotMatch(JSON.stringify(JSON.parse(fs.readFileSync(new URL(file, import.meta.url), "utf8")).de), formal, file);
+});
+
 /** 화면 코드가 쓰는 키. `group` 은 label("group", …) 처럼 실행할 때 이름이 정해지는 묶음이다. */
 function usedKeys() {
   const keys = new Set([...read("ui/index.html").matchAll(/data-i18n(?:-[\w-]+)?="([^"]+)"/g)].map((match) => match[1]));

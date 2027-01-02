@@ -86,6 +86,7 @@ export const HELP = {
   artifact    list [--issue ID] [--spec ID] | add --file FILE --title TEXT [--mime TYPE] [--issue ID] [--spec ID]
   brief       [ISSUE | --agent NAME] [--format compact|json] [--budget-tokens N] [--context-window N] [--budget-ratio R] [--strict-budget]
   checkpoint  [ISSUE] --auto | --note TEXT [--agent NAME]
+  guard-check [--json]   used by the hooks: judge the tool call given as JSON on standard input. Exits 2 when it is refused
   event       --agent NAME --kind KIND --summary TEXT [--issue ID] [--spec ID] [--payload JSON]
   import-linear  --file FILE [--spec ID] [--verify]
   serve       [--port N] [--open | --no-open]   open the web UI, reachable from this computer only
@@ -102,6 +103,7 @@ export const HELP = {
   artifact    list [--issue ID] [--spec ID] | add --file FILE --title TEXT [--mime TYPE] [--issue ID] [--spec ID]
   brief       [ISSUE | --agent NAME] [--format compact|json] [--budget-tokens N] [--context-window N] [--budget-ratio R] [--strict-budget]
   checkpoint  [ISSUE] --auto | --note TEXT [--agent NAME]
+  guard-check [--json]   훅이 쓴다. 표준 입력의 JSON 으로 받은 도구 호출을 판정하고, 거절이면 2 로 끝난다
   event       --agent NAME --kind KIND --summary TEXT [--issue ID] [--spec ID] [--payload JSON]
   import-linear  --file FILE [--spec ID] [--verify]
   serve       [--port N] [--open | --no-open]   이 PC 에서만 열리는 웹 화면을 띄운다
@@ -119,7 +121,9 @@ export const HELP = {
   approve     SPEC [--note TEXT]
   add-node    SPEC --kind KIND --title TEXT --body TEXT [--priority P] [--position N] [--checked] [--immutable]
   conflicts   [--spec SPEC] [--status STATUS]
-  resolve-conflict  CONFLICT --action supersede|keep-existing|amend --note TEXT [--amended-text TEXT]`,
+  resolve-conflict  CONFLICT --action supersede|keep-existing|amend --note TEXT [--amended-text TEXT]
+
+  --base-version N, --base-nodes JSON|FILE   for revise, approve and add-node: fail when the spec changed after you read it`,
     ko: `dotskills hub spec <command> [--root DIR | --db FILE] [--json]
 
   list        기획서를 모두 본다
@@ -130,7 +134,9 @@ export const HELP = {
   approve     SPEC [--note TEXT]
   add-node    SPEC --kind KIND --title TEXT --body TEXT [--priority P] [--position N] [--checked] [--immutable]
   conflicts   [--spec SPEC] [--status STATUS]
-  resolve-conflict  CONFLICT --action supersede|keep-existing|amend --note TEXT [--amended-text TEXT]`,
+  resolve-conflict  CONFLICT --action supersede|keep-existing|amend --note TEXT [--amended-text TEXT]
+
+  --base-version N, --base-nodes JSON|FILE   revise, approve, add-node 에 쓴다. 읽은 뒤에 기획서가 바뀌었으면 실패한다`,
   },
   "hub issue": {
     en: `dotskills hub issue <command> [--root DIR | --db FILE] [--json]
@@ -140,6 +146,8 @@ export const HELP = {
   create      --title TEXT --goal TEXT [--spec SPEC] [--parent ISSUE] [--priority P] [--assignee NAME]
               [--owns PATHS] [--reads PATHS] [--needs ISSUES] [--fails LIST] [--verify-cmd CMD]
   move        ISSUE --to STATUS [--brief-hash HASH]
+  link-spec   ISSUE --spec SPEC --brief-hash HASH
+  set-owns    ISSUE --owns PATHS --brief-hash HASH
   add-constraint  ISSUE --title TEXT --body TEXT`,
     ko: `dotskills hub issue <command> [--root DIR | --db FILE] [--json]
 
@@ -148,6 +156,8 @@ export const HELP = {
   create      --title TEXT --goal TEXT [--spec SPEC] [--parent ISSUE] [--priority P] [--assignee NAME]
               [--owns PATHS] [--reads PATHS] [--needs ISSUES] [--fails LIST] [--verify-cmd CMD]
   move        ISSUE --to STATUS [--brief-hash HASH]
+  link-spec   ISSUE --spec SPEC --brief-hash HASH
+  set-owns    ISSUE --owns PATHS --brief-hash HASH
   add-constraint  ISSUE --title TEXT --body TEXT`,
   },
   "hub node": {
