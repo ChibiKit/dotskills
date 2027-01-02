@@ -7,12 +7,12 @@
  * 어긋난 순간을 기계가 잡아내는 게 목적이다. 사람의 성실성에 기대지 않는다.
  *
  *   node module-map.mjs init  [--root DIR]   현재 트리에서 MODULE_MAP.md 초안 생성
- *   node module-map.mjs check [--root DIR] [--strict]   지도 드리프트와 미분류 텍스트 검사
+ *   node module-map.mjs check [--root DIR] [--recursive] [--strict]   지도 드리프트와 미분류 텍스트 검사
  *   node module-map.mjs stat  [--root DIR]   규모만 출력
  *   node module-map.mjs sync  [--root DIR]   지도의 `- 파일:` 줄만 디스크 기준으로 재생성 (산문은 그대로)
  *
  * 종료 코드: 0 성공, 1 드리프트·엄격 모드 미분류·읽기 실패·지도 없음(check·sync)·lang-map/ext 오류,
- *           2 사용법 오류(알 수 없는 명령)·.modular-build.json 파싱 실패·init 대상 지도가 이미 있음·init 할 소스 없음.
+ *           2 사용법 오류(알 수 없는 명령·옵션, 값 없는 --root)·.modular-build.json 파싱 실패·init 대상 지도가 이미 있음·init 할 소스 없음.
  *
  * 설정(선택): 프로젝트 루트의 .modular-build.json
  *   { "soft": 400, "hard": 800, "ignore": ["legacy/**"], "ext": [".py",".ts"] }
@@ -69,6 +69,7 @@ const DEFAULTS = {
   // 생성물·의존성만 건너뛴다. 이름으로 소스를 거르면 진짜 모듈을 놓친다 —
   // 실제로 "env"를 넣었다가 phase3/env(3065줄 RL 환경)가 통째로 빠졌다.
   // data/models/assets/media는 스캔하고 파일별 분류를 적용한다.
+  // vendor 는 src 아래에 있으면 건너뛰지 않는다(ownVendor).
   skipDirs: ["node_modules", ".git", "__pycache__", "dist", "build", "out", ".next", ".astro",
              ".venv", "venv", "coverage", ".pytest_cache", ".mypy_cache", ".ruff_cache",
              "vendor", "target", "logs", "backups"],
@@ -80,10 +81,24 @@ const MAP_CANDIDATES = ["MODULE_MAP.md", path.join("docs", "MODULE_MAP.md")];
 // ---------- args ----------
 const argv = process.argv.slice(2);
 const cmd = argv[0] ?? "check";
-const recursiveCheck = cmd === "check" && argv.includes("--recursive");
-const rootArg = argv.indexOf("--root");
+let recursiveCheck = false, strict = false;
 let ROOT, CFG, IGNORE_RE, classify, isSource;
 let readFailures = 0, unclassifiedCount = 0;
+
+/** 옵션을 읽어 검사할 폴더를 돌려준다. 잘못 적었으면 까닭을 던진다. `check` 의 규칙과 글은 엔진의 `map/check.rs` 와 같다. */
+function parseOptions(args) {
+  let root = ".";
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--root") {
+      root = args[++i];
+      if (!root || root.startsWith("-")) throw new Error("--root 에 폴더를 적어야 합니다");
+    } else if (cmd === "check" && arg === "--recursive") recursiveCheck = true;
+    else if (cmd === "check" && arg === "--strict") strict = true;
+    else throw new Error(`알 수 없는 옵션: ${arg}`);
+  }
+  return path.resolve(root);
+}
 
 function loadConfig(root) {
   const p = path.join(root, ".modular-build.json");
@@ -118,9 +133,14 @@ function excluded(rel) {
   return false;
 }
 
+/** `src` 아래의 vendor 는 받아 온 의존성이 아니라 프로젝트의 모듈로 본다. 빼려면 설정의 `ignore` 에 적는다. */
+function ownVendor(rel) {
+  return path.posix.basename(rel) === "vendor" && path.posix.dirname(rel).split("/").includes("src");
+}
+
 function excludedDirectory(rel) {
   const name = path.posix.basename(rel);
-  return name.startsWith(".") || CFG.skipDirs.includes(name) || ignored(rel);
+  return name.startsWith(".") || (CFG.skipDirs.includes(name) && !ownVendor(rel)) || ignored(rel);
 }
 
 function reportReadError(rel, error) {
@@ -468,7 +488,7 @@ function cmdCheck({ counts, unknown }, mapPath = findMapPath(ROOT), parsed, base
     console.log(`\n결과: 드리프트 ${drift}건. 지도를 갱신하라.`);
     return 1;
   }
-  if (readFailures || (argv.includes("--strict") && unknown.length)) return 1;
+  if (readFailures || (strict && unknown.length)) return 1;
   console.log(`\n결과: 지도와 실제가 일치.${hard.length ? ` (단, hard 초과 ${hard.length}개는 부채로 남아 있다)` : ""}`);
   return 0;
 }
@@ -507,7 +527,12 @@ async function main() {
   const table = { init: cmdInit, check: cmdCheck, stat: cmdStat, sync: cmdSync };
   const fn = Object.hasOwn(table, cmd) ? table[cmd] : null;
   if (!fn) { console.error(`알 수 없는 명령: ${cmd} (init|check|stat|sync)`); return 2; }
-  ROOT = path.resolve(rootArg !== -1 ? argv[rootArg + 1] : process.cwd());
+  try {
+    ROOT = parseOptions(argv.slice(1));
+  } catch (error) {
+    console.error(`map ${cmd}: ${error.message}\n사용법: map ${cmd} [--root DIR]${cmd === "check" ? " [--recursive] [--strict]" : ""}`);
+    return 2;
+  }
   try {
     CFG = loadConfig(ROOT);
     classify = loadLangMap();
@@ -518,7 +543,7 @@ async function main() {
     if (recursiveCheck) {
       const { recursive } = await import("./recursive.mjs");
       const result = recursive(ROOT, inspected.maps, inspected.counts, parseMap, cmdCheck);
-      return result || readFailures || (argv.includes("--strict") && unclassifiedCount) ? 1 : 0;
+      return result || readFailures || (strict && unclassifiedCount) ? 1 : 0;
     }
     return cmd !== "check" && readFailures ? 1 : fn(inspected);
   } catch (error) {

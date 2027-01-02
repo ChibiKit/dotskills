@@ -15,7 +15,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 
 ### `engine/src/map`
 - 파일: `check.rs`, `index.rs`, `mod.rs`, `parse.rs`, `tests.rs`
-- 역할: `check.rs` 는 `dotskills map check [--recursive] [--strict]`. `module-map.mjs check` 와 출력·종료 코드가 같고, 한쪽만 고치면 `engine/tests/map_query.rs` 가 알린다.
+- 역할: `check.rs` 는 `dotskills map check [--recursive] [--strict]`. `module-map.mjs check` 와 출력·종료 코드가 같고, 한쪽만 고치면 `engine/tests/store/map_query.rs` 가 알린다.
 
 ### `engine/src/map/check`
 - 파일: `map_file.rs`, `scan.rs`
@@ -95,6 +95,10 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 
 ### `engine/src/tmpclean`
 - 파일: `auto.rs`, `config.rs`, `marker.rs`, `mod.rs`, `remove.rs`, `scan.rs`, `schema.rs`, `session_state.rs`, `settings.rs`
+
+### `engine/src/vendor`
+- 파일: `check.rs`, `git.rs`, `guard.rs`, `mod.rs`, `source.rs`, `update.rs`
+- 역할: `dotskills vendor check|update`. 밖에서 가져온 스킬·플러그인을 `SOURCE.json` 에 적힌 원본과 대조하고 갱신한다. 이름과 달리 받아 온 의존성이 아니다.
 
 ### 엔진 통합 시험의 규칙
 - 통합 시험 크레이트는 `<영역>/main.rs` 여섯 개뿐이다. 새 시험은 맞는 영역 폴더에 파일을 두고 그 `main.rs` 에 `mod` 로 적는다. `engine/tests/*.rs` 에 두면 파일마다 링크를 한 번 더 한다. `tests/engine-test-layout.test.mjs` 가 개수와 빠진 `mod` 를 본다.
@@ -292,7 +296,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `filter.mjs`
 
 ### `skills/impeccable/scripts`
-- 파일: `impeccable.cmd`
+- 파일: `impeccable`, `impeccable.cmd`
 
 ### `tests`
 - 파일: `atomic-engine-replace.test.mjs`, `brief-cli.test.mjs`, `cli-guidance.test.mjs`, `cli-lazy.test.mjs`, `cli.test.mjs`, `codex-sync.test.mjs`, `daily-simplify.test.mjs`, `decision-two-tier-hosts.test.mjs`, `dotskills-config.test.mjs`, `dsinst1-tier-engine.test.mjs`, `dsinstfix1-tier-engine.test.mjs`, `dsmp1-master-prompt-install.test.mjs`, `dsto1-task-observer-install.test.mjs`, `engine-install-restore.test.mjs`, `engine-install.test.mjs`, `engine-prebuilt.test.mjs`, `engine-prev.test.mjs`, `engine-test-layout.test.mjs`, `engine-toolchain.test.mjs`, `env-dump-guard.test.mjs`, `eval-gate-rust.test.mjs`, `eval-gate.test.mjs`, `fake-cargo.cjs`, `gortex-install.test.mjs`, `grok-host.test.mjs`, `guide.test.mjs`, `hook-golden-contract.test.mjs`, `hook-golden-mode.test.mjs`, `hook-inprocess.test.mjs`, `hook-order.test.mjs`, `hook-skip.test.mjs`, `host-config-patch.test.mjs`, `host-instructions.test.mjs`, `hub-guardrails.test.mjs`, `hub-hook-reinject.test.mjs`, `hub-live.test.mjs`, `hub-ui-contract.test.mjs`, `hub-ui-i18n.test.mjs`, `hub-ui-narrow.test.mjs`, `hub-ui-track2b.test.mjs`, `hub-ui-writes.test.mjs`, `hub-ui.test.mjs`, `impeccable-skill.test.mjs`, `install-preserved-same-version.test.mjs`, `install-sync.test.mjs`, `instruction-preserve.test.mjs`, `local-plugin-hooks.test.mjs`, `migrate.test.mjs`, `model-check-discipline.test.mjs`, `module-map-recursive.test.mjs`, `orchestration-compile-defense.test.mjs`, `plugin-disable.test.mjs`, `plugin-hooks-install.test.mjs`, `privacy-gate.test.mjs`, `protect-discover.test.mjs`, `protect-marker.test.mjs`, `push-worktree-cleanup.test.mjs`, `py-guard.test.mjs`, `registry.test.mjs`, `shared-skill.test.mjs`, `skill-size.test.mjs`, `tconc1-test-all.test.mjs`, `test-affected-imports.test.mjs`, `test-affected-node.test.mjs`, `test-affected.test.mjs`, `tmpc1-test-all.test.mjs`, `tmpclean-worktree-parity.test.mjs`

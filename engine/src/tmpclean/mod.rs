@@ -16,6 +16,8 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 const DEFAULT_DAYS: u64 = 3;
+const USAGE: &str = "사용법: dotskills tmp-clean [--root DIR]... [--prefix NAME]... [--protect NAME]... [--config FILE] [--days N] [--now RFC3339] [--dry-run] [--json] [--auto]
+       dotskills tmp-clean --list-prefixes | --list-protected | --check-protect DIR";
 
 #[derive(Default)]
 struct Options {
@@ -148,6 +150,10 @@ fn fail(kind: &str, message: &str) -> i32 {
 pub fn run(argv: &[String]) -> i32 {
     if let [arg] = argv {
         match arg.as_str() {
+            "--help" | "-h" | "help" => {
+                println!("{USAGE}");
+                return 0;
+            }
             "--list-prefixes" => {
                 for prefix in PREFIXES {
                     println!("{prefix}");

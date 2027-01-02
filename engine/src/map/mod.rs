@@ -193,8 +193,13 @@ fn execute(args: &[String]) -> Result<String> {
 
 #[must_use]
 pub fn run(args: &[String]) -> i32 {
-    if args.first().is_some_and(|cmd| cmd == "check") {
-        return check::run(&args[1..]);
+    match args.first().map(String::as_str) {
+        Some("check") => return check::run(&args[1..]),
+        Some("--help" | "-h" | "help") => {
+            println!("사용법: dotskills {USAGE}");
+            return 0;
+        }
+        _ => {}
     }
     match execute(args) {
         Ok(s) => {

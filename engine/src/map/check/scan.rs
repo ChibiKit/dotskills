@@ -159,7 +159,9 @@ impl Checker {
     }
     fn excluded_dir(&self, rel: &str) -> bool {
         let name = basename(rel);
-        name.starts_with('.') || self.settings.skip_dirs.iter().any(|dir| dir == name) || self.ignored(rel)
+        // A vendor folder below `src` is the project's own module. module-map.mjs has the same rule.
+        let own = name == "vendor" && dirname(rel).split('/').any(|part| part == "src");
+        name.starts_with('.') || (!own && self.settings.skip_dirs.iter().any(|dir| dir == name)) || self.ignored(rel)
     }
     fn excluded(&self, rel: &str) -> bool {
         if rel == SETTINGS || basename(rel) == ".git" || self.ignored(rel) {

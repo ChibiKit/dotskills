@@ -1,7 +1,7 @@
 //! Check MODULE_MAP.md files against the tree, with the same output and exit codes as module-map.mjs.
 use super::{
     parse::{self, Language},
-    Result, USAGE,
+    Result,
 };
 use std::{
     collections::HashMap,
@@ -238,21 +238,40 @@ impl Checker {
     }
 }
 
+struct Options {
+    root: PathBuf,
+    recursive: bool,
+    strict: bool,
+}
+impl Options {
+    /// `parseOptions` in module-map.mjs takes the same options and rejects the rest with the same words.
+    fn parse(args: &[String]) -> std::result::Result<Self, String> {
+        let mut options = Self { root: ".".into(), recursive: false, strict: false };
+        let mut args = args.iter().map(String::as_str);
+        while let Some(arg) = args.next() {
+            match arg {
+                "--recursive" => options.recursive = true,
+                "--strict" => options.strict = true,
+                "--root" => match args.next() {
+                    Some(dir) if !dir.is_empty() && !dir.starts_with('-') => options.root = dir.into(),
+                    _ => return Err("--root 에 폴더를 적어야 합니다".into()),
+                },
+                _ => return Err(format!("알 수 없는 옵션: {arg}")),
+            }
+        }
+        Ok(options)
+    }
+}
+
 /// 0 when the maps match, 1 on drift or read failures, 2 on wrong arguments or broken settings.
 pub(super) fn run(args: &[String]) -> i32 {
-    let (mut root, mut recursive, mut strict) = (PathBuf::from("."), false, false);
-    let mut args = args.iter().map(String::as_str);
-    while let Some(arg) = args.next() {
-        match (arg, arg == "--root") {
-            ("--recursive", _) => recursive = true,
-            ("--strict", _) => strict = true,
-            (_, true) => match args.next() {
-                Some(dir) => root = dir.into(),
-                None => return usage(),
-            },
-            _ => return usage(),
+    let Options { root, recursive, strict } = match Options::parse(args) {
+        Ok(options) => options,
+        Err(problem) => {
+            eprintln!("map check: {problem}\n사용법: map check [--root DIR] [--recursive] [--strict]");
+            return 2;
         }
-    }
+    };
     let root = match std::path::absolute(&root) {
         Ok(root) => root,
         Err(e) => {
@@ -280,9 +299,4 @@ pub(super) fn run(args: &[String]) -> i32 {
         return 1;
     }
     0
-}
-
-fn usage() -> i32 {
-    eprintln!("map: {USAGE}");
-    2
 }

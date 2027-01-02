@@ -10,6 +10,22 @@ const COMMANDS: [&str; 14] = [
     "install", "enable", "disable", "doctor", "uninstall", "migrate", "instructions", "guide", "test-affected", "eval-gate", "hook-mode", "--help", "-h", "help",
 ];
 
+/// 저장소나 node 가 없을 때의 도움말. 이 엔진만으로 되는 명령만 적는다.
+const STANDALONE: &str = "dotskills <command>
+
+  map        index | query <keywords...> | check   모듈 지도
+  hub        명세·이슈·소유권·증거를 두는 작업 허브
+  context    search | stats | prune   줄여 둔 출력
+  tmp-clean  임시 폴더 정리
+  --version
+
+  상세 옵션은 각 명령의 --help 참조.
+  install·doctor 등 나머지 명령은 dotskills 저장소와 node 가 필요합니다. 저장소에서 node scripts/install.mjs 를 실행하십시오.";
+
+fn is_help(command: &OsStr) -> bool {
+    ["--help", "-h", "help"].iter().any(|name| command == OsStr::new(name))
+}
+
 fn repository() -> Option<PathBuf> {
     let home = env::var_os("DOTSKILLS_HOME")
         .filter(|value| !value.is_empty())
@@ -30,11 +46,19 @@ pub fn run(args: &[std::ffi::OsString]) -> Option<i32> {
         .map(|root| root.join("scripts").join("cli.mjs"))
         .filter(|file| file.is_file())
     else {
+        if is_help(command) {
+            println!("{STANDALONE}");
+            return Some(0);
+        }
         eprintln!("error[scripts]: dotskills 저장소를 찾지 못했습니다. 저장소에서 node scripts/install.mjs 를 실행하십시오");
         return Some(1);
     };
     match Command::new("node").arg(cli).args(args).status() {
         Ok(status) => Some(status.code().unwrap_or(1)),
+        Err(_) if is_help(command) => {
+            println!("{STANDALONE}");
+            Some(0)
+        }
         Err(e) => {
             eprintln!("error[scripts]: node 를 실행할 수 없습니다: {e}");
             Some(1)

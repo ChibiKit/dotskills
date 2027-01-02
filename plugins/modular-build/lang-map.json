@@ -12,6 +12,12 @@
   "generated": [".pyc", ".pyo", ".map"],
   "ignore": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2", ".pdf", ".zip", ".exe", ".dll"],
   "names": {
-    "Makefile": "source"
+    "Makefile": "source",
+    "impeccable": "source",
+    ".gitattributes": "data",
+    ".gitignore": "data",
+    "LICENSE": "data",
+    "NOTICE": "data",
+    "VERSION": "data"
   }
 }

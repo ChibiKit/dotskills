@@ -65,10 +65,6 @@ fn run() -> i32 {
     if argv.first().map(String::as_str) == Some("vendor") {
         return dotskills::vendor::run(&argv[1..]);
     }
-    if argv.first().map(String::as_str) == Some("review") {
-        eprintln!("error[usage]: review: 아직 없음");
-        return 2;
-    }
     if argv.first().map(String::as_str) == Some("required-block") {
         return dotskills::triggers::run(&argv[1..]);
     }

@@ -33,6 +33,23 @@ test("recursive reports all nested drift, legacy check stays root-only", t => {
   assert.match(check("--recursive").stdout, /missing link from root/);
 });
 
+test("이 저장소의 재귀 검사는 --strict 로도 통과한다", () => {
+  const result = spawnSync(process.execPath, ["plugins/modular-build/scripts/module-map.mjs", "check", "--recursive", "--strict"], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test("check 가 아닌 명령도 모르는 옵션을 거절하고 지도를 쓰지 않는다", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "map-options-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, "a.js"), "// A");
+  for (const command of ["init", "stat", "sync"]) for (const args of [["--root"], [`--root=${root}`], ["--strict"], ["--recursive"]]) {
+    const result = spawnSync(process.execPath, [path.resolve("plugins/modular-build/scripts/module-map.mjs"), command, ...args], { cwd: root, encoding: "utf8" });
+    assert.deepEqual([result.status, result.stdout], [2, ""], `${command} ${args}: ${result.stderr}`);
+    assert.match(result.stderr, new RegExp(`^map ${command}: .*--`));
+  }
+  assert.deepEqual(fs.readdirSync(root), ["a.js"]);
+});
+
 test("without git, files are visited in code-unit order on every filesystem", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "map-order-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

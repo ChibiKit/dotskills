@@ -11,18 +11,22 @@ struct Home(tempfile::TempDir);
 
 impl Home {
     fn new(root: &Path) -> Self {
-        let home = tempfile::tempdir().unwrap();
-        fs::create_dir_all(home.path().join("dot/state")).unwrap();
-        fs::write(home.path().join("dot/state/repo-path"), format!("{}\n", root.display())).unwrap();
-        Self(home)
+        let home = Self(tempfile::tempdir().unwrap());
+        fs::create_dir_all(home.0.path().join("dot/state")).unwrap();
+        fs::write(home.0.path().join("dot/state/repo-path"), format!("{}\n", root.display())).unwrap();
+        home
     }
 
-    fn run(&self, args: &[&str]) -> Output {
+    fn command(&self, args: &[&str]) -> Command {
         let home = self.0.path();
         let mut command = Command::new(env!("CARGO_BIN_EXE_dotskills"));
         command.args(args).current_dir(repo("")).env_remove("DOTSKILLS_HOOK_ENGINE");
         command.env("DOTSKILLS_HOME", home.join("dot")).env("HOME", home).env("USERPROFILE", home);
-        command.output().unwrap()
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
     }
 }
 
@@ -133,10 +137,66 @@ fn every_script_command_is_forwarded_with_its_arguments() {
         assert_eq!((out.status.code(), text(&out.stdout)), (Some(7), format!("script [\"{name}\",\"--flag\",\"두 낱말\"]\n")), "{name}: {}", text(&out.stderr));
     }
     // 엔진의 명령과 모르는 명령은 스크립트에 가지 않는다.
-    for name in NATIVE.into_iter().chain(["--version", "hook", "db", "runtime", "context", "tmp-clean", "check", "apply", "guard", "project", "vendor", "review", "required-block", "alert-block", "active", "nope"]) {
+    for name in NATIVE.into_iter().chain(["--version", "hook", "db", "runtime", "context", "tmp-clean", "check", "apply", "guard", "project", "vendor", "required-block", "alert-block", "active", "nope"]) {
         let args: &[&str] = if name == "--version" { &["--version"] } else { &[name, "--no-such-flag"] };
         assert!(!text(&home.run(args).stdout).starts_with("script "), "{name}");
     }
+}
+
+/// 엔진 파일 하나만 있는 PC. `state/repo-path` 도 저장소도 node 도 없다.
+#[test]
+fn the_engine_alone_answers_help_and_runs_native_commands() {
+    let missing = tempfile::tempdir().unwrap();
+    let moved = Home::new(&missing.path().join("moved-away"));
+    let bare = Home(tempfile::tempdir().unwrap());
+    let work = tempfile::tempdir().unwrap();
+    fs::write(work.path().join("a.rs"), "//! Find entries\npub fn lookup() {}\n").unwrap();
+    fs::write(work.path().join("MODULE_MAP.md"), "### `.`\n- 파일: `a.rs`\n").unwrap();
+    for home in [&bare, &moved] {
+        let run = |args: &[&str]| {
+            let out = home.command(args).current_dir(work.path()).env("PATH", "").output().unwrap();
+            (out.status.code(), text(&out.stdout), text(&out.stderr))
+        };
+        for args in [&["--help"][..], &["-h"], &["help"]] {
+            let (code, out, err) = run(args);
+            assert_eq!((code, err.as_str()), (Some(0), ""), "{args:?}: {out}");
+            assert!(out.starts_with("dotskills <command>"), "{args:?}: {out}");
+            for name in ["map", "hub", "context", "tmp-clean", "--version"] {
+                assert!(out.lines().any(|line| line.trim_start().starts_with(name)), "{name}: {out}");
+            }
+        }
+        assert_eq!(run(&["--version"]), (Some(0), format!("dotskills {}\n", env!("CARGO_PKG_VERSION")), String::new()));
+        for name in ["map", "hub", "context", "tmp-clean"] {
+            let (code, out, err) = run(&[name, "--help"]);
+            assert_eq!((code, err.as_str()), (Some(0), ""), "{name}: {out}");
+            assert!(out.contains(name), "{name}: {out}");
+        }
+        for args in [
+            &["hub", "init", "--root", "."][..],
+            &["context", "stats"],
+            &["map", "index"],
+            &["map", "query", "lookup"],
+            &["map", "check"],
+            &["tmp-clean", "--dry-run", "--root", "."],
+        ] {
+            let (code, out, err) = run(args);
+            assert_eq!(code, Some(0), "{args:?}: {out}{err}");
+        }
+        // 저장소의 스크립트가 꼭 필요한 명령은 여전히 까닭을 알리고 실패한다.
+        let (code, _, err) = run(&["doctor"]);
+        assert_eq!(code, Some(1), "{err}");
+        assert!(err.contains("error[scripts]"), "{err}");
+    }
+}
+
+#[test]
+fn the_unfinished_review_command_is_gone() {
+    let home = Home::new(&repo(""));
+    let run = |name: &str| {
+        let out = home.run(&[name]);
+        (out.status.code(), text(&out.stdout), text(&out.stderr))
+    };
+    assert_eq!(run("review"), run("nope"));
 }
 
 #[test]

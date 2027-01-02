@@ -94,6 +94,7 @@ fn check_agrees_with_the_js_checker() {
     };
     // 이 저장소에서는 두 쪽이 같은지만 본다. 지도가 맞는지는 module-map check 가 따로 본다.
     check(repo, &["--recursive"]);
+    check(repo, &["--recursive", "--strict"]);
     check(repo, &[]);
 
     let tmp = tempfile::tempdir().unwrap();
@@ -147,10 +148,10 @@ fn check_agrees_with_the_js_checker() {
     write(".modular-build.json", r#"{"soft": 5, "hard": 10, "ignore": ["legacy/**"]}"#);
     git(&["add", "."]);
     drift(BOTH, &["사라진 디렉터리", "hard(10줄) 초과"]);
-    drift(&[], &["미분류 2건"]);
+    drift(&[], &["미분류 1건"]);
     write("MODULE_MAP.md", "[sub](sub/MODULE_MAP.md)\n### `web/**`\n- 파일: `a/x.ts`, `y.ts`");
     assert_eq!(check(root, BOTH).0, 0);
-    drift(&["--recursive", "--strict"], &["미분류 2건"]);
+    drift(&["--recursive", "--strict"], &["미분류 1건"]);
     write(".modular-build.json", r#"{"ext": [".zzz"]}"#);
     drift(BOTH, &["odd.zzz"]);
     write(".modular-build.json", r#"{"ext": 3}"#);
@@ -169,6 +170,72 @@ fn check_agrees_with_the_js_checker() {
     let (_, text) = check(plain.path(), BOTH);
     let order: Vec<&str> = text.lines().filter_map(|line| line.strip_prefix("지도: ")?.split_once("MODULE_MAP.md")).map(|(dir, _)| dir.trim_end_matches(['/', '\\'])).collect();
     assert_eq!(order, ["B", "", "_c", "a", "\u{10000}", "\u{ffe6}"], "{text}");
+}
+
+/// 잘못 적은 옵션을 묵살하면 다른 폴더를 검사하고 성공으로 끝난다. 두 쪽 모두 같은 글과 종료 코드 2 로 거절한다.
+#[test]
+fn check_rejects_the_same_options_as_the_js_checker() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let (clean, drifted) = (tmp.path().join("clean"), tmp.path().join("drifted"));
+    for dir in [&clean, &drifted] {
+        fs::create_dir(dir).unwrap();
+        fs::write(dir.join("a.js"), "// A").unwrap();
+    }
+    fs::write(clean.join("MODULE_MAP.md"), "### `.`\n- 파일: `a.js`").unwrap();
+    fs::write(drifted.join("MODULE_MAP.md"), "# Empty").unwrap();
+    let both = |args: &[&str]| {
+        let run = |command: &mut Command| {
+            let out = command.arg("check").args(args).current_dir(&clean).output().unwrap();
+            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+            (out.status.code().unwrap(), text(&out.stdout), text(&out.stderr))
+        };
+        let ours = run(Command::new(env!("CARGO_BIN_EXE_dotskills")).arg("map"));
+        let theirs = run(Command::new("node").arg(repo.join("plugins/modular-build/scripts/module-map.mjs")));
+        assert_eq!(ours, theirs, "{args:?}");
+        ours
+    };
+    assert_eq!(both(&[]).0, 0);
+    assert_eq!(both(&["--root", "../drifted"]).0, 1);
+    // 여러 번 적으면 마지막 것을 쓴다.
+    assert_eq!(both(&["--root", ".", "--root", "../drifted"]).0, 1);
+    for (args, word) in [
+        (&["--root=../drifted"][..], "--root=../drifted"),
+        (&["--strict=true"], "--strict=true"),
+        (&["--strcit"], "--strcit"),
+        (&["--recursive", "extra"], "extra"),
+        (&["--help"], "--help"),
+        (&["--root"], "--root"),
+        (&["--root", ""], "--root"),
+        (&["--root", "--strict"], "--root"),
+    ] {
+        let (code, out, err) = both(args);
+        assert_eq!((code, out.as_str()), (2, ""), "{args:?}: {err}");
+        assert!(err.contains(word) && err.contains("사용법: map check"), "{args:?}: {err}");
+    }
+}
+
+/// `src` 아래의 vendor 는 프로젝트의 모듈이고, 그 밖의 vendor 는 받아 온 의존성이다.
+#[test]
+fn check_reads_vendor_modules_below_src() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    for dir in ["vendor/lib/src/vendor", "app/vendor", "app/src/vendor", "src/a/vendor", "src/node_modules/b/vendor"] {
+        fs::create_dir_all(tmp.path().join(dir)).unwrap();
+        fs::write(tmp.path().join(dir).join("x.js"), "// X").unwrap();
+    }
+    fs::write(tmp.path().join("MODULE_MAP.md"), "# Empty").unwrap();
+    for mut command in [Command::new(env!("CARGO_BIN_EXE_dotskills")), Command::new("node")] {
+        if command.get_program() == "node" {
+            command.arg(repo.join("plugins/modular-build/scripts/module-map.mjs"));
+        } else {
+            command.arg("map");
+        }
+        let out = command.args(["check", "--root"]).arg(tmp.path()).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let found: Vec<&str> = text.lines().map(str::trim).filter(|line| line.ends_with("x.js")).collect();
+        assert_eq!(found, ["app/src/vendor/x.js", "src/a/vendor/x.js"], "{command:?}: {text}");
+    }
 }
 
 #[test]

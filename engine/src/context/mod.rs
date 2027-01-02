@@ -258,13 +258,18 @@ fn run_prune(args: &[String]) -> i32 {
 }
 
 pub fn run(args: &[String]) -> i32 {
+    const USAGE: &str = "사용법: dotskills context <hook|search|stats|prune>";
     match args.first().map(String::as_str) {
         Some("hook") => run_hook(&args[1..]),
         Some("search") => run_search(&args[1..]),
         Some("stats") => run_stats(&args[1..]),
         Some("prune") => run_prune(&args[1..]),
+        Some("--help" | "-h" | "help") => {
+            println!("{USAGE}");
+            0
+        }
         _ => {
-            eprintln!("사용법: dotskills context <hook|search|stats|prune>");
+            eprintln!("{USAGE}");
             2
         }
     }

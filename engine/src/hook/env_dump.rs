@@ -16,8 +16,8 @@ const MAX_DEPTH: usize = 8;
 /// 한 번만 만드는 정규식. `\b` 는 JS 처럼 ASCII 로 센다.
 macro_rules! re {
     ($pattern:expr) => {{
-        static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-        RE.get_or_init(|| Regex::new($pattern).expect("built-in pattern"))
+        static RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new($pattern).expect("built-in pattern"));
+        &*RE
     }};
 }
 pub(super) use re;

@@ -155,7 +155,7 @@ pub enum Plan {
     Pass,
     /// 기록과 상관없이 언제나 막는 사유.
     Deny(&'static str),
-    Native(NormalizedHookEvent, Work),
+    Native(Box<NormalizedHookEvent>, Work),
     Js,
 }
 
@@ -173,22 +173,22 @@ pub fn classify(host: Host, event: Event, raw: &[u8], env: Env) -> Plan {
         }
         Event::PreToolUse if env.worker || call.source.as_deref() == Some("poll_event") => Plan::Pass,
         Event::PreToolUse => match call.tool.as_ref().and_then(target::call_target) {
-            Some(target) => Plan::Native(call, Work::Gate(target)),
+            Some(target) => Plan::Native(Box::new(call), Work::Gate(target)),
             None => Plan::Pass,
         },
         Event::SessionStart => match host {
             Host::Claude | Host::Codex if env.worker => Plan::Js,
-            Host::Claude | Host::Codex => Plan::Native(call, Work::StartWithPlugins),
+            Host::Claude | Host::Codex => Plan::Native(Box::new(call), Work::StartWithPlugins),
             Host::Antigravity | Host::OpenCode | Host::Grok if env.worker => Plan::Pass,
-            Host::Antigravity | Host::OpenCode | Host::Grok => Plan::Native(call, Work::Start),
+            Host::Antigravity | Host::OpenCode | Host::Grok => Plan::Native(Box::new(call), Work::Start),
         },
         // 적어 둔 글은 Grok 은 도구 결과에, Antigravity 는 다음 모델 호출에 붙인다.
-        Event::PostToolUse if host == Host::Grok && call.session.is_some() => Plan::Native(call, Work::Deliver),
+        Event::PostToolUse if host == Host::Grok && call.session.is_some() => Plan::Native(Box::new(call), Work::Deliver),
         Event::PostToolUse => Plan::Pass,
         Event::PreInvocation if host != Host::Antigravity => Plan::Pass,
         // 사용자 발화 뒤의 첫 호출은 프롬프트 훅이 함께 돈다.
         Event::PreInvocation if call.invocation == 0 => Plan::Js,
-        Event::PreInvocation if call.session.is_some() => Plan::Native(call, Work::Deliver),
+        Event::PreInvocation if call.session.is_some() => Plan::Native(Box::new(call), Work::Deliver),
         Event::PreInvocation => Plan::Pass,
     }
 }
@@ -322,7 +322,7 @@ fn respond(host: Host, event: Event, target: Option<String>, raw: &[u8]) -> (Str
     if let (Some(call), Some(work)) = (call, work) {
         if !wants_js(&ctx) && ctx.is_decision_memory() {
             let others = matches!(work, Work::StartWithPlugins).then(|| js::Js::start(host, event, &ctx, &["--briefed"]));
-            match (within_budget(call, work, &ctx), others) {
+            match (within_budget(*call, work, &ctx), others) {
                 (Ok(Answer::Context(ours)), Some(others)) => {
                     return (render(host, event, &merge_start(&ours, others.and_then(|js| js.answer(&with_used(raw, &ours))))), "native");
                 }
