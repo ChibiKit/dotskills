@@ -23,11 +23,13 @@ test("환경변수가 달라도 같은 값을 낸다", () => {
 const MATCHERS = {
   jev: { "on-pre-dispatch": "Agent|Task|Bash" },
   "blind-audit": { "on-pre-dispatch": "Bash|PowerShell" },
-  "verify-harness": { "on-pre-write": "Write|Edit|MultiEdit|NotebookEdit|apply_patch", "on-pre-shell-py": "Bash|PowerShell|shell|shell_command|exec_command" },
+  "verify-harness": { "on-pre-write": "Write|Edit|MultiEdit|NotebookEdit|apply_patch", "on-pre-shell-py": "Bash|PowerShell|shell|shell_command|exec_command", "on-hub-pretool": "Write|Edit|MultiEdit|NotebookEdit|apply_patch|Bash|PowerShell|shell|shell_command|exec_command|Agent|Task|spawn_agent|subagent" },
 };
 for (const [name, expected] of Object.entries(MATCHERS)) test(`${name} hooks.json 은 정한 도구에만 걸린다`, () => {
   const { hooks } = JSON.parse(fs.readFileSync(new URL(`../plugins/${name}/hooks/hooks.json`, import.meta.url), "utf8"));
-  assert.deepEqual(Object.keys(hooks), ["PreToolUse"]);
+  const stops = name === "verify-harness" ? ["on-hub-stop"] : [];
+  assert.deepEqual(Object.keys(hooks), ["PreToolUse", ...(stops.length ? ["Stop"] : [])]);
+  assert.deepEqual((hooks.Stop ?? []).flatMap((group) => group.hooks).map(({ command }) => /([\w-]+)\.mjs"$/.exec(command)[1]), stops);
   const found = hooks.PreToolUse.map(({ matcher, hooks: [{ command }, ...rest] }) => { assert.equal(rest.length, 0); return [/([\w-]+)\.mjs"$/.exec(command)[1], matcher]; });
   assert.deepEqual(found, Object.entries(expected));
 });

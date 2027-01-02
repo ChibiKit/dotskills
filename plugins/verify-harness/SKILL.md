@@ -42,3 +42,7 @@ description: "역방향 신뢰 피라미드(3~5단계) 보완 하네스. 릴리�
    - **예외 경로 (`allowPaths`):** 상대 경로는 작업 폴더와 대상 파일의 모든 상위 폴더를 기준으로 풀어, `apps/example-app`는 어느 저장소에서든 그 폴더에만 맞습니다. 사람은 `dotskills hub serve` 화면의 **가드레일** 버튼에서도 고칠 수 있습니다.
    - **Python 실행 차단 (`blockPythonExec`):** `py-guard.json` 기본값은 `false`(꺼짐)이며, 전환 완료 후 `~/.dotskills/py-allow.json`에 `"blockPythonExec": true`, `"allowPaths": ["<ComfyUI_windows_portable>/ComfyUI"]`, 필요 시 `"allowModules": [...]`를 설정하면 확장자 무관 Python 실행(`python x.txt`, `python_embeded`로 비허용 스크립트 실행, `-m`, `cmd /c`, `powershell -c`, `.cmd`/`.bat`/`.ps1` 내부 호출 포함)까지 차단합니다. 인터프리터가 허용 경로에 있어도 실행 대상 스크립트/모듈 자체가 `allowPaths` 또는 `allowModules`에 없으면 차단됩니다(`allowPaths`에 상위 `E:/tools/ComfyUI` 전체를 넣으면 하위 `other-studio`까지 포함되므로 반드시 구체적 하위 경로만 지정).
    - **예외 절차:** Python 사용 예외가 꼭 필요한 경우 에이전트가 임의로 우회하지 말고 **사용자에게 직접 요청하여 승인을 받아야 합니다.**
+
+5. **허브 작업 흐름 강제 (`hub-workflow-guard`)**
+   - `.dotskills/hub.sqlite`가 있는 프로젝트에서만 돕니다. 수정·커밋·위임 전에 이슈, 승인된 명세, 최신 체크포인트, 소유권 충돌을 확인하고 어긋나면 막습니다. `Stop`에서는 한 번만 막습니다.
+   - 막히면 안내에 적힌 복구 명령(`dotskills hub issue move`, `issue link-spec`, `issue set-owns`, `checkpoint --auto`)을 실행한 뒤 다시 시도합니다. 훅을 끄는 일은 사용자가 `dotskills hub serve` 화면의 가드레일에서 합니다.

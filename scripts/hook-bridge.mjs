@@ -35,6 +35,11 @@ export function hookEngine(env = process.env) {
 }
 const engineFile = () => process.env.DOTSKILLS_BIN || path.join(dotHome(), "bin", process.platform === "win32" ? "dotskills.exe" : "dotskills");
 const dotHome = () => process.env.DOTSKILLS_HOME || path.join(os.homedir(), ".dotskills");
+/** 답하지 못하면 통과가 아니라 차단으로 보는 훅(hub-workflow-guard). 허브가 없는 폴더와 다시 온 Stop 에서는 다른 훅과 같다. */
+const STRICT = /[\\/]on-hub-\w+\.mjs"/;
+const STUCK = { context: "", block: "[hub-workflow-guard/UNREADABLE] hub-workflow-guard did not answer. | dotskills doctor | dotskills hub serve --open" };
+const underHub = (dir) => { for (let at = path.resolve(dir || "."), up; ; at = up) { if (fs.existsSync(path.join(at, ".dotskills", "hub.sqlite"))) return true; if ((up = path.dirname(at)) === at) return false; } };
+const mustAnswer = ({ command }, { cwd, stop_hook_active: again }) => STRICT.test(command) && !again && process.env.GUARD_OFF !== "1" && underHub(cwd);
 const words = (text) => [...text.matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, bare]) => quoted ?? bare);
 
 export const timeoutOf = ({ timeout }) => (Number.isFinite(timeout) && timeout > 0 ? timeout : DEFAULT_TIMEOUT_SEC);
@@ -106,7 +111,7 @@ async function runHook({ command, ...hook }, root, payload, briefed) {
   if (own) {
     // shortcut: 동기로 도는 처리기는 여기서 끊지 못하고 호스트의 시간 상한이 끊는다. 처리기가 오래 막는 일이 생기면 worker_threads 로 옮긴다.
     let timer;
-    const late = new Promise((resolve) => { timer = setTimeout(resolve, timeoutOf(hook) * 1000, null); });
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, timeoutOf(hook) * 1000); });
     try { return { output: await Promise.race([own.handle(payload, { args, briefed }), late]) }; } finally { clearTimeout(timer); }
   }
   const options = { stdio: "pipe", windowsHide: true, env: { ...process.env, CLAUDE_PLUGIN_ROOT: root, DOTSKILLS_HOOK_BRIDGE: "1" } };
@@ -210,7 +215,10 @@ export async function runHooks(hooksFile, event, input, { briefed = false } = {}
   try { ({ groups } = commandGroups(readHooks(hooksFile)[event] ?? [])); } catch { return NOTHING; }
   const root = path.dirname(path.dirname(hooksFile)), payload = { ...input, hook_event_name: event };
   // 하나가 던져도 나머지 결과는 살린다.
-  const results = await Promise.all(hooksFor(groups, input.tool_name).map((hook) => runHook(hook, root, payload, briefed).then(interpret).catch(() => ({}))));
+  const results = await Promise.all(hooksFor(groups, input.tool_name).map(async (hook) => {
+    const result = await runHook(hook, root, payload, briefed).catch(() => ({}));
+    return result.output === undefined && result.code !== 0 && result.code !== 2 && mustAnswer(hook, payload) ? STUCK : interpret(result);
+  }));
   const join = (key) => results.map((result) => result[key]).filter((text) => typeof text === "string" && text.trim()).join("\n\n");
   return { context: join("context"), block: join("block") };
 }
@@ -384,7 +392,7 @@ export async function antigravity(event, hooksFile, input) {
   if (event === "Stop") {
     // 오류나 사용자 중단으로 끝난 것은 이어서 시키지 않는다.
     if (input.terminationReason && input.terminationReason !== "NO_TOOL_CALL") return {};
-    const { block } = await runHooks(hooksFile, "Stop", { ...base, stop_hook_active: input.continuationActive === true, last_assistant_message: lastAnswer(input.transcriptPath) });
+    const { block } = await runHooks(hooksFile, "Stop", { ...base, stop_hook_active: input.continuationActive === true, transcript_path: input.transcriptPath, last_assistant_message: lastAnswer(input.transcriptPath) });
     return block ? { decision: "continue", reason: block } : {};
   }
   return {};
@@ -469,7 +477,7 @@ export async function grok(event, hooksFile, input) {
   if (event === "Stop") {
     // 세션이 끝날 때도 한 번 더 온다. 그때는 이어서 시킬 수 없다.
     if (input.reason && input.reason !== "end_turn") return {};
-    const { block } = await runHooks(hooksFile, event, { ...base, stop_hook_active: (input.stop_hook_active ?? input.stopHookActive) === true, last_assistant_message: input.last_assistant_message ?? input.lastAssistantMessage ?? "" });
+    const { block } = await runHooks(hooksFile, event, { ...base, stop_hook_active: (input.stop_hook_active ?? input.stopHookActive) === true, transcript_path: firstText(input.transcript_path, input.transcriptPath), last_assistant_message: input.last_assistant_message ?? input.lastAssistantMessage ?? "" });
     return block ? { decision: "block", reason: block } : {};
   }
   return {};
@@ -487,6 +495,17 @@ const byEngine = (event, hooksFile) => ["SessionStart", "PreToolUse"].includes(e
 // 사용자가 다시 말하기 전까지 한 세션을 이어서 시키는 상한.
 const MAX_CONTINUES = 2;
 const MAX_SESSIONS = 500;
+
+/** 사용자가 마지막으로 말한 뒤에 부른 도구들. 이 다리가 이어서 시킨 글은 사용자의 말이 아니다. */
+function turnWork(messages) {
+  const parts = (message) => (Array.isArray(message?.content) ? message.content : Array.isArray(message?.parts) ? message.parts : []);
+  const said = (message) => textOf(message?.text) ?? textOf(message?.content) ?? parts(message).map((part) => part?.text ?? "").join("\n");
+  const start = messages.findLastIndex((message) => message?.type === "user" && !AUTOMATIC.test(said(message)));
+  return messages.slice(start + 1).flatMap(parts).filter((part) => part?.type === "tool").map((part) => {
+    const { tool_name, tool_input } = normalizeHookEvent("opencode", "PreToolUse", { tool: part.name ?? part.tool, input: part.state?.input ?? part.input }) ?? {};
+    return { name: tool_name, input: tool_input };
+  });
+}
 
 /**
  * OpenCode 플러그인. 서버(Bun) 안에서 돌기 때문에 훅은 node 한 프로세스에 모아 비동기로 돌리고, 어떤 실패도 서버를 막지 않는다.
@@ -511,7 +530,7 @@ export function openCodePlugin({ id, hooksFile }) {
       if (code === 0) try { return { ...NOTHING, ...JSON.parse(stdout) }; } catch { /* JS 로 */ }
     }
     const { stdout } = await runProcess("node", [fileURLToPath(import.meta.url), "run", event, hooksFile], options, limit, input);
-    try { return { ...NOTHING, ...JSON.parse(stdout) }; } catch { return NOTHING; }
+    try { return { ...NOTHING, ...JSON.parse(stdout) }; } catch { return matching.some((hook) => mustAnswer(hook, payload)) ? STUCK : NOTHING; }
   };
   return {
     id,
@@ -610,13 +629,13 @@ export function openCodePlugin({ id, hooksFile }) {
               const { session, base } = await lookup(sessionID);
               // 폴더마다 플러그인이 하나씩 떠 있다. 이 폴더의 주 세션만 맡는다.
               if (session?.parentID || (here && base.cwd && path.relative(here, base.cwd) !== "")) continue;
-              const answer = (await ctx.session.context({ sessionID })).findLast((message) => message?.type === "assistant");
+              const messages = await ctx.session.context({ sessionID }), answer = messages.findLast((message) => message?.type === "assistant");
               const text = (Array.isArray(answer?.content) ? answer.content : []).filter((part) => part?.type === "text").map((part) => part.text).join("\n");
               const state = stateOf(sessionID);
               if (!answer?.id || !text.trim() || state.lastId === answer.id) continue;
               state.lastId = answer.id;
               if (state.continues >= MAX_CONTINUES) continue;
-              const { block } = await run("Stop", { ...base, stop_hook_active: state.continues > 0, last_assistant_message: text });
+              const { block } = await run("Stop", { ...base, stop_hook_active: state.continues > 0, last_assistant_message: text, dotskills_turn_work: turnWork(messages) });
               if (!block || controller.signal.aborted) continue;
               state.continues++;
               await ctx.session.prompt({ sessionID, text: `${NOTE}\n${block}` });

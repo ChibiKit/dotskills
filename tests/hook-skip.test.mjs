@@ -39,6 +39,7 @@ function fixture(t) {
 const PYTHON = "python -c 'print(1)'";
 const bash = (command) => ({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } });
 const edit = (f, event, tool_name) => ({ hook_event_name: event, tool_name, tool_input: { file_path: path.join(f.work, "src", "big.mjs") } });
+const hub = (f) => write(path.join(f.work, ".dotskills", "hub.sqlite"), "");
 const SILENT = new Set(["", "{}", '{"suppressOutput":true}', '{"context":"","block":""}']);
 
 /** 평소에 글을 내거나 파일을 바꾸는 호출. 등록된 훅 파일마다 하나씩 있어야 한다. */
@@ -60,6 +61,9 @@ const CALLS = {
   "project-journal/on-session-start": () => ({ hook_event_name: "SessionStart" }),
   "project-journal/on-stop": () => ({ hook_event_name: "Stop" }),
   "project-journal/on-tool-use": (f) => edit(f, "PostToolUse", "Write"),
+  // 허브는 있는데 엔진이 없으면 막는다.
+  "verify-harness/on-hub-pretool": (f) => { hub(f); return edit(f, "PreToolUse", "Edit"); },
+  "verify-harness/on-hub-stop": (f) => { hub(f); return { hook_event_name: "Stop", stop_hook_active: false, dotskills_turn_work: [{ name: "Edit", input: { file_path: "src/big.mjs" } }] }; },
   "verify-harness/on-pre-shell-py": () => bash(PYTHON),
   "verify-harness/on-pre-write": (f) => ({ hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path: path.join(f.work, "a.py"), content: "print(1)" } }),
   "verify-harness/on-session-start": () => ({ hook_event_name: "SessionStart" }),
