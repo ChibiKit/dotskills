@@ -61,6 +61,18 @@ fn gated_names_follow_the_registered_matcher() {
     assert_eq!(ours, registered);
 }
 
+/// Grok 에 등록하는 목록에서 정규화기가 읽기 도구로 보는 이름이 빠지면 개인키 차단이 불리지 않는다.
+#[test]
+fn grok_registers_every_read_tool_the_engine_denies() {
+    let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/lib/plugin-hooks-install.mjs")).unwrap();
+    let list = source.split_once("const GROK_GATED = \"").unwrap().1.split_once('"').unwrap().0;
+    for name in ["read_file", "hashline_read", "grep", "hashline_grep"] {
+        let call = format!(r#"{{"toolName":"{name}","toolInput":{{"path":"id_rsa"}}}}"#);
+        assert!(matches!(classify(Host::Grok, Event::PreToolUse, call.as_bytes(), Env::default()), Plan::DenyPrivateKey), "{name}");
+        assert!(list.split('|').any(|item| item == name), "{name} 이 등록 목록에 없다");
+    }
+}
+
 /// `classify` 는 순수 함수라 여기서 `Pass` 면 파일도 DB 도 열지 않는다.
 #[test]
 fn irrelevant_calls_never_reach_the_disk() {

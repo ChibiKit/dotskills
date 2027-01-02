@@ -90,23 +90,112 @@ fn is_carrier(name: &str) -> bool {
     matches!(name, "env" | "find" | "xargs" | "ssh" | "docker" | "podman" | "kubectl" | "wsl" | "busybox" | "winpty")
 }
 
-/// 찾을 글이나 프로그램을 뺀, 파일일 수 있는 인자.
+/// 옵션이 받는 값.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// 찾을 글.
+    Pattern,
+    /// 찾을 글이나 프로그램을 담은 파일. sed 의 식은 `r 파일` 로 파일을 읽을 수 있어 여기에 든다.
+    Program,
+    /// 읽을 파일을 고르는 글.
+    Filter,
+    /// 파일과 상관없는 값.
+    Value,
+}
+
+/// 값을 받는 한 글자 옵션. 값을 받지 않는 옵션을 적으면 뒤의 파일 이름을 값으로 삼켜 놓친다.
+fn short_kind(name: &str, option: char) -> Option<Kind> {
+    let (pattern, program, filter, value) = match name {
+        "rg" => ("e", "f", "g", "ABCEMTtjmrd"),
+        "sed" => ("", "ef", "", ""),
+        "awk" | "gawk" | "mawk" => ("e", "f", "", "Fv"),
+        _ => ("e", "f", "", "ABCDdm"),
+    };
+    let kinds = [(pattern, Kind::Pattern), (program, Kind::Program), (filter, Kind::Filter), (value, Kind::Value)];
+    kinds.into_iter().find(|(letters, _)| letters.contains(option)).map(|(_, kind)| kind)
+}
+
+/// 값을 받는 긴 옵션. grep 의 `--color` 처럼 `=` 로만 값을 받는 것은 적지 않는다.
+fn long_kind(name: &str, option: &str) -> Option<Kind> {
+    let is = |pattern: &Regex, kind: Kind| pattern.is_match(option).then_some(kind);
+    match name {
+        "rg" => is(re!(r"^regexp$"), Kind::Pattern).or_else(|| is(re!(r"^file$"), Kind::Program)).or_else(|| is(re!(r"^i?glob$"), Kind::Filter)).or_else(|| {
+            is(re!(r"^(?:(?:after-|before-)?context|colors?|(?:field-)?context-separator|field-match-separator|dfa-size-limit|regex-size-limit|encoding|engine|hostname-bin|hyperlink-format|ignore-file|max-(?:columns|count|depth|filesize)|maxdepth|path-separator|pre|pre-glob|replace|sortr?|threads|type|type-(?:add|clear|not))$"), Kind::Value)
+        }),
+        "sed" => is(re!(r"^(?:exp[a-z]*|file)$"), Kind::Program),
+        "awk" | "gawk" | "mawk" => is(re!(r"^source$"), Kind::Pattern).or_else(|| is(re!(r"^file$"), Kind::Program)).or_else(|| is(re!(r"^(?:assign|field-separator)$"), Kind::Value)),
+        _ => is(re!(r"^reg[a-z]*$"), Kind::Pattern).or_else(|| is(re!(r"^file$"), Kind::Program)).or_else(|| is(re!(r"^include$"), Kind::Filter)).or_else(|| {
+            is(re!(r"^(?:(?:after-|before-)?context|max-count|label|binary-files|devices|directories|exclude(?:-from|-dir)?)$"), Kind::Value)
+        }),
+    }
+}
+
+/// 찾을 글이나 프로그램을 뺀, 파일일 수 있는 인자의 자리. 파일의 본문을 읽지 않고 목록만 내는 명령이면 비어 있다.
 fn files_of(name: &str, args: &[String]) -> Vec<usize> {
-    let powershell = matches!(name, "select-string" | "sls");
-    let named: &Regex = if powershell { re!(r"(?i)^-pattern$") } else { re!(r"^(?:-[A-Za-z]*[ef]|--(?:regexp|expression|file)(?:=.*)?|(?i:/[cg]:.*))$") };
-    let (mut pattern_known, mut out, mut i) = (args.iter().any(|arg| named.is_match(arg)), Vec::new(), 0);
-    while let Some(arg) = args.get(i) {
-        i += 1;
-        if powershell && arg.eq_ignore_ascii_case("-pattern") {
-            i += 1;
-        } else if powershell && re!(r"(?i)^-(?:literal)?path$").is_match(arg) {
-            out.extend((i < args.len()).then_some(i));
-            i += 1;
-        } else if arg.starts_with('-') || pattern_known {
-            out.push(i - 1);
-        } else {
-            pattern_known = true;
+    if matches!(name, "select-string" | "sls") {
+        return powershell_files(args);
+    }
+    let (mut files, mut named, mut known, mut ended, mut i) = (Vec::new(), Vec::new(), false, false, 0);
+    let mut take = |kind: Option<Kind>, at: usize| {
+        known |= matches!(kind, Some(Kind::Pattern | Kind::Program));
+        if !matches!(kind, Some(Kind::Pattern | Kind::Value)) && at < args.len() {
+            files.push(at);
         }
+    };
+    while let Some(arg) = args.get(i) {
+        if ended {
+            named.push(i);
+        } else if name == "findstr" && re!(r"(?i)^//?(?:[a-z]+$|[acdfg]:)").is_match(arg) {
+            let option = re!(r"(?i)^/+([cfg]):").captures(arg).map(|found| found[1].to_lowercase());
+            match option.as_deref() {
+                Some("c") => take(Some(Kind::Pattern), i),
+                Some("g") => take(Some(Kind::Program), i),
+                Some("f") => take(Some(Kind::Filter), i),
+                _ => {}
+            }
+        } else if arg == "--" {
+            ended = true;
+        } else if let Some(long) = arg.strip_prefix("--") {
+            if name == "rg" && matches!(long, "files" | "type-list") {
+                return Vec::new();
+            }
+            let kind = long_kind(name, long.split('=').next().unwrap_or_default());
+            i += usize::from(kind.is_some() && !long.contains('='));
+            take(kind, i);
+        } else if let Some(short) = arg.strip_prefix('-').filter(|short| !short.is_empty()) {
+            // sed 의 `-i` 뒤에 붙은 글은 백업 이름의 꼬리다.
+            let letters = short.char_indices().take_while(|(_, c)| name != "sed" || *c != 'i');
+            let found = letters.filter_map(|(at, c)| Some((at + c.len_utf8(), short_kind(name, c)?))).next();
+            if let Some((end, kind)) = found {
+                i += usize::from(end == short.len());
+                take(Some(kind), i);
+            }
+        } else {
+            named.push(i);
+        }
+        i += 1;
+    }
+    files.extend(named.into_iter().skip(usize::from(!known)));
+    files
+}
+
+/// Select-String 의 인자에서 찾을 글을 뺀 자리.
+fn powershell_files(args: &[String]) -> Vec<usize> {
+    let (mut known, mut out, mut i) = (args.iter().any(|arg| re!(r"(?i)^-pattern(?::|$)").is_match(arg)), Vec::new(), 0);
+    while let Some(arg) = args.get(i) {
+        if re!(r"(?i)^-pattern:?$").is_match(arg) {
+            i += 1;
+        } else if re!(r"(?i)^-(?:literal)?path$").is_match(arg) {
+            i += 1;
+            out.extend((i < args.len()).then_some(i));
+        } else if re!(r"(?i)^-pattern:").is_match(arg) {
+            // 찾을 글이 붙어 있다.
+        } else if arg.starts_with('-') || known {
+            out.push(i);
+        } else {
+            known = true;
+        }
+        i += 1;
     }
     out
 }
@@ -196,9 +285,13 @@ impl Script {
     /// 파일 인자로 쓴 낱말 가운데 개인키 파일이 있는지. 낱말은 따옴표를 벗기지 않은 것이다.
     fn any_file<'a>(&self, words: impl IntoIterator<Item = &'a String>) -> bool {
         // `-g '!*.key'` 와 `--exclude=*.key` 는 읽지 않겠다는 말이다.
-        let wanted = |word: &&String| Some(plain(word, self.shell)).is_some_and(|word| !word.starts_with('!') && !word.starts_with("--exclude"));
-        words.into_iter().filter(wanted).any(|word| {
-            is_key_path(&self.filled(word)) || arg_pieces(word, self.shell).iter().any(|piece| is_key_path(&self.filled(piece)))
+        let unwanted = re!(r"^(?:!|--exclude|--i?glob=!|-g!)");
+        // `"$(rg --files -g '*.key')"` 는 개인키의 이름을 넘긴다. 목록만 내므로 안쪽 명령으로는 막지 않는다.
+        let listed = re!(r"(?:\$\(|`)\s*rg\s[^)`]*--files(?-u:\b)");
+        words.into_iter().map(|word| (word, plain(word, self.shell))).filter(|(_, text)| !unwanted.is_match(text)).any(|(word, text)| {
+            (listed.is_match(&text) && self.key_of(word).is_some())
+                || is_key_path(&self.filled(word))
+                || arg_pieces(word, self.shell).iter().any(|piece| is_key_path(&self.filled(piece)))
         })
     }
 

@@ -38,6 +38,9 @@ test("Grok: 설치·재설치·doctor·disable·uninstall 이 왕복되고 사�
 
   for (const name of ["context-mode", "verify-harness", "blind-audit", "task-observer", "master-prompt"]) assert.ok(fs.existsSync(at(".grok", "skills", name, "SKILL.md")), name);
   for (const event of ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostCompact", "Stop"]) only(hooks(), event, "decision-memory/hooks/hooks.json");
+  // 정규화기가 Read·Grep 으로 읽는 Grok 의 도구가 등록에서 빠지면 개인키 차단이 불리지 않는다.
+  const { matcher } = hooks().PreToolUse.find((entry) => entry.hooks.some(({ command }) => command.includes("decision-memory/hooks/hooks.json")));
+  for (const name of ["read_file", "hashline_read", "grep", "hashline_grep"]) assert.match(name, new RegExp(`^(?:${matcher})$`));
   for (const name of ["verify-harness", "blind-audit"]) only(hooks(), "PreToolUse", `skills/${name}/hooks/hooks.json`);
   assert.match(only(hooks(), "PostToolUse", " context hook "), / --host grok$/);
   for (const [event, arg] of [["PostToolUse", "post"], ["Stop", "stop"]]) assert.ok(only(hooks(), event, "push-worktree-cleanup.mjs").endsWith(`${arg} --host grok`));

@@ -56,16 +56,63 @@ const POSIX_SHELLS = new Set(['bash', 'sh', 'zsh', 'dash']);
 const CARRIERS = new Set(['env', 'find', 'xargs', 'ssh', 'docker', 'podman', 'kubectl', 'wsl', 'busybox', 'winpty']);
 const runsOthers = name => READERS.has(name) || INTERPRETER.test(name) || POSIX_SHELLS.has(name);
 
-/** 찾을 글이나 프로그램을 뺀, 파일일 수 있는 인자의 자리. */
+/**
+ * 값을 받는 옵션. pattern 은 찾을 글, program 은 찾을 글이나 프로그램을 담은 파일, filter 는 읽을 파일을 고르는 글, value 는 파일과 상관없는 값이다.
+ * 값을 받지 않는 옵션을 여기에 적으면 뒤의 파일 이름을 값으로 삼켜 놓친다. grep 의 `--color` 처럼 `=` 로만 값을 받는 것도 적지 않는다.
+ * sed 의 식은 `r 파일` 로 파일을 읽을 수 있어 program 이다.
+ */
+const GREP_OPTIONS = { short: { pattern: 'e', program: 'f', filter: '', value: 'ABCDdm' },
+  long: { pattern: /^reg[a-z]*$/, program: /^file$/, filter: /^include$/, value: /^(?:(?:after-|before-)?context|max-count|label|binary-files|devices|directories|exclude(?:-from|-dir)?)$/ } };
+const RG_OPTIONS = { short: { pattern: 'e', program: 'f', filter: 'g', value: 'ABCEMTtjmrd' },
+  long: { pattern: /^regexp$/, program: /^file$/, filter: /^i?glob$/, value: /^(?:(?:after-|before-)?context|colors?|(?:field-)?context-separator|field-match-separator|dfa-size-limit|regex-size-limit|encoding|engine|hostname-bin|hyperlink-format|ignore-file|max-(?:columns|count|depth|filesize)|maxdepth|path-separator|pre|pre-glob|replace|sortr?|threads|type|type-(?:add|clear|not))$/ } };
+const SED_OPTIONS = { short: { pattern: '', program: 'ef', filter: '', value: '' }, long: { pattern: /^$/, program: /^(?:exp[a-z]*|file)$/, filter: /^$/, value: /^$/ } };
+const AWK_OPTIONS = { short: { pattern: 'e', program: 'f', filter: '', value: 'Fv' }, long: { pattern: /^source$/, program: /^file$/, filter: /^$/, value: /^(?:assign|field-separator)$/ } };
+const KINDS = ['pattern', 'program', 'filter', 'value'];
+const optionsOf = name => (name === 'rg' ? RG_OPTIONS : name === 'sed' ? SED_OPTIONS : name.endsWith('awk') ? AWK_OPTIONS : GREP_OPTIONS);
+
+/** 찾을 글이나 프로그램을 뺀, 파일일 수 있는 인자의 자리. 파일의 본문을 읽지 않고 목록만 내는 명령이면 비어 있다. */
 function filesOf(name, args) {
-  const powershell = name === 'select-string' || name === 'sls', out = [];
-  const named = powershell ? /^-pattern$/i : /^(?:-[A-Za-z]*[ef]|--(?:regexp|expression|file)(?:=[^\n]*)?|\/[cgCG]:[^\n]*)$/;
-  let known = args.some(arg => named.test(arg));
-  for (let i = 0; i < args.length;) {
-    const arg = args[i++];
-    if (powershell && /^-pattern$/i.test(arg)) i++;
-    else if (powershell && /^-(?:literal)?path$/i.test(arg)) { if (i < args.length) out.push(i); i++; }
-    else if (arg.startsWith('-') || known) out.push(i - 1);
+  if (name === 'select-string' || name === 'sls') return powerShellFiles(args);
+  const options = optionsOf(name), files = [], named = [];
+  let known = false, ended = false;
+  const take = (kind, at) => {
+    if (kind === 'pattern' || kind === 'program') known = true;
+    if (kind !== 'pattern' && kind !== 'value' && at < args.length) files.push(at);
+  };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (ended) named.push(i);
+    else if (name === 'findstr' && /^\/\/?(?:[a-z]+$|[acdfg]:)/i.test(arg)) {
+      if (/^\/+c:/i.test(arg)) take('pattern', i); else if (/^\/+g:/i.test(arg)) take('program', i); else if (/^\/+f:/i.test(arg)) take('filter', i);
+    } else if (arg === '--') ended = true;
+    else if (arg.startsWith('--')) {
+      if (name === 'rg' && (arg === '--files' || arg === '--type-list')) return [];
+      const [long] = arg.slice(2).split('=', 1), kind = KINDS.find(each => options.long[each].test(long));
+      take(kind, kind && !arg.includes('=') ? ++i : i);
+    } else if (arg.startsWith('-') && arg.length > 1) {
+      for (let at = 1; at < arg.length; at++) {
+        // sed 의 `-i` 뒤에 붙은 글은 백업 이름의 꼬리다.
+        if (name === 'sed' && arg[at] === 'i') break;
+        const kind = KINDS.find(each => options.short[each].includes(arg[at]));
+        if (!kind) continue;
+        take(kind, at + 1 < arg.length ? i : ++i);
+        break;
+      }
+    } else named.push(i);
+  }
+  return [...files, ...(known ? named : named.slice(1))];
+}
+
+/** Select-String 의 인자에서 찾을 글을 뺀 자리. */
+function powerShellFiles(args) {
+  const out = [];
+  let known = args.some(arg => /^-pattern(?::|$)/i.test(arg));
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (/^-pattern:?$/i.test(arg)) i++;
+    else if (/^-pattern:/i.test(arg)) continue;
+    else if (/^-(?:literal)?path$/i.test(arg)) { if (++i < args.length) out.push(i); }
+    else if (arg.startsWith('-') || known) out.push(i);
     else known = true;
   }
   return out;
@@ -91,6 +138,7 @@ function withoutAssignment(words) {
   return value ? [value[1], ...(split ? rest : words.slice(1))].filter((word, at) => at > 0 || word) : words;
 }
 
+const LISTED = /(?:\$\(|`)\s*rg\s[^)`]*--files\b/;
 const STATIC_READ = /\]::(?:ReadAll(?:Text|Lines|Bytes)|ReadLines|Open(?:Read|Text)?)\(/i;
 
 /** 명령의 글 하나. names 는 개인키 경로를 담은 변수의 이름이다. */
@@ -137,8 +185,11 @@ class Script {
   /** 파일 인자로 쓴 낱말 가운데 개인키 파일이 있는지. 낱말은 따옴표를 벗기지 않은 것이다. */
   anyFile(words) {
     return words.some(word => {
+      const text = plain(word, this.ps);
       // `-g '!*.key'` 와 `--exclude=*.key` 는 읽지 않겠다는 말이다.
-      if (/^(?:!|--exclude)/.test(plain(word, this.ps))) return false;
+      if (/^(?:!|--exclude|--i?glob=!|-g!)/.test(text)) return false;
+      // `"$(rg --files -g '*.key')"` 는 개인키의 이름을 넘긴다. 목록만 내므로 안쪽 명령으로는 막지 않는다.
+      if (LISTED.test(text) && this.keyOf(word) !== undefined) return true;
       return isKeyPath(this.filled(word)) || argPieces(word, this.ps).some(piece => isKeyPath(this.filled(piece)));
     });
   }
