@@ -257,7 +257,11 @@ async function run(args, env, home) {
   if (isEnabled("verify-harness") && hosts.includes("opencode")) {
     placeSkill({ skillName: "verify-harness", source: path.join(ROOT, "plugins", "verify-harness"), hosts: ["opencode"] });
   }
-  if (isEnabled("master-prompt")) step(installMasterPrompt({ ...common, journal, pruneProjectRules: flags.has("--prune-project-rules") }));
+  if (isEnabled("master-prompt")) {
+    const prompt = installMasterPrompt({ ...common, journal, pruneProjectRules: flags.has("--prune-project-rules") });
+    step(prompt);
+    for (const item of prompt.tier1) if (item.written && item.created) createdConfigs.push(item.file);
+  }
 
   // 결정 훅과 로컬 플러그인의 훅. 옛 사본의 결정 훅을 먼저 멈춰, 두 벌이 함께 도는 순간이 없게 한다.
   if (isEnabled("decision-memory")) step(retireLegacyDecisionHooks(common));

@@ -142,7 +142,7 @@ export function removeCommonBlocks(content) {
 /**
  * 2단 마스터 프롬프트를 로컬에 설치한다.
  * @param {{root:string, home?:string, env?:NodeJS.ProcessEnv, dry?:boolean}} opts
- * @returns {{ok:boolean, notes:string[], tier1:{host:string,file:string,written:boolean}[],
+ * @returns {{ok:boolean, notes:string[], tier1:{host:string,file:string,written:boolean,created?:boolean}[],
  *            skill:object, web:{file:string,written:boolean}}}
  */
 export function installMasterPrompt({
@@ -205,7 +205,7 @@ export function installMasterPrompt({
       const written = next !== prev;
       if (written) checkWriteTarget(file);
       if (written && !dry) pending.push({ host, file, before, next, isCurrent });
-      tier1.push({ host, file, written });
+      tier1.push({ host, file, written, created: !before && written && !dry });
       if (written) notes.push(`${host} 핵심 원칙 블록 ${prev === "" ? "생성" : "갱신"}: ${file}`);
       const legacy = parseInstructionSegments(next).segments.filter(isLegacySection).length;
       if (legacy) notes.push(`${host}: 예전 공통 규칙의 절 ${legacy}곳은 직접 더한 내용이 있어 남겼습니다. 정리하려면 dotskills doctor --instructions 로 확인하십시오`);

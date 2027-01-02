@@ -8,6 +8,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
+import { shellTargets } from "../plugins/verify-harness/scripts/policy-targets.mjs";
 import { checkPythonPolicy, detectProjectKind, loadPyGuardConfig, shouldEnforcePyGuard } from "../plugins/verify-harness/scripts/py-guard.mjs";
 
 const HOOK = fileURLToPath(new URL("../plugins/verify-harness/hooks-handlers/on-pre-write.mjs", import.meta.url));
@@ -343,6 +344,19 @@ test("hybrid Rust package declarations cannot be widened by edits", t => {
   assert.ok(box.shell("echo 'python-source = src' >> pyproject.toml"));
   fs.writeFileSync(box.at("pyproject.toml"), content);
   assert.ok(box.shell("cp replacement pyproject.toml"));
+});
+
+test("in-place sed and perl edits cannot change hybrid package roots", t => {
+  const { shell, seed, put } = policy(t);
+  seed("pyproject.toml", '[tool.maturin]\npython-source = "py"\n');
+  assert.ok(put("src/a.py").deny);
+  for (const cmd of ["sed -i", "sed -i.bak -e", "sed --in-place", "perl -pi -e", "perl -i.bak -pe"]) {
+    const edit = cmd + " 's/py/src/' other.txt 'pyproject.toml'";
+    assert.deepEqual([...shellTargets(edit)], [{ file: "other.txt" }, { file: "pyproject.toml" }]);
+    assert.ok(shell(edit), cmd);
+  }
+  for (const cmd of ["sed 's/py/src/' pyproject.toml", "perl -pe 's/py/src/' pyproject.toml",
+    "sed -i -e 's/py/src/' other.txt", "perl -pi -e 's/py/src/' other.txt"]) assert.equal(shell(cmd), false, cmd);
 });
 
 test("policy checks normalize quoted options, prefixes and wrappers", t => {

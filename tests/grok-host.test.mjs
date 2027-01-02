@@ -64,7 +64,7 @@ test("Grok: 설치·재설치·doctor·disable·uninstall 이 왕복되고 사�
   cli("uninstall");
   assert.deepEqual(json(hooksFile), { hooks: { Stop: [{ hooks: [{ type: "command", command: "node /opt/mine/in-our-file.mjs" }] }] } });
   assert.deepEqual(fs.readdirSync(at(".grok", "skills")), ["my-skill"]);
-  assert.ok(!fs.readFileSync(at(".grok", "AGENTS.md"), "utf8").includes("dotskills"));
+  assert.equal(fs.existsSync(at(".grok", "AGENTS.md")), false);
 
   // 우리 훅만 있던 파일은 지운다.
   fs.rmSync(hooksFile);

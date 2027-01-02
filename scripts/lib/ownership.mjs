@@ -24,6 +24,8 @@ import { isLink, linksTo, removeLink, sharedSkillDir } from "./shared-skill.mjs"
 const manifestFile = (options) => path.join(dotskillsHome(options), "state", "install-manifest.json");
 const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const isFile = (file) => { try { return fs.lstatSync(file).isFile(); } catch { return false; } };
+// Host settings may be links. Ownership and deletion still require a regular directory entry.
+const editableFile = file => fs.existsSync(file) && fs.statSync(file).isFile();
 /** 목록의 항목이 놓은 자리에 아직 있는지, 놓은 그대로인지. */
 const isPresent = (item) => (item.link ? linksTo(item.path, item.link) : isFile(item.path));
 const isIntact = (item) => Boolean(item.link) || sha256(item.path) === item.sha256;
@@ -255,8 +257,8 @@ function unregister({ home, env, owned: files, hooks, plugins, created }) {
     return (command, entry, event) => mine(command) || keys.has(hookKey({ event, matcher: entry?.matcher, command }));
   };
   const failed = new Set();
-  const edit = (file, change, instruction = false) => {
-    if (!isFile(file) && !(instruction && isLink(file) && fs.existsSync(file) && fs.statSync(file).isFile())) return;
+  const edit = (file, change) => {
+    if (!editableFile(file)) return;
     // 링크로 이어진 같은 파일은 앞에서 고친 글에 이어 고친다.
     const key = pathKey(file), earlier = edits.find((item) => item.key === key);
     const bytes = earlier?.bytes ?? fs.readFileSync(file), isCurrent = earlier?.isCurrent ?? fileGuard(file, hashOf(bytes)), original = bytes.toString("utf8"), before = earlier?.after ?? original;
@@ -275,7 +277,7 @@ function unregister({ home, env, owned: files, hooks, plugins, created }) {
       (path.basename(file) === "opencode.json" && Object.keys(value).every(key => key === "$schema")) || (path.basename(file) === "hooks.json" &&
       Object.keys(value).length === 1 && value.hooks && !Array.isArray(value.hooks) &&
       typeof value.hooks === "object" && !Object.keys(value.hooks).length);
-    if (empty && created.has(pathKey(file))) return "";
+    if (empty && isFile(file) && created.has(pathKey(file))) return "";
     return JSON.stringify(value) === original ? null : hostJson(file, value);
   });
   const nested = (file) => (value) => { if (value.hooks && typeof value.hooks === "object") dropFromEvents(value.hooks, mineIn(file)); };
@@ -302,7 +304,7 @@ function unregister({ home, env, owned: files, hooks, plugins, created }) {
     nested(grokHooks)(value);
     if (JSON.stringify(value) === original) return null;
     // 우리 훅만 들어 있던 파일이면 빈 글을 돌려주어 지우게 한다.
-    return Object.keys(value).length === 1 && !Object.keys(value.hooks).length ? "" : hostJson(grokHooks, value);
+    return isFile(grokHooks) && Object.keys(value).length === 1 && !Object.keys(value.hooks).length ? "" : hostJson(grokHooks, value);
   });
   editJson(path.join(home, ".claude.json"), dropGortexServer);
   for (const dir of discoverAgyConfigDirs({ home, env })) {
@@ -340,7 +342,7 @@ function unregister({ home, env, owned: files, hooks, plugins, created }) {
   });
   if (!plugins || plugins.has("master-prompt")) for (const { file, role, writable } of instructionSources({ home, env })) {
     if (role !== "source") continue;
-    if (writable) edit(file, removeCommonBlocks, true);
+    if (writable) edit(file, removeCommonBlocks);
     else if (fs.existsSync(file) && fs.statSync(file).isFile()) {
       try {
         const original = text(file);
@@ -423,7 +425,7 @@ export function restoreRegistrations(name, { home = os.homedir(), env = process.
   const entries = readUndo({ home, env }), mine = isFrom(home), chosen = entries.filter((item) => item.plugin === name && mine(item)), changed = [];
   if (!chosen.length) return changed;
   const change = (file, apply) => {
-    if (!isFile(file)) return;
+    if (!editableFile(file)) return;
     const value = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")), before = JSON.stringify(value);
     apply(value);
     if (JSON.stringify(value) !== before) { writeTextAtomic(file, hostJson(file, value)); changed.push(file); }
@@ -474,7 +476,7 @@ export function removeOwned({ home = os.homedir(), env = process.env, plugins = 
     edits.forEach(({ file, bytes }, index) => backupBytes(result.backupDir, `${index}-${path.basename(file)}`, bytes));
     const emptied = [];
     for (const { file, after, isCurrent } of edits) {
-      const isEmptied = after === "" && (file === grokHooksFile({ home, env }) || created.has(pathKey(file)));
+      const isEmptied = after === "" && isFile(file) && (file === grokHooksFile({ home, env }) || created.has(pathKey(file)));
       // 등록이 남은 채 파일을 지우면 없는 훅을 부르게 되므로 여기서 멈춘다. 설치 목록은 그대로라 다시 실행하면 이어진다.
       if (isEmptied ? !isCurrent() : !writeTextAtomic(file, after, isCurrent)) throw new Error(`읽은 뒤 다른 프로그램이 고친 파일이라 덮지 않고 멈췄습니다: ${file}. 다시 실행하십시오. 고치기 전 사본: ${result.backupDir}`);
       if (isEmptied) { fs.rmSync(file); emptied.push(path.dirname(file)); }

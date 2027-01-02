@@ -546,7 +546,7 @@ test("disabled journal installs neither commands nor skills", t => {
     assert.doesNotMatch(read(files.codex), /worklog.mjs/);
     assert.ok(!fs.existsSync(at(".codex/skills/project-journal")));
     run("uninstall");
-    assert.equal(read(files.grok), "");
+    assert.equal(fs.existsSync(files.grok), false);
   }
 });
 
@@ -579,4 +579,53 @@ test("OpenCode schema alone does not retain a generated config", t => {
   write(file, JSON.stringify({ ...JSON.parse(read(file)), $schema: "https://opencode.ai/config.json" }));
   run("uninstall");
   assert.ok(!fs.existsSync(file));
+});
+
+test("linked host configs lose only managed registrations on uninstall", t => {
+  const { at, run, write } = hostSandbox(t);
+  const paths = [".claude/settings.json", ".codex/hooks.json", ".gemini/config/hooks.json", ".config/opencode/opencode.json"];
+  const configs = paths.map(at);
+  for (const [index, file] of configs.entries()) {
+    const target = at("dotfiles/" + index + ".json");
+    write(target, '{"user":true}');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    try { fs.symlinkSync(target, file, "file"); }
+    catch (error) {
+      if (process.platform === "win32" && error.code === "EPERM") return t.skip("File symlink privilege required");
+      throw error;
+    }
+  }
+  run("install", "--host", "claude,codex,antigravity,opencode");
+  for (const file of configs) assert.match(read(file), /dotskills/i);
+  run("uninstall");
+  run("uninstall");
+  for (const [index, file] of configs.entries()) {
+    assert.ok(fs.lstatSync(file).isSymbolicLink());
+    assert.equal(fs.readlinkSync(file), at("dotfiles/" + index + ".json"));
+    const expected = index < 2 ? { user: true, hooks: {} } : { user: true };
+    assert.deepEqual(JSON.parse(read(file)), expected);
+  }
+  const key = "maintenance@dotskills";
+  write(configs[0], JSON.stringify({ enabledPlugins: { [key]: true } }));
+  run("disable", "maintenance");
+  assert.equal(JSON.parse(read(configs[0])).enabledPlugins[key], false);
+  run("enable", "maintenance");
+  assert.equal(JSON.parse(read(configs[0])).enabledPlugins[key], true);
+  assert.ok(fs.lstatSync(configs[0]).isSymbolicLink());
+});
+
+test("uninstall restores OpenCode fallback and preserves existing or edited instructions", t => {
+  const { home, env, files, run, write } = hostSandbox(t);
+  write(files.claude, "fallback\n");
+  write(files.codex, "");
+  for (let i = 0; i < 2; i++) run("install", "--host", "codex,antigravity,opencode,grok", "--with", "master-prompt");
+  assert.match(read(files.opencode), /BEGIN dotskills-/);
+  fs.appendFileSync(files.antigravity, "manual\n");
+  run("uninstall");
+  assert.equal(fs.existsSync(files.opencode), false);
+  assert.equal(fs.existsSync(files.grok), false);
+  assert.equal(read(files.claude), "fallback\n");
+  assert.equal(read(files.codex), "");
+  assert.equal(read(files.antigravity), "manual\n");
+  assert.deepEqual(inspectInstructions({ home, env }).reads.find(item => item.host === "opencode").effectiveFiles, [files.claude]);
 });

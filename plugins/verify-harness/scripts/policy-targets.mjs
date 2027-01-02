@@ -102,6 +102,25 @@ export function* patchTargets(value) {
   }
 }
 
+// Both editors take the program as their first operand unless an option supplies it.
+function inPlaceFiles(cmd, args) {
+  const sed = cmd === "sed";
+  const inplace = sed ? /^(?:--in-place(?:=|$)|-[Enrzsu]*i)/ : /^-[apnwl]*i/;
+  const program = sed ? /^(?:-[Enrzsu]*[ef]|--(?:expression|file)(?:=|$))/ : /^-[apnwli]*[eE]/;
+  let editing = false, scripted = false;
+  const operands = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--") { operands.push(...args.slice(i + 1)); break; }
+    if (inplace.test(arg)) editing = true;
+    if (program.test(arg)) {
+      scripted = true;
+      if (/^(?:--expression|--file|-[a-zA-Z]*[efE])$/.test(arg)) i++;
+    } else if (arg && !arg.startsWith("-")) operands.push(arg);
+  }
+  return editing ? operands.slice(scripted ? 0 : 1) : [];
+}
+
 // shortcut: 정적 경로만 판정한다. 동적 셸 표현식까지 강제하려면 OS 권한으로 격리한다.
 export function* shellTargets(command, cwd) {
   const words = Array.isArray(command) ? command : shellWords(command);
@@ -121,7 +140,9 @@ export function* shellTargets(command, cwd) {
     if (!cmd) continue;
     const files = positional.filter(s => s && !s.startsWith("-"));
     if (!files.length) continue;
-    if (/^(rm|del|erase|remove-item|unlink)$/.test(cmd)) {
+    if (cmd === "sed" || cmd === "perl") {
+      for (const file of inPlaceFiles(cmd, positional)) yield { file };
+    } else if (/^(rm|del|erase|remove-item|unlink)$/.test(cmd)) {
       for (const file of files) yield { file, remove: true };
     } else if (/^(mv|move|move-item|ren|rename|rename-item|cp|copy|copy-item)$/.test(cmd)) {
       const dest = files.pop();
