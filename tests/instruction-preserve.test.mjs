@@ -12,6 +12,9 @@ import { disablePlugins } from "../scripts/lib/ownership.mjs";
 import { tomlValue } from "../scripts/lib/toml-values.mjs";
 import { ROOT, sandbox, write } from "./support/hook-sandbox.mjs";
 
+// 이 시험은 한국어 문구를 견준다. 기계의 언어에 기대지 않는다.
+process.env.DOTSKILLS_LANG = "ko";
+
 const TEAM = "빌드 오류는 ticket 코드와 담당 팀을 함께 적는다.";
 const SAMPLE = `<!-- BEGIN dotskills-memory -->\n${TEAM}\n<!-- END dotskills-memory -->`;
 const OLD = "# 한국어 답변 상시 규칙 (무조건 적용 — 예외 없음)", LEGACY = "## codemap 탐색 원칙\n- `codemap query` 를 먼저 쓴다";

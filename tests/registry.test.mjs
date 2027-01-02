@@ -11,6 +11,9 @@ import { detectHosts, detectMachine, readMachine, writeMachine } from "../script
 import { CORE_COMMANDS, loadLocalPlugins, loadRegistry, missingRequirements, resolveHosts, resolvePlugins } from "../scripts/lib/registry.mjs";
 import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
 
+// 이 시험은 한국어 문구를 견준다. 기계의 언어에 기대지 않는다.
+process.env.DOTSKILLS_LANG = "ko";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const registry = loadRegistry(ROOT);
 const withHome = (run) => { const home = createTempDir("dotskills-test-registry-"); try { return run(home); } finally { removeTempDir(home); } };

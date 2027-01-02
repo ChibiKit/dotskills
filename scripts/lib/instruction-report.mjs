@@ -3,6 +3,7 @@
  * 지시문의 본문과 제목은 적지 않는다. 규칙·바이트·줄 번호만 적고 홈 경로는 ~ 로 줄인다.
  */
 import fs from "node:fs";
+import { t } from "./cli-i18n.mjs";
 import { BLOCKS } from "./host-instructions.mjs";
 import { buildPlan } from "./instruction-plan.mjs";
 
@@ -64,24 +65,24 @@ export function instructionReport(state, { home }) {
 /** 플래그 없는 doctor 에 더할 한 줄. 손상된 마커만 실패로 친다. */
 export function summaryCheck({ findings }) {
   const status = worst(findings), count = (name) => findings.filter((finding) => finding.status === name).length;
-  return [status, "instructions", findings.length ? `손상 ${count("fail")} · 주의 ${count("warn")} · 참고 ${count("info")}. 자세히: dotskills doctor --instructions` : "중복·충돌 없음"];
+  return [status, "instructions", findings.length ? t("view.summary", { fail: count("fail"), warn: count("warn"), info: count("info") }) : t("view.clean")];
 }
 
 /** 한 화면(24줄, 100칸) 안에 드는 표와 추천. */
 export function describeReport({ hosts, findings }) {
   const row = (...cells) => cells.map((cell, index) => pad(String(cell), [11, 6, 9, 9, 6, 11, 6, 6, 4][index])).join("").trimEnd();
-  const advice = { auto: ({ savedBytes: saved }) => `정리 가능 ${change(saved)}`, select: ({ savedBytes: saved }) => `골라서 정리 ${change(saved)}`, manual: () => "수동 안내", blocked: () => "마커부터 고치기" };
-  const lines = [row("호스트", "파일", "직접", "유효", "한도", "dotskills", "외부", "수동", "상태")];
+  const advice = { auto: ({ savedBytes: saved }) => t("view.canClean", { size: change(saved) }), select: ({ savedBytes: saved }) => t("view.canSelect", { size: change(saved) }), manual: () => t("view.manual"), blocked: () => t("view.blocked") };
+  const lines = [row(t("view.host"), t("view.files"), t("view.direct"), t("view.effective"), t("view.limit"), "dotskills", t("view.foreign"), t("view.own"), t("view.status"))];
   for (const host of hosts) {
     lines.push(row(host.host, host.files.length, size(host.directBytes), size(host.effectiveBytes), host.limitBytes ? `${Math.round(host.effectiveBytes / host.limitBytes * 100)}%` : "-",
       `${host.blocks}/${BLOCKS.length}${host.repeated > 1 ? ` (x${host.repeated})` : ""}`, host.foreign, host.manual, host.status));
   }
-  lines.push("", findings.length ? "추천 (아무것도 바꾸지 않았습니다)" : "고칠 것이 없습니다.");
+  lines.push("", findings.length ? t("view.advice") : t("view.nothing"));
   for (const finding of findings.slice(0, SHOWN)) {
     lines.push(clip(`${pad(finding.id, 4)}${pad(finding.status, 5)}${pad(`${pad(finding.hosts.join(","), 10)} ${finding.message}`, 65)}  ${advice[finding.fix](finding)}`, WIDTH));
   }
   const auto = findings.find((finding) => ["auto", "select"].includes(finding.fix)), rest = findings.length - SHOWN;
-  if (findings.length) lines.push(`${rest > 0 ? `외 ${rest}건   ` : ""}자세히: --json${auto ? `   정리 미리 보기: dotskills instructions --only ${auto.id}` : ""}`);
+  if (findings.length) lines.push((rest > 0 ? t("view.more", { count: rest }) : "") + t("view.seeJson") + (auto ? t("view.preview", { id: auto.id }) : ""));
   return lines;
 }
 
@@ -91,18 +92,18 @@ function editRows(findings) {
   for (const finding of findings) for (const [segment, next] of finding.edits) rows.set(segment, { next, by: [...rows.get(segment)?.by ?? [], finding] });
   return [...rows].map(([segment, { next, by }]) => {
     const last = segment.line + segment.raw.replace(/\r?\n$/, "").split("\n").length - 1, join = (key) => by.map((finding) => finding[key]).join(",");
-    return `  ${pad(join("id"), 3)} ${next ? "교체" : "제거"}  L${segment.line}-${last}  ${change(byteLength(segment.raw) - byteLength(next))}  ${join("rule")}`;
+    return `  ${pad(join("id"), 3)} ${t(next ? "view.replace" : "view.remove")}  L${segment.line}-${last}  ${change(byteLength(segment.raw) - byteLength(next))}  ${join("rule")}`;
   });
 }
 
 /** 계획의 파일별 요약. */
 export function describePlan(plan, { findings }, { home }) {
   const rest = findings.filter((finding) => finding.fix === "select" && !plan.only.includes(finding.id)).map((finding) => finding.id);
-  const more = rest.length ? [`직접 쓴 절이라 골라야만 정리하는 항목: ${rest.join(", ")} (--only 로 적어 주십시오)`] : [];
-  if (!plan.files.length) return more.length ? more : ["정리할 수 있는 항목이 없습니다."];
+  const more = rest.length ? [t("view.onlySelected", { ids: rest.join(", ") })] : [];
+  if (!plan.files.length) return more.length ? more : [t("view.noCandidates")];
   const lines = plan.files.flatMap(({ file, before, after, ids }) => [
     `${showPath(file, home)}  ${size(before.bytes.length)} → ${size(byteLength(after))} (${change(before.bytes.length - byteLength(after))})`,
     ...editRows(findings.filter((finding) => ids.includes(finding.id))),
   ]);
-  return [...lines, ...more, "", `계획 해시: ${plan.hash}`];
+  return [...lines, ...more, "", t("view.hash", { hash: plan.hash })];
 }

@@ -1,19 +1,15 @@
 /** test-affected — 두 시점의 차이로 실행할 시험을 골라 보여 준다. 시험을 실행하지는 않는다. */
-import { parseArgs } from "node:util";
 import { isRevision } from "../lib/affected/git.mjs";
 import { planAffected } from "../lib/affected/plan.mjs";
-import { UsageError } from "./context.mjs";
+import { t } from "../lib/cli-i18n.mjs";
+import { parseOptions, UsageError } from "./context.mjs";
 
 export function testAffected(args) {
-  let options;
-  try {
-    options = parseArgs({ args, options: {
-      base: { type: "string" }, head: { type: "string" }, root: { type: "string", default: "." },
-      explain: { type: "boolean", default: false }, json: { type: "boolean", default: false },
-    } }).values;
-  } catch (error) { throw new UsageError(error.message); }
-  const { base, head, root, explain, json } = options;
-  if (!root || [base, head].some((ref) => ref !== undefined && !isRevision(ref))) throw new UsageError("Provide one git revision per --base and --head, and a directory for --root.");
+  const { base, head, root, explain, json } = parseOptions({ args, options: {
+    base: { type: "string" }, head: { type: "string" }, root: { type: "string", default: "." },
+    explain: { type: "boolean", default: false }, json: { type: "boolean", default: false },
+  } }).values;
+  if (!root || [base, head].some((ref) => ref !== undefined && !isRevision(ref))) throw new UsageError(t("args.revisionRoot"));
   const plan = planAffected({ root, base, head, explain });
   if (json) { console.log(JSON.stringify(plan)); return 0; }
   const ratio = plan.totalUnits === null ? "total unknown" : `${plan.skippedUnits}/${plan.totalUnits} skipped`;

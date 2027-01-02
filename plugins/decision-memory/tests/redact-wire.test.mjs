@@ -10,6 +10,9 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 
+// 이 시험은 한국어 문구를 견준다. 기계의 언어에 기대지 않는다.
+process.env.DOTSKILLS_LANG = "ko";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.resolve(here, "..", "scripts", "dm.mjs");
 const BASE = process.env.ACCEPT_TMP || os.tmpdir();

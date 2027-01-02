@@ -10,6 +10,9 @@ import { fileURLToPath } from "node:url";
 import { referencedIds, renderConflicts } from "../lib/conflicts.mjs";
 import { openStore } from "../lib/store.mjs";
 
+// 이 시험은 한국어 문구를 견준다. 기계의 언어에 기대지 않는다.
+process.env.DOTSKILLS_LANG = "ko";
+
 const CLI = fileURLToPath(new URL("../scripts/dm.mjs", import.meta.url));
 
 function fixture(checklist) {
@@ -61,7 +64,7 @@ test("--replaces 가 틀리면 아무것도 기록하지 않는다", () => {
     assert.equal(r.status, 1, target);
     assert.match(r.stderr, /대체할 활성|지정해 주세요|양의 정수/, target);
   }
-  assert.equal(raw("add", "failure", "--text", "x", "--replaces", "2").status, 1);
+  assert.equal(raw("add", "failure", "--text", "x", "--replaces", "2").status, 2, "failure 는 --replaces 를 받지 않는다");
   assert.equal(dm("search", "결정", "--all").length, 2);
 });
 

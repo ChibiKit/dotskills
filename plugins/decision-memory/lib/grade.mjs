@@ -1,7 +1,8 @@
 /** 결정·정정의 등급. block 은 스코프에 걸리면 세션에 한 번 막고, advise 는 막지 않고 알리기만 한다. */
+import { t } from './messages.mjs';
+
 export const GRADES = ['normal', 'critical', 'security', 'destructive'];
 const REPEAT_DAYS = 30;
-const LABELS = { critical: '치명', security: '보안', destructive: '파괴', repeat: '반복 위반' };
 // 등급을 적지 않은 기록에만 쓴다. 사람이 적은 등급(normal 포함)이 언제나 이긴다.
 const INFERRED = [
   ['security', /비밀\s*(?:키|값|번호|정보)|시크릿|(?:API|개인|비공개)\s*키|자격\s*증명|크리덴셜|취약점|유출|보안|\b(?:secrets?|credentials?|passwords?|private keys?|api keys?|vulnerabilit(?:y|ies)|security)\b/i],
@@ -34,12 +35,15 @@ function isRepeat({ id, text }, { stems, users }) {
   return false;
 }
 
-/** @returns {{ tier: 'block', why: string } | { tier: 'advise' }} */
+/** why 는 훅이 쓰는 한국어 이름이고, 다른 언어는 level 로 찾는다. */
+const block = level => ({ tier: 'block', level, why: t(`grade.${level}`, {}, 'ko') });
+
+/** @returns {{ tier: 'block', level: string, why: string } | { tier: 'advise' }} */
 function tierOf(record, recent) {
   const grade = record.grade ?? INFERRED.find(([, pattern]) => pattern.test(record.text))?.[0];
-  if (grade && grade !== 'normal') return { tier: 'block', why: LABELS[grade] };
+  if (grade && grade !== 'normal') return block(grade);
   // 사람이 normal 이라고 적은 정정은 반복으로 올리지 않는다.
-  return !grade && record.kind === 'correction' && isRepeat(record, recent()) ? { tier: 'block', why: LABELS.repeat } : { tier: 'advise' };
+  return !grade && record.kind === 'correction' && isRepeat(record, recent()) ? block('repeat') : { tier: 'advise' };
 }
 
 /**

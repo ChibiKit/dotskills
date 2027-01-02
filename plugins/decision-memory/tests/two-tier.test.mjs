@@ -12,6 +12,9 @@ import { handle as promptHook } from "../hooks-handlers/on-prompt.mjs";
 import { handle as sessionHook } from "../hooks-handlers/on-session.mjs";
 import { openStore } from "../lib/store.mjs";
 
+// 이 시험은 한국어 문구를 견준다. 기계의 언어에 기대지 않는다.
+process.env.DOTSKILLS_LANG = "ko";
+
 const PLUGIN = fileURLToPath(new URL("..", import.meta.url)), CLI = path.join(PLUGIN, "scripts", "dm.mjs");
 const BASE = fs.mkdtempSync(path.join(os.tmpdir(), "dm-two-tier-")), saved = { ...process.env };
 for (const name of ["DUALTRACK_CODEX", "BLIND_AUDIT_WORKER", "GROK_HOOK_EVENT"]) delete process.env[name];
@@ -235,7 +238,8 @@ test("dm: 등급과 스코프를 적고, 나중에 승격하고, 틀린 등급�
   assert.deepEqual(ok("grade", "1", "critical", "--scope", "deploy"), { kind: "decision", id: 1, grade: "critical", scope: "deploy" });
   assert.equal(ok("search", "deploy")[0].id, 1, "바꾼 스코프로 찾는다");
   assert.match(dm("brief").stdout, /\[치명\] \[deploy\] 승격할/);
-  for (const args of [["add", "decision", "--text", "x", "--grade", "high"], ["grade", "1", "high"], ["grade", "99", "critical"], ["grade", "1"], ["add", "failure", "--text", "x", "--grade", "critical"]]) assert.equal(dm(...args).status, 1, args.join(" "));
+  for (const args of [["add", "decision", "--text", "x", "--grade", "high"], ["grade", "1", "high"], ["grade", "99", "critical"]]) assert.equal(dm(...args).status, 1, args.join(" "));
+  for (const args of [["grade", "1"], ["add", "failure", "--text", "x", "--grade", "critical"]]) assert.equal(dm(...args).status, 2, args.join(" "));
 });
 
 test("등급 열이 없는 DB: 읽기만 할 때는 그대로 두고, 첫 기록 때 사본을 남긴 뒤 열을 더한다", async () => {

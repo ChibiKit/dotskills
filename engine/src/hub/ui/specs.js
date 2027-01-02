@@ -379,6 +379,7 @@ export function createSpecsView(root, ctx) {
         const shown = texts.find((field) => field.key === key);
         if (shown && !shown.isDirty()) shown.el.value = el.value;
         keep((shown?.el ?? el).value);
+        fitHeights();
       }
       recheck();
       syncBar();
@@ -402,6 +403,25 @@ export function createSpecsView(root, ctx) {
     texts.push({ key, el, commit, isDirty: () => !holds(saved), drop: () => { dropped = true; heldTexts.delete(key); } });
     return el;
   }
+
+  /** Firefox and Safari do not grow a text field with its text (`field-sizing`), so its height is set here. An empty field keeps the height the stylesheet gives it. */
+  function fitHeights(fields = [...editor.querySelectorAll("textarea")]) {
+    const fixed = fields.filter((el) => getComputedStyle(el).fieldSizing !== "content");
+    if (!fixed.length) return;
+    const pane = editor.parentElement, top = pane.scrollTop;
+    for (const el of fixed) el.style.height = "";
+    const heights = fixed.map((el) => (el.value && el.scrollHeight ? `${el.scrollHeight + el.offsetHeight - el.clientHeight}px` : ""));
+    fixed.forEach((el, index) => { el.style.height = heights[index]; });
+    pane.scrollTop = top; // a field that was short for a moment may have moved the page
+  }
+  for (const type of ["input", "focusin", "focusout"]) editor.addEventListener(type, ({ target }) => { if (target.matches("textarea")) fitHeights([target]); });
+  // A narrower column wraps the text again, and a hidden view has no heights to measure.
+  let fittedWidth = 0;
+  new ResizeObserver(([{ contentRect: { width } }]) => {
+    if (width === fittedWidth) return;
+    fittedWidth = width;
+    requestAnimationFrame(() => fitHeights());
+  }).observe(editor);
 
   function renderEditor() {
     texts = [];
@@ -427,6 +447,7 @@ export function createSpecsView(root, ctx) {
         savedText("north-star-text", { key: `${spec.id}:northStar`, value: spec.northStar, label: tr("field.northStar"), save: (northStar) => patchSpec(spec, "northStar", northStar) })),
       renderConflicts(open, incoming, conflicts.filter((conflict) => !isOpen(conflict))),
       KINDS.map((group) => renderGroup(group, nodes.filter((node) => node.kind === group.kind).sort((a, b) => a.position - b.position))));
+    fitHeights();
     editor.parentElement.scrollTop = scroll;
     back?.();
   }

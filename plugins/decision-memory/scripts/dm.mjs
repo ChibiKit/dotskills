@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import { correctionRef, enforceOptions } from '../lib/enforce.mjs';
+import { resolveLang, wantsHelp } from '../lib/locale.mjs';
+import { DmError, t } from '../lib/messages.mjs';
 
 const emitWarning = process.emitWarning;
 process.emitWarning = function (warning, ...args) {
@@ -16,9 +18,9 @@ function parse(args) {
     const arg = args[i];
     if (!arg.startsWith('--')) { positional.push(arg); continue; }
     const key = arg.slice(2);
-    if (Object.hasOwn(values, key)) throw new Error('같은 옵션을 여러 번 지정할 수 없습니다.');
+    if (Object.hasOwn(values, key)) throw new DmError('cli.duplicateOption', {}, { usage: true });
     if (key === 'all' || key === 'json') { values[key] = true; continue; }
-    if (!valueOptions.has(key) || i + 1 >= args.length || args[i + 1].startsWith('--')) throw new Error('옵션 또는 옵션 값이 올바르지 않습니다.');
+    if (!valueOptions.has(key) || i + 1 >= args.length || args[i + 1].startsWith('--')) throw new DmError('cli.badOption', { option: arg }, { usage: true });
     values[key] = args[++i];
     if (key === 'enforce' && ['doc', 'none'].includes(values[key]) && i + 1 < args.length && !args[i + 1].startsWith('--')) {
       enforceDetail = args[++i];
@@ -27,10 +29,12 @@ function parse(args) {
   return { values, positional, enforceDetail };
 }
 
-try {
+if (wantsHelp(process.argv.slice(2))) {
+  process.stdout.write(`${t('cli.usage')}\n`);
+} else try {
   const { parseTarget, resolveDbPath, openStore, validateSearch } = await import('../lib/store.mjs');
   const { values: v, positional: p, enforceDetail } = parse(process.argv.slice(2));
-  const command = p[0];
+  const command = p[0], lang = resolveLang();
   const correction = command === 'add' && p[1] === 'correction';
   const replaceable = correction || (command === 'add' && p[1] === 'decision');
   const options = {
@@ -45,9 +49,9 @@ try {
     brief: ['db', 'project', 'cwd', 'max-bytes'],
     project: ['cwd'],
   };
-  if (!Object.hasOwn(options, command) || Object.keys(v).some(key => !options[command].includes(key))) throw new Error('명령 또는 옵션이 올바르지 않습니다.');
+  if (!Object.hasOwn(options, command) || Object.keys(v).some(key => !options[command].includes(key))) throw new DmError('cli.badCommand', { command: p.join(' ') || '-' }, { usage: true });
   const expected = { add: 2, search: 2, close: 2, grade: 3 }[command] ?? 1;
-  if (command === 'show' ? p.length < 2 : p.length !== expected) throw new Error('명령의 인자가 올바르지 않습니다.');
+  if (command === 'show' ? p.length < 2 : p.length !== expected) throw new DmError('cli.badArguments', {}, { usage: true });
   const ref = correction ? correctionRef(v, enforceDetail) : v.ref;
   // 프로젝트 선택 규칙(모든 명령 공통): --project 명시 > 작업 폴더(--cwd, 없으면 process.cwd())의 git 저장소 식별자 > default.
   const { resolveProject, projectId } = await import('../lib/project.mjs');
@@ -63,7 +67,7 @@ try {
     try { checklist = kind === 'decision' ? relatedItems(v.text, v.cwd ?? process.cwd()) : []; } catch { /* 체크리스트를 못 읽어도 기록은 남았다. */ }
     const by = kind === 'decision' ? id : `${kind}:${id}`;
     return {
-      ...(similar.length && { similar, hint: `바뀐 옛 결정이 있으면 dm supersede --old <번호> --by ${by} 로 잇습니다.` }),
+      ...(similar.length && { similar, hint: t('cli.similarHint', { by }) }),
       ...(checklist.length && { checklist }),
     };
   };
@@ -75,27 +79,27 @@ try {
       const store = openStore(dbPath, { readOnly: true });
       try {
         const result = { ...checkDecisions(store, v.cwd ?? process.cwd(), { fresh: true }), missingDevices: missingDevices(store) };
-        const devices = result.missingDevices.map(({ correction: id, file }) => `- 정정 #${id}: 연결한 파일이 없음 ${file}`);
-        const text = [renderConflicts(result), devices.length ? ['## 없어진 장치', ...devices].join('\n') : ''].filter(Boolean).join('\n\n');
+        const devices = result.missingDevices.map(({ correction: id, file }) => t('check.missingFile', { id, file }));
+        const text = [renderConflicts(result, { lang }), devices.length ? [t('check.missingHeading'), ...devices].join('\n') : ''].filter(Boolean).join('\n\n');
         if (v.json) process.stdout.write(`${JSON.stringify(result)}\n`);
         else if (text) process.stdout.write(`${text}\n`);
       } finally { store.close(); }
     } else if (v.json) process.stdout.write('{"conflicts":[],"invalid":[],"missingDevices":[]}\n');
   } else if (command === 'brief') {
     const maxBytes = v['max-bytes'] == null ? 2048 : Number(v['max-bytes']);
-    if (!Number.isSafeInteger(maxBytes) || maxBytes < 200) throw new Error('max-bytes must be an integer of at least 200');
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 200) throw new DmError('cli.maxBytes');
     if (fs.existsSync(dbPath)) {
       const { briefOf } = await import('../lib/brief.mjs');
       const store = openStore(dbPath, { readOnly: true });
       try {
-        process.stdout.write(briefOf(store, { cwd: v.cwd, maxBytes, dmPath: process.argv[1] }));
+        process.stdout.write(briefOf(store, { cwd: v.cwd, maxBytes, dmPath: process.argv[1], lang }));
       } finally { store.close(); }
     }
   } else {
     const readOnly = ['search', 'show', 'list-pending'].includes(command);
     // 종류를 적지 않은 번호는 결정과 정정을 모두 본다.
     const shown = command === 'show' ? p.slice(1).flatMap(value => {
-      const target = parseTarget(value, '볼 기록');
+      const target = parseTarget(value, t('label.shown'));
       return value.includes(':') ? [target] : [target, { ...target, kind: 'correction' }];
     }) : [];
     const searchOptions = { limit: v.limit, kind: v.kind, all: v.all };
@@ -109,13 +113,13 @@ try {
           output = store.add(p[1], { text: v.text, quote: v.quote, scope: v.scope, ref, source_agent: v.agent, project, command: v.command, pid: v.pid, notify: v.notify, job_id: v.job, replaces, grade: v.grade });
           if (replaceable) output = { ...output, ...await followUp(store, output) };
         }
-        else if (command === 'grade') output = store.regrade(parseTarget(p[1], '등급을 바꿀 기록'), { grade: p[2], scope: v.scope });
+        else if (command === 'grade') output = store.regrade(parseTarget(p[1], t('label.graded')), { grade: p[2], scope: v.scope });
         else if (command === 'search') output = store.search(p[1], searchOptions);
         else if (command === 'show') output = shown.map(store.find).filter(Boolean);
         else if (command === 'list-pending') output = store.listPending();
         else if (command === 'close') output = store.closePending(p[1]);
         else if (v.by !== undefined) {
-          if (['text', 'quote', 'scope'].some(key => v[key] !== undefined)) throw new Error('--by는 이미 있는 기록을 가리키므로 새 내용과 함께 쓸 수 없습니다.');
+          if (['text', 'quote', 'scope'].some(key => v[key] !== undefined)) throw new DmError('cli.byWithContent');
           output = store.link(parseTarget(v.old, '--old'), parseTarget(v.by, '--by'));
         } else output = store.supersede(parseTarget(v.old, '--old'), { text: v.text, quote: v.quote, scope: v.scope });
       } finally { store.close(); }
@@ -123,7 +127,8 @@ try {
     process.stdout.write(`${JSON.stringify(output)}\n`);
   }
 } catch (error) {
-  const message = /[가-힣]/.test(error?.message ?? '') ? error.message : '명령을 처리하지 못했습니다.';
-  process.stderr.write(`오류: ${message}\n`);
-  process.exitCode = 1;
+  const known = error instanceof DmError;
+  process.stderr.write(`${t('cli.error', { message: known ? error.message : t('cli.failed') })}\n`);
+  if (known && error.usage) process.stderr.write(`\n${t('cli.usage')}\n`);
+  process.exitCode = known && error.usage ? 2 : 1;
 }

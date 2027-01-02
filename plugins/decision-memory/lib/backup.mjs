@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { DmError } from './messages.mjs';
 import { pathKey } from './project.mjs';
 
 const dotskillsHome = (env) => env.DOTSKILLS_HOME || path.join(os.homedir(), '.dotskills');
@@ -19,22 +20,22 @@ export function resolveDest({ env = process.env, dest } = {}) {
 // 백업 보관 목적지 검증: 이 PC 설정이 막은 곳에는 보관하지 않는다. 링크를 따라간 실제 위치도 본다. 같은 디스크인지는 검사하지 않는다.
 // 주 DB 복원 목적지는 이 검증을 쓰지 않는다(checkMainDbPath).
 export function rejectDenied(p, denyRoots = localState(process.env).backupDenyRoots ?? []) {
-  if (typeof p !== 'string' || !p) throw new Error('Path is required');
+  if (typeof p !== 'string' || !p) throw new DmError('backup.pathMissing');
   const resolved = path.resolve(p);
   let ancestor = resolved;
   while (!fs.existsSync(ancestor) && path.dirname(ancestor) !== ancestor) ancestor = path.dirname(ancestor);
   const actual = fs.existsSync(ancestor) ? path.join(fs.realpathSync(ancestor), path.relative(ancestor, resolved)) : resolved;
   for (const root of denyRoots) for (const target of [resolved, actual]) {
     const rel = path.relative(pathKey(path.resolve(root)), pathKey(target));
-    if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) throw new Error(`backup storage is not allowed under ${root} (보관 금지 정책: state/local.json 의 backupDenyRoots)`);
+    if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) throw new DmError('backup.denied', { root });
   }
 }
 
 // 주 DB 위치 규칙(store.mjs validPath 와 같다): 절대 경로만, UNC·상대 경로 거부, C: 허용.
 function checkMainDbPath(p) {
-  if (typeof p !== 'string' || !p.trim()) throw new Error('Path is required');
-  if (/^(?:\\\\|\/\/)/.test(p)) throw new Error('UNC path is not allowed');
-  if (!path.isAbsolute(p)) throw new Error('Absolute path is required');
+  if (typeof p !== 'string' || !p.trim()) throw new DmError('backup.pathMissing');
+  if (/^(?:\\\\|\/\/)/.test(p)) throw new DmError('backup.pathUnc');
+  if (!path.isAbsolute(p)) throw new DmError('backup.pathRelative');
 }
 
 function hash(file) {
@@ -47,7 +48,7 @@ function remove(file) {
   try { fs.rmSync(file, { force: true }); } catch { /* best effort */ }
 }
 function dayString(now) {
-  if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw new Error('Invalid date');
+  if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw new DmError('backup.date');
   return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
 }
 
@@ -111,8 +112,8 @@ export function backupDb({ dbPath, destDir, keep = 7, now = new Date(), force = 
   const pruned = [];
   try {
     rejectDenied(destDir, denyRoots);
-    if (!Number.isInteger(keep) || keep < 1) throw new Error('keep must be a positive integer');
-    if (!dbPath || !fs.statSync(dbPath).isFile()) throw new Error('Source database is missing');
+    if (!Number.isInteger(keep) || keep < 1) throw new DmError('backup.keep');
+    if (!dbPath || !fs.statSync(dbPath).isFile()) throw new DmError('backup.noSource');
     const date = dayString(now);
     const name = backupName(dbPath);
     fs.mkdirSync(destDir, { recursive: true });
@@ -154,14 +155,14 @@ export function restoreBackup({ file, dbPath, force = false } = {}) {
   let temp, previous;
   try {
     const verified = verifyBackup(file);
-    if (!verified.ok) throw new Error(`Backup verification failed: ${verified.reason}`);
+    if (!verified.ok) throw new DmError('backup.verify', { reason: verified.reason });
     checkMainDbPath(dbPath);
-    if (fs.existsSync(dbPath) && !force) throw new Error('Destination already exists');
+    if (fs.existsSync(dbPath) && !force) throw new DmError('backup.exists');
     temp = temporary(dbPath);
     fs.copyFileSync(file, temp, fs.constants.COPYFILE_EXCL);
-    if (hash(temp) !== hash(file)) throw new Error('Backup changed during restore');
+    if (hash(temp) !== hash(file)) throw new DmError('backup.changed');
     if (fs.existsSync(dbPath)) {
-      if (!force) throw new Error('Destination already exists');
+      if (!force) throw new DmError('backup.exists');
       previous = `${dbPath}.bak-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
       fs.renameSync(dbPath, previous);
     }

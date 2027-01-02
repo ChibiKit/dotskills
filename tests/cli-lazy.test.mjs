@@ -8,6 +8,9 @@ import { pathToFileURL } from "node:url";
 import { CORE_COMMANDS, loadLocalPlugins } from "../scripts/lib/registry.mjs";
 import { ROOT, sandbox, write } from "./support/hook-sandbox.mjs";
 
+// 이 시험은 한국어 문구를 견준다. 기계의 언어에 기대지 않는다.
+process.env.DOTSKILLS_LANG = "ko";
+
 const CLI = path.join(ROOT, "scripts", "cli.mjs");
 const run = (args, options) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", windowsHide: true, ...options });
 
@@ -15,7 +18,7 @@ test("입구에는 정적 import 가 없고 사용법에 모든 명령이 있다
   const source = fs.readFileSync(CLI, "utf8"), help = run(["--help"]);
   assert.doesNotMatch(source, /^import /m);
   const names = [...source.slice(source.indexOf("const COMMANDS")).matchAll(/^ {2}"?([\w-]+)"?: async/gm)].map(([, name]) => name);
-  assert.deepEqual(names, ["install", "map", "hub", "guide", "eval-gate", "test-affected", "enable", "disable", "doctor", "instructions", "uninstall", "migrate", "hook-mode"]);
+  assert.deepEqual(names, ["install", "map", "hub", "context", "tmp-clean", "dm", "guide", "eval-gate", "test-affected", "enable", "disable", "doctor", "instructions", "uninstall", "migrate", "hook-mode"]);
   for (const name of names) assert.match(help.stdout, new RegExp(`^ {2}${name} `, "m"));
   for (const args of [[], ["-h"], ["help"]]) assert.deepEqual([run(args).status, run(args).stdout], [0, help.stdout]);
 });
@@ -34,13 +37,12 @@ test("예약 명령은 모두 실제 명령이고, 로컬 플러그인은 instru
 test("--version 은 package.json 의 판이고, 모르는 명령과 잘못 쓴 명령은 사용법과 함께 2 로 끝난다", () => sandbox(async ({ env, work }) => {
   const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   assert.equal(run(["--version"]).stdout, `dotskills ${version}\n`);
-  for (const [args, message] of [[["nope"], /알 수 없는 명령: nope/], [["constructor"], /알 수 없는 명령/], [["enable"], /이름 하나를/], [["doctor", "--bad"], /알 수 없는 옵션: --bad/], [["uninstall", "x"], /알 수 없는 인자: x/], [["migrate", "--dry-run", "--apply"], /함께 쓸 수 없습니다/], [["hook-mode", "go"], /js 나 rust/]]) {
+  for (const [args, message] of [[["nope"], /알 수 없는 명령: nope/], [["constructor"], /알 수 없는 명령/], [["enable"], /이름 하나를/], [["install", "--bad"], /알 수 없는 옵션: --bad/], [["doctor", "--bad"], /알 수 없는 옵션: --bad/], [["uninstall", "x"], /알 수 없는 인자: x/], [["migrate", "--dry-run", "--apply"], /함께 쓸 수 없습니다/], [["hook-mode", "go"], /js 나 rust/]]) {
     const r = run(args, { env, cwd: work });
     assert.equal(r.status, 2, args.join(" "));
     assert.match(r.stderr, message);
     assert.match(r.stderr, /^dotskills <command>$/m);
   }
-  assert.equal(run(["install", "--bad"], { env, cwd: work }).status, 1);
   assert.equal(run(["migrate", "--rollback", "none"], { env, cwd: work }).status, 1);
 }));
 

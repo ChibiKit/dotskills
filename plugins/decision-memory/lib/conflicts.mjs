@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { t } from './messages.mjs';
 import { mostOverlapping } from './overlap.mjs';
 import { repoRoot } from './project.mjs';
 
@@ -93,18 +94,14 @@ export function missingDevices(store) {
   });
 }
 
-const describe = {
-  conflict: ({ item, decision, latest: { kind, id } }) => kind === 'decision'
-    ? `- ${item}: dm #${decision} 은 #${id} 로 대체됨. 최신 결정에 맞춰 항목을 고치고 dm: ${id} 로 바꾸십시오.`
-    : `- ${item}: dm #${decision} 은 정정 #${id} 로 대체됨. 정정에 맞춰 항목을 고치고 옛 번호를 지우십시오.`,
-  invalid: ({ item, decision }) => `- ${item}: dm #${decision} 은 없는 결정 번호입니다. 번호를 고치십시오.`,
-};
-
-/** 사람에게 보일 글. 문제가 없으면 빈 문자열. 훅은 maxItems·maxBytes 로 줄여 쓰고 나머지는 건수로 알린다. */
-export function renderConflicts({ conflicts, invalid }, { maxItems = Infinity, maxBytes = Infinity } = {}) {
-  const lines = [...conflicts.map(describe.conflict), ...invalid.map(describe.invalid)];
+/** 사람에게 보일 글. 문제가 없으면 빈 문자열. 훅은 maxItems·maxBytes 로 줄여 쓰고 나머지는 건수로 알린다. lang 을 주지 않으면 엔진의 훅과 같은 한국어다. */
+export function renderConflicts({ conflicts, invalid }, { maxItems = Infinity, maxBytes = Infinity, lang = 'ko' } = {}) {
+  const lines = [
+    ...conflicts.map(({ item, decision, latest: { kind, id } }) => t(kind === 'decision' ? 'check.byDecision' : 'check.byCorrection', { item, decision, id }, lang)),
+    ...invalid.map(({ item, decision }) => t('check.invalid', { item, decision }, lang)),
+  ];
   if (!lines.length) return '';
-  const build = shown => ['## 결정 충돌', ...lines.slice(0, shown), ...(shown < lines.length ? [`- 외 ${lines.length - shown}건: dm check 로 확인`] : [])].join('\n');
+  const build = shown => [t('check.heading', {}, lang), ...lines.slice(0, shown), ...(shown < lines.length ? [t('check.more', { count: lines.length - shown }, lang)] : [])].join('\n');
   let shown = Math.min(maxItems, lines.length);
   while (shown > 0 && Buffer.byteLength(build(shown), 'utf8') > maxBytes) shown--;
   return build(shown);

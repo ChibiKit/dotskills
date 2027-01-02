@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { DmError } from './messages.mjs';
 import { gitCommonDir, repoRoot } from './project.mjs';
 
 export const enforceOptions = ['enforce', 'enforce-task', 'enforce-test', 'enforce-repo'];
@@ -8,10 +9,10 @@ const deviceExtensions = new Set(['.mjs', '.cjs', '.js', '.ts', '.rs', '.ps1', '
 const openStates = new Set(['spec', 'built', 'failed', 'stale']);
 
 function regularFile(cwd, value, option) {
-  if (!value?.trim()) throw new Error(`--${option}에 파일을 지정해 주세요.`);
+  if (!value?.trim()) throw new DmError('enforce.fileMissing', { option });
   const file = path.resolve(cwd, value);
   if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
-    throw new Error(`--${option}에는 존재하는 일반 파일을 지정해 주세요.`);
+    throw new DmError('enforce.notRegular', { option });
   }
   return file;
 }
@@ -43,24 +44,24 @@ function taskRef(cwd, options) {
   const id = options['enforce-task'];
   const repo = options['enforce-repo'];
   const root = repo === undefined ? gitRoot(cwd) : repo.trim() && path.resolve(cwd, repo);
-  if (!root) throw new Error('--enforce-task의 저장소를 찾을 수 없습니다. --enforce-repo를 지정해 주세요.');
+  if (!root) throw new DmError('enforce.noRepo');
   const file = regularFile(cwd, options['enforce-test'], 'enforce-test');
   const relative = slash(path.relative(root, file));
   const rust = /(?:^|\/)tests\/[^/]+\.rs$/.test(relative);
   if (!inside(root, file) || !inside(fs.realpathSync(root), fs.realpathSync(file))
       || !(rust || /\.test\.(?:mjs|js|ts|cjs)$/.test(relative))) {
-    throw new Error('--enforce-test에는 저장소 안의 시험 파일을 지정해 주세요.');
+    throw new DmError('enforce.testOutside');
   }
   let tasks;
   try {
     tasks = JSON.parse(fs.readFileSync(path.join(root, '.dualtrack', 'tasks.json'), 'utf8')).tasks;
   } catch {
-    throw new Error('--enforce-task의 과제 원장을 읽을 수 없습니다.');
+    throw new DmError('enforce.ledger');
   }
   const task = tasks && Object.hasOwn(tasks, id) ? tasks[id] : null;
-  if (!openStates.has(task?.state)) throw new Error('--enforce-task에는 열린 과제를 지정해 주세요.');
+  if (!openStates.has(task?.state)) throw new DmError('enforce.taskClosed');
   if (![task.check, task.gate].some(command => mentionsTest(command, relative, slash(file), rust))) {
-    throw new Error('--enforce-test 파일을 과제의 check 또는 gate에서 찾을 수 없습니다.');
+    throw new DmError('enforce.testUnused');
   }
   return `enforce-task:${slash(root)}#${id}#${slash(file)}`;
 }
@@ -69,25 +70,25 @@ export function correctionRef(options, detail) {
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const direct = options.enforce !== undefined;
   const task = options['enforce-task'] !== undefined;
-  if (direct === task) throw new Error('--enforce와 --enforce-task 중 하나만 지정해 주세요.');
+  if (direct === task) throw new DmError('enforce.exactlyOne');
   let link;
   if (task) {
     link = taskRef(cwd, options);
   } else {
     if (options['enforce-test'] !== undefined || options['enforce-repo'] !== undefined) {
-      throw new Error('--enforce-test와 --enforce-repo는 --enforce-task와 함께 지정해 주세요.');
+      throw new DmError('enforce.needsTask');
     }
     if (options.enforce === 'doc') {
       link = `enforce-doc:${slash(regularFile(cwd, detail, 'enforce doc'))}`;
     } else if (options.enforce === 'none') {
-      if (!detail?.trim()) throw new Error('--enforce none에 사유를 지정해 주세요.');
+      if (!detail?.trim()) throw new DmError('enforce.reason');
       link = `enforce-none:${detail.trim()}`;
     } else {
       const file = regularFile(cwd, options.enforce, 'enforce');
       const extension = path.extname(file).toLowerCase();
       const hook = !extension && ['hooks', '.githooks'].includes(path.basename(path.dirname(file)));
       if (!(deviceExtensions.has(extension) || path.basename(file) === 'hooks.json' || hook)) {
-        throw new Error('--enforce에 지정한 파일은 장치 파일 형식이어야 합니다.');
+        throw new DmError('enforce.device');
       }
       link = `enforce:${slash(file)}`;
     }

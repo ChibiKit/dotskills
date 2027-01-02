@@ -9,6 +9,9 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+// 이 시험은 한국어 문구를 견준다. 기계의 언어에 기대지 않는다.
+process.env.DOTSKILLS_LANG = "ko";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const LIB = pathToFileURL(path.resolve(here, "..", "lib", "guide.mjs")).href;
 const CLI = path.resolve(here, "..", "scripts", "dm-guide.mjs");

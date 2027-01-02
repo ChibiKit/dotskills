@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { parseArgs } from "node:util";
-import { UsageError } from "./commands/context.mjs";
+import { parseOptions, UsageError } from "./commands/context.mjs";
+import { t } from "./lib/cli-i18n.mjs";
 import { hostlessEnv } from "./lib/hostless-env.mjs";
 
 // Rust 훅 계약은 workflow 크레이트 하나로 컴파일된다. 함께 쓰는 common 과 도우미만 바뀌어도 돌린다.
@@ -71,16 +71,12 @@ function runCases(changes) {
 }
 
 export function evalGate(args) {
-  let options;
-  try {
-    options = parseArgs({ args, options: {
-      base: { type: "string" }, head: { type: "string", default: "HEAD" },
-      "dry-run": { type: "boolean" }, json: { type: "boolean" },
-    } }).values;
-  } catch (error) { throw new UsageError(error.message); }
-  const { head, base = head + "^", json, "dry-run": dryRun = false } = options;
+  const { head, base = head + "^", json, "dry-run": dryRun = false } = parseOptions({ args, options: {
+    base: { type: "string" }, head: { type: "string", default: "HEAD" },
+    "dry-run": { type: "boolean" }, json: { type: "boolean" },
+  } }).values;
   if ([base, head].some(ref => !ref || ref.startsWith("-") || ref.includes(".."))) {
-    throw new UsageError("Provide one git revision per --base and --head.");
+    throw new UsageError(t("args.revision"));
   }
   let files;
   try {
