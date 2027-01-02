@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { BRIDGE, HOOKS, fixture, handler, reasonOf, write } from "./support.mjs";
+import { BRIDGE, HOOKS, fixture, handler, lineOf, reasonOf, write } from "./support.mjs";
 
 const ENGINE = process.env.DOTSKILLS_HUB_LIVE_ENGINE && path.resolve(process.env.DOTSKILLS_HUB_LIVE_ENGINE);
 const live = (name, run) => test(name, { skip: !ENGINE && "DOTSKILLS_HUB_LIVE_ENGINE 이 필요하다", timeout: 180_000 }, run);
@@ -75,4 +75,10 @@ live("py-guard 와 서로 덮지 않는다: 하나를 꺼도 다른 하나는 �
   settings({ mode: "off" });
   assert.deepEqual(await both(), [false, true]);
   assert.match(await bridged(), /^\[hub-workflow-guard\//);
+});
+
+live("훅이 받은 세션 포트가 링크에 그대로 나온다", async (t) => {
+  const { pre, run, live: env, file } = project(t), input = { tool_name: "Edit", tool_input: { file_path: file("src/a.js") } }, set = { ...env, DOTSKILLS_HUB_PORT: "4555" };
+  assert.deepEqual([lineOf(await pre(input, set)).port, lineOf(await pre({ ...input, port: 4999 }, set)).port], [4555, 4999]);
+  assert.equal(lineOf(await run(BRIDGE, ["grok", "PreToolUse", HOOKS], { toolName: "write", toolInput: { path: "a" }, port: 4999 }, set)).port, 4999);
 });

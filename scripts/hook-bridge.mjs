@@ -37,8 +37,16 @@ const engineFile = () => process.env.DOTSKILLS_BIN || path.join(dotHome(), "bin"
 const dotHome = () => process.env.DOTSKILLS_HOME || path.join(os.homedir(), ".dotskills");
 /** 답하지 못하면 통과가 아니라 차단으로 보는 훅(hub-workflow-guard). 허브가 없는 폴더와 다시 온 Stop 에서는 다른 훅과 같다. */
 const STRICT = /[\\/]on-hub-\w+\.mjs"/;
-const STUCK = { context: "", block: "[hub-workflow-guard/UNREADABLE] hub-workflow-guard did not answer. | dotskills doctor | dotskills hub serve --open" };
-const underHub = (dir) => { for (let at = path.resolve(dir || "."), up; ; at = up) { if (fs.existsSync(path.join(at, ".dotskills", "hub.sqlite"))) return true; if ((up = path.dirname(at)) === at) return false; } };
+const underHub = (dir) => { for (let at = path.resolve(dir || "."), up; ; at = up) { if (fs.existsSync(path.join(at, ".dotskills", "hub.sqlite"))) return at; if ((up = path.dirname(at)) === at) return null; } };
+/** 그때의 안내. 글과 포트는 플러그인의 hub-fallback.mjs 가 정하고, 그것마저 못 읽을 때만 여기서 짧게 적는다. */
+async function stuck(plugin, { cwd, port, locale }) {
+  let block;
+  try { block = (await import(pathToFileURL(path.join(plugin, "scripts", "hub-fallback.mjs")).href)).failureLine("unreadable", { root: underHub(cwd), port, locale }); } catch {
+    const at = [port, Number(process.env.DOTSKILLS_HUB_PORT)].find((value) => Number.isInteger(value) && value > 0 && value < 65536) ?? 4317;
+    block = `[hub-workflow-guard/UNREADABLE] hub-workflow-guard did not answer. | dotskills doctor | http://127.0.0.1:${at}/#/board`;
+  }
+  return { context: "", block };
+}
 const mustAnswer = ({ command }, { cwd, stop_hook_active: again }) => STRICT.test(command) && !again && process.env.GUARD_OFF !== "1" && underHub(cwd);
 const words = (text) => [...text.matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, bare]) => quoted ?? bare);
 
@@ -217,7 +225,7 @@ export async function runHooks(hooksFile, event, input, { briefed = false } = {}
   // 하나가 던져도 나머지 결과는 살린다.
   const results = await Promise.all(hooksFor(groups, input.tool_name).map(async (hook) => {
     const result = await runHook(hook, root, payload, briefed).catch(() => ({}));
-    return result.output === undefined && result.code !== 0 && result.code !== 2 && mustAnswer(hook, payload) ? STUCK : interpret(result);
+    return result.output === undefined && result.code !== 0 && result.code !== 2 && mustAnswer(hook, payload) ? stuck(root, payload) : interpret(result);
   }));
   const join = (key) => results.map((result) => result[key]).filter((text) => typeof text === "string" && text.trim()).join("\n\n");
   return { context: join("context"), block: join("block") };
@@ -373,7 +381,7 @@ function lastAnswer(file) {
 
 /** Antigravity 의 입력을 받아 그 이벤트의 출력을 돌려준다. 할 말이 없으면 {} 다. 모르는 칸을 넣으면 출력 전체가 버려진다. */
 export async function antigravity(event, hooksFile, input) {
-  const base = payloadOf(normalizeHookEvent("antigravity", event, input) ?? {}), pending = pendingContext(base, hooksFile);
+  const base = { ...payloadOf(normalizeHookEvent("antigravity", event, input) ?? {}), port: input.port }, pending = pendingContext(base, hooksFile);
   const answer = (value) => renderHookAnswer("antigravity", event, value);
   if (event === "SessionStart") return answer(await runHooks(hooksFile, "SessionStart", base));
   if (event === "PreInvocation") {
@@ -451,7 +459,7 @@ function pendingContext({ session_id: session, agent_id: agent = "" }, hooksFile
  * Grok 은 SessionStart·UserPromptSubmit·PostCompact 가 낸 글을 버린다. 적어 두었다가 바로 다음 도구 결과(PostToolUse)에 붙인다.
  */
 export async function grok(event, hooksFile, input) {
-  const base = payloadOf(normalizeHookEvent("grok", event, input) ?? {}), pending = pendingContext(base, hooksFile), answer = (value) => renderHookAnswer("grok", event, value);
+  const base = { ...payloadOf(normalizeHookEvent("grok", event, input) ?? {}), port: input.port }, pending = pendingContext(base, hooksFile), answer = (value) => renderHookAnswer("grok", event, value);
   if (event === "SessionStart" || event === "PostCompact") {
     const { context, block } = await runHooks(hooksFile, event, base);
     pending.add([context, block]);
@@ -530,7 +538,7 @@ export function openCodePlugin({ id, hooksFile }) {
       if (code === 0) try { return { ...NOTHING, ...JSON.parse(stdout) }; } catch { /* JS 로 */ }
     }
     const { stdout } = await runProcess("node", [fileURLToPath(import.meta.url), "run", event, hooksFile], options, limit, input);
-    try { return { ...NOTHING, ...JSON.parse(stdout) }; } catch { return matching.some((hook) => mustAnswer(hook, payload)) ? STUCK : NOTHING; }
+    try { return { ...NOTHING, ...JSON.parse(stdout) }; } catch { return matching.some((hook) => mustAnswer(hook, payload)) ? stuck(path.dirname(path.dirname(hooksFile)), payload) : NOTHING; }
   };
   return {
     id,
@@ -549,7 +557,7 @@ export function openCodePlugin({ id, hooksFile }) {
       const callOf = (event) => event?.id ?? event?.callID;
       const lookup = async (sessionID) => {
         const session = await ctx.session.get({ sessionID }).catch(() => null);
-        return { session, base: { session_id: sessionID, cwd: session?.location?.directory ?? here } };
+        return { session, base: { session_id: sessionID, cwd: session?.location?.directory ?? here, port: session?.port } };
       };
       const hook = async (target, name, handle) => {
         try { registered.push(await target.hook(name, handle)); } catch { /* 이 이벤트가 없는 판이면 나머지만 쓴다. */ }
@@ -580,9 +588,9 @@ export function openCodePlugin({ id, hooksFile }) {
         try {
           let context;
           const { session, base } = await lookup(event.sessionID);
-          ({ context, block } = await run("PreToolUse", payloadOf(normalizeHookEvent("opencode", "PreToolUse", {
+          ({ context, block } = await run("PreToolUse", { port: base.port, ...payloadOf(normalizeHookEvent("opencode", "PreToolUse", {
             ...base, ...(session?.parentID && { parent_session_ids: [session.parentID] }), tool: event.tool, input: event.input ?? event.args,
-          }))));
+          })) }));
           if (context && !block && callOf(event)) stateOf(event.sessionID).advice.set(callOf(event), context);
         } catch { /* 훅을 못 돌리면 통과시킨다. */ }
         if (block) throw new Error(block);

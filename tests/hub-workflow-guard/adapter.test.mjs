@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { DENY, WARN, edit, fixture, reasonOf, write } from "./support.mjs";
+import { DENY, WARN, edit, fixture, lineOf, reasonOf, write } from "./support.mjs";
 
 const all = (list) => Promise.all(list.map((run) => run()));
 
@@ -94,4 +94,38 @@ test("Stop: 한 일이 없거나 기록이 없으면 묻지 않고, 다시 온 S
 test("읽지 못하는 입력에는 아무 말도 하지 않는다", async (t) => {
   const f = fixture(t);
   assert.deepEqual(await all([() => f.pre("{"), () => f.pre("[]"), () => f.stop("")]), [null, null, null]);
+});
+
+test("세션이 알려 준 포트는 환경변수가 있어도 엔진까지 간다. 다른 프로젝트의 것이면 넘기지 않는다", async (t) => {
+  const f = fixture(t), other = path.join(f.base, "other"), env = { DOTSKILLS_HUB_PORT: "4555" };
+  fs.mkdirSync(path.join(other, ".git"), { recursive: true });
+  await f.pre({ ...edit(), port: 4999 }, env);
+  await f.stop({ port: 4999, stop_hook_active: false, dotskills_turn_work: [{ name: "Edit", input: {} }] }, env);
+  await f.pre({ ...edit(), port: 4999 }, { ...env, CLAUDE_PROJECT_DIR: f.work });
+  await f.pre({ ...edit(path.join(f.work, "a.js")), cwd: other, port: 4999 }, env);
+  await f.pre({ ...edit(), port: 4999 }, { ...env, CLAUDE_PROJECT_DIR: other });
+  for (const port of [0, 70000, "x", 1.5, true, null]) await f.pre({ ...edit(), port }, env);
+  assert.deepEqual(f.asked().map(({ input }) => input.port), [4999, 4999, 4999, ...Array(8).fill(undefined)]);
+});
+
+test("엔진이 답하지 못한 안내도 마지막 칸은 주소다: 세션 → 환경변수 → 설정 파일 → 기본 포트", async (t) => {
+  const f = fixture(t), gone = { DOTSKILLS_BIN: path.join(f.base, "none") }, env = { ...gone, DOTSKILLS_HUB_PORT: "4555" }, config = path.join(f.work, ".dotskills", "hub.config.json");
+  const said = async (input, extra) => { const { code, command, port } = lineOf(await f.pre({ ...edit(), ...input }, extra)); return [code, command, port]; };
+  assert.deepEqual(await said({}, gone), ["UNREADABLE", "dotskills doctor", 4317]);
+  write(config, { port: 4601 });
+  assert.deepEqual(await said({}, gone), ["UNREADABLE", "dotskills doctor", 4601]);
+  write(config, { port: 4601, hub: { port: 4602 } });
+  assert.deepEqual(await said({}, gone), ["UNREADABLE", "dotskills doctor", 4602]);
+  assert.deepEqual(await said({}, env), ["UNREADABLE", "dotskills doctor", 4555]);
+  assert.deepEqual(await said({ port: 4999 }, env), ["UNREADABLE", "dotskills doctor", 4999]);
+  assert.deepEqual(await said({}, { ...env, DOTSKILLS_HUB_PORT: "x" }), ["UNREADABLE", "dotskills doctor", 4602]);
+  // 읽을 수 없는 입력, 엔진의 이상한 답, 늦은 답, Stop.
+  assert.deepEqual(await said({ tool_name: { toString: 0, valueOf: 0 }, port: 4999 }, env), ["MALFORMED", "dotskills doctor", 4999]);
+  f.answers({ code: 1, text: "x" });
+  assert.deepEqual(await said({ port: 4999 }), ["UNREADABLE", "dotskills doctor", 4999]);
+  f.answers({ hang: true });
+  assert.deepEqual(await said({ port: 4999 }), ["TIMEOUT", "dotskills doctor", 4999]);
+  assert.equal(lineOf(await f.stop({ port: 4999, stop_hook_active: false, dotskills_turn_work: [{ name: "Edit", input: {} }] }, gone)).port, 4999);
+  const reasons = await all(["de", "en", "es", "fr", "ja", "ko", "zh-CN", "zh-TW"].map((locale) => async () => lineOf(await f.pre({ ...edit(), locale }, gone)).reason));
+  assert.equal(new Set(reasons).size, 8);
 });

@@ -8,11 +8,11 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { HUB, failureLine, portOf } from "./hub-fallback.mjs";
 import { turnWork } from "./hub-turn-work.mjs";
 
 // 훅의 상한(hooks.json 의 5초)보다 먼저 끝나 이유를 말할 수 있어야 한다.
 const ENGINE_TIMEOUT_MS = 3_500;
-const HUB = path.join(".dotskills", "hub.sqlite");
 const PATHS = ["file_path", "filePath", "path", "target_file", "notebook_path", "target_notebook", "TargetFile", "Path"];
 const PATCHES = ["patch", "patchText", "input"];
 /** 엔진이 보는 칸. 파일 내용처럼 나머지는 넘기지 않는다. */
@@ -60,14 +60,15 @@ function slim({ name, input }) {
 
 const gated = ({ name }) => EDITS.test(name) || OTHERS.test(name);
 
-/** 이 호출을 볼 허브 프로젝트. 없으면 null. */
+/** 이 호출을 볼 허브 프로젝트와, 그것이 세션의 프로젝트인지(own). 없으면 null. */
 function rootOf(cwd, call) {
   const project = filled(process.env.CLAUDE_PROJECT_DIR), home = project && within(path.resolve(project), cwd) ? path.resolve(project) : undefined;
   const found = hubAbove(cwd, home);
-  if (found) return found;
+  if (found) return { root: found, own: !project || (home !== undefined && path.relative(home, found) === "") };
   // shortcut: 허브 없는 곳에서 연 세션은 편집 도구가 적은 파일만 따라간다. 셸이 다른 허브 프로젝트를 고치는 일이 잦으면 셸도 엔진에 넘긴다.
   const file = call && EDITS.test(call.name) && isObject(call.input) && PATHS.map((key) => filled(call.input[key])).find(Boolean);
-  return file && path.isAbsolute(file) && !within(home ?? cwd, file) ? hubAbove(path.dirname(file)) : null;
+  const other = file && path.isAbsolute(file) && !within(home ?? cwd, file) ? hubAbove(path.dirname(file)) : null;
+  return other && { root: other, own: false };
 }
 
 /** 엔진에 보낼 요청과 허브의 루트. 볼 것이 없으면 null. */
@@ -76,8 +77,9 @@ function requestOf(event, inp) {
   const cwd = path.resolve(filled(inp.cwd) ?? filled(inp.workspaceRoot) ?? filled(inp.workspacePaths?.[0]) ?? process.cwd());
   const call = event === "PreToolUse" ? callOf(inp) : null;
   if (call && !gated(call)) return null;
-  const root = rootOf(cwd, call);
-  if (!root) return null;
+  const project = rootOf(cwd, call);
+  if (!project) return null;
+  const { root, own } = project;
   const work = call ? null : turnWork(inp)?.filter(gated);
   if (!call && !work?.length) return null; // 이력을 주지 않는 호스트는 무엇을 했는지 알 수 없다.
   const { DOTSKILLS_HUB_AGENT: agent, DOTSKILLS_HUB_ROLE: role } = process.env;
@@ -85,6 +87,7 @@ function requestOf(event, inp) {
     event, projectRoot: root, cwd,
     sessionId: filled(inp.session_id) ?? filled(inp.sessionId) ?? filled(inp.conversationId),
     agent: filled(agent), role: filled(role)?.trim().toLowerCase(), locale: filled(inp.locale),
+    port: own ? portOf(inp.port) : undefined, // 세션이 띄운 허브의 포트. 다른 프로젝트의 주소로 쓰지 않는다.
     ...(call ? { toolName: call.name, toolInput: slim(call) }
       : { work: work.map((item) => ({ toolName: item.name, toolInput: slim(item) })), ...(typeof inp.stop_hook_active === "boolean" && { stopHookActive: inp.stop_hook_active }) }),
   };
@@ -110,23 +113,6 @@ function askEngine(root, request) {
   });
 }
 
-/** 화면의 matchLocale 과 같은 규칙. 엔진이 답하지 못할 때의 안내에만 쓴다. */
-function localeOf(host) {
-  for (const tag of [host, process.env.LC_ALL, process.env.LC_MESSAGES, process.env.LANG]) {
-    const [language, ...rest] = String(tag ?? "").split(/[.@]/)[0].toLowerCase().replaceAll("_", "-").split("-");
-    if (language === "zh") return rest.includes("hant") || (!rest.includes("hans") && rest.some((part) => ["tw", "hk", "mo"].includes(part))) ? "zh-TW" : "zh-CN";
-    if (["en", "ko", "ja", "es", "fr", "de"].includes(language)) return language;
-  }
-  return "en";
-}
-
-/** 엔진 없이 적는 한 줄. */
-function failure(kind, host) {
-  const texts = JSON.parse(fs.readFileSync(new URL("./hub-workflow-messages.json", import.meta.url), "utf8"))[localeOf(host)];
-  const vars = { code: kind.toUpperCase(), reason: texts[kind], command: "dotskills doctor", url: "dotskills hub serve --open" };
-  return texts.line.replace(/\{(\w+)\}/g, (_, name) => vars[name] ?? "");
-}
-
 /** 사용자가 끈 훅은 엔진이 고장 나도 막지 않는다. 뜻은 engine/src/hub/workflow/config.rs 와 같다. */
 function switchedOff() {
   try { return JSON.parse(fs.readFileSync(path.join(dotHome(), "py-allow.json"), "utf8")).hubWorkflowGuard?.enabled === false; } catch { return false; }
@@ -142,8 +128,9 @@ export function wantsHubCheck(event, inp) {
  * @returns {Promise<{ block?: string, warn?: string } | null>} 통과면 null
  */
 export async function checkHubWorkflow(event, inp) {
-  const fail = (kind) => (inp?.stop_hook_active === true || switchedOff() ? null : { block: failure(kind, inp?.locale) });
+  // 입력을 읽다가 멈췄으면 어느 프로젝트인지 몰라 세션이 준 포트를 그대로 쓴다.
   let target;
+  const fail = (kind) => (inp?.stop_hook_active === true || switchedOff() ? null : { block: failureLine(kind, { root: target?.root, port: target ? target.request.port : inp?.port, locale: inp?.locale }) });
   try { target = requestOf(event, inp); } catch { return fail("malformed"); }
   if (!target) return null;
   const { code, stdout, timeout } = await askEngine(target.root, target.request);

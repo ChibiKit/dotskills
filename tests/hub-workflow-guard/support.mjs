@@ -31,7 +31,7 @@ export function fixture(t, { hub = true } = {}) {
   const answers = (answer) => write(path.join(base, "engine", "answer.json"), answer);
   answers(ALLOW);
   const env = { ...hostlessEnv(), HOME: home, USERPROFILE: home, DOTSKILLS_HOME: dot, DOTSKILLS_BIN: bin };
-  for (const name of ["GUARD_OFF", "CLAUDE_PROJECT_DIR", "DOTSKILLS_HUB_AGENT", "DOTSKILLS_HUB_ROLE", "DOTSKILLS_HUB_ISSUE", "DOTSKILLS_SKIP_HOOKS", "LC_ALL", "LC_MESSAGES", "LANG", "GROK_HOOK_EVENT"]) delete env[name];
+  for (const name of ["GUARD_OFF", "CLAUDE_PROJECT_DIR", "DOTSKILLS_HUB_AGENT", "DOTSKILLS_HUB_ROLE", "DOTSKILLS_HUB_ISSUE", "DOTSKILLS_HUB_PORT", "DOTSKILLS_SKIP_HOOKS", "LC_ALL", "LC_MESSAGES", "LANG", "GROK_HOOK_EVENT"]) delete env[name];
   /** 등록된 명령처럼 프로세스로 돌린다. */
   const run = (file, args, input, extra = {}) => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [file, ...args], { env: { ...env, ...extra }, cwd: work, windowsHide: true });
@@ -51,4 +51,10 @@ export function fixture(t, { hub = true } = {}) {
 }
 
 export const edit = (file = "src/a.js") => ({ tool_name: "Edit", tool_input: { file_path: file, old_string: "비밀 내용", new_string: "비밀 내용" } });
+/** 안내 한 줄의 네 칸. 꼴이 다르면 던진다. */
+export function lineOf(answer) {
+  const line = reasonOf(answer) ?? "", [, code, reason, command, url] = /^\[hub-workflow-guard\/([A-Z_]+)\] ([^|]+) \| ([^|]+) \| ([^|]+)$/.exec(line) ?? [];
+  if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/#\/\S+$/.test(url ?? "")) throw new Error(`주소 칸이 아니다: ${line}`);
+  return { code, reason, command, port: Number(new URL(url).port) };
+}
 export const reasonOf = (answer) => answer?.hookSpecificOutput?.permissionDecisionReason ?? answer?.reason;

@@ -69,7 +69,9 @@ pub(super) fn run(args: &[String]) -> i32 {
     }
     let request = Request::read(io::stdin().lock());
     let (verdict, db) = check(&options, request.as_ref());
-    let answer = messages::answer(&verdict, request.as_ref(), &db);
+    // 세션의 포트는 세션의 프로젝트 것이다. 다른 프로젝트를 판정했으면 쓰지 않는다.
+    let bound = request.as_ref().and_then(|request| request.port.filter(|_| options.db(&session(&options, request).1) == db));
+    let answer = messages::answer(&verdict, request.as_ref(), &db, bound);
     if let (true, Some(json)) = (options.json, &answer.json) {
         println!("{json}");
     }
@@ -79,11 +81,20 @@ pub(super) fn run(args: &[String]) -> i32 {
     answer.code
 }
 
+/// 세션의 작업 폴더와 프로젝트의 루트.
+fn session(options: &Options, request: &Request) -> (PathBuf, PathBuf) {
+    let cwd = request.cwd.clone().or_else(|| request.project_root.clone()).unwrap_or_else(|| env::current_dir().unwrap_or_default());
+    let root = options.root.clone().or_else(|| request.project_root.clone()).unwrap_or_else(|| {
+        // 호스트가 루트를 알려 주지 않았다. 허브가 있는 가장 가까운 윗폴더로 본다.
+        cwd.ancestors().find(|dir| matches!(has_hub(&dir.join(DEFAULT_DB)), Ok(true))).unwrap_or(&cwd).to_owned()
+    });
+    (cwd, root)
+}
+
 /// 판정과, 그 판정이 본 데이터베이스.
 fn check(options: &Options, request: Option<&Request>) -> (Verdict, PathBuf) {
-    let here = || env::current_dir().unwrap_or_default();
     let Some(request) = request else {
-        let db = options.db(&options.root.clone().unwrap_or_else(here));
+        let db = options.db(&options.root.clone().unwrap_or_else(|| env::current_dir().unwrap_or_default()));
         let verdict = match has_hub(&db) {
             Ok(false) => Verdict::Skipped,
             _ if !guard().enabled => Verdict::Skipped,
@@ -92,11 +103,7 @@ fn check(options: &Options, request: Option<&Request>) -> (Verdict, PathBuf) {
         };
         return (verdict, db);
     };
-    let cwd = request.cwd.clone().or_else(|| request.project_root.clone()).unwrap_or_else(here);
-    let root = options.root.clone().or_else(|| request.project_root.clone()).unwrap_or_else(|| {
-        // 호스트가 루트를 알려 주지 않았다. 허브가 있는 가장 가까운 윗폴더로 본다.
-        cwd.ancestors().find(|dir| matches!(has_hub(&dir.join(DEFAULT_DB)), Ok(true))).unwrap_or(&cwd).to_owned()
-    });
+    let (cwd, root) = session(options, request);
     let db = options.db(&root);
     let known = has_hub(&db);
     let Some(work) = Work::of(request, &cwd) else { return (Verdict::Skipped, db) };

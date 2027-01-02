@@ -154,10 +154,10 @@ fn notice(reason: &Reason) -> Notice {
         Reason::OpenConflict { id, source } => Notice::new(
             "CONFLICT",
             "conflict",
-            format!("dotskills hub spec resolve-conflict {id} --action keep-existing --note \"<reason>\""),
+            // 합의했는지 여기서는 알 수 없으므로 어느 쪽을 고르는 명령은 권하지 않는다.
+            "dotskills hub spec conflicts --status open",
             spec_page(*source),
-            // 아직 합의하지 않았으면 이 명령부터 본다.
-            json!({ "conflictId": id, "reviewCommand": "dotskills hub spec conflicts --status open" }),
+            json!({ "conflictId": id }),
         ),
         Reason::Owned { issue, brief, clash } => {
             let other = clash.other;
@@ -223,7 +223,8 @@ pub(super) struct Answer {
     pub line: Option<String>,
 }
 
-pub(super) fn answer(verdict: &Verdict, request: Option<&Request>, db: &Path) -> Answer {
+/// `bound` 는 `db` 의 프로젝트에서 세션이 띄운 허브의 포트.
+pub(super) fn answer(verdict: &Verdict, request: Option<&Request>, db: &Path, bound: Option<u16>) -> Answer {
     let (reason, decision, code) = match verdict {
         Verdict::Skipped => return Answer { code: 0, json: None, line: None },
         Verdict::Allow(Passed { issue, spec }) => {
@@ -244,7 +245,6 @@ pub(super) fn answer(verdict: &Verdict, request: Option<&Request>, db: &Path) ->
         Verdict::Skipped | Verdict::Allow(_) | Verdict::Deny(_) => (name, message),
     };
     // 세션이 알려 준 포트가 없으면 설정에서 찾은 후보일 뿐이므로 그렇다고 밝힌다. 토큰은 싣지 않는다.
-    let bound = request.and_then(|request| request.port);
     let url = format!("http://127.0.0.1:{}{page}", bound.unwrap_or_else(|| Settings::beside(db).port()));
     let line = texts.fill("line", &[("code", shown), ("reason", &message), ("command", &command), ("url", &url)]);
     vars.extend([("command".into(), json!(command)), ("url".into(), json!(url)), ("message".into(), json!(line))]);

@@ -374,7 +374,11 @@ fn an_open_conflict_stops_the_whole_project() {
     let it = Project::new();
     it.hub.db().execute("INSERT INTO spec_conflicts(id,source_spec_id,kind,summary,created_at) VALUES('CONF-1','SPEC-1','similar','s','t')", []).unwrap();
     let open = it.edit("src/a.rs").denies("CONFLICT");
-    assert_eq!(open["vars"]["command"], "dotskills hub spec resolve-conflict CONF-1 --action keep-existing --note \"<reason>\"");
+    assert_eq!(open["vars"]["command"], "dotskills hub spec conflicts --status open");
+    // 합의하기 전에는 한쪽을 고르는 명령을 어디에도 적지 않는다.
+    assert!(!open.to_string().contains("resolve-conflict"), "{open}");
+    let line = open["vars"]["message"].as_str().unwrap();
+    assert_eq!(line.split(" | ").nth(1), Some("dotskills hub spec conflicts --status open"), "{line}");
     assert!(open["vars"]["url"].as_str().unwrap().ends_with("/#/specs/SPEC-1"));
     it.settings(json!({ "gates": { "conflict": false } }));
     it.edit("src/a.rs").allows();
@@ -555,4 +559,14 @@ fn repairs_need_the_brief_that_was_read() {
     let fixed = it.hub.ok(&format!("issue set-owns HUB-1 --owns src/a.rs,lib/** --brief-hash {}", it.brief_hash()));
     assert_eq!(fixed["owns"], json!(["src/a.rs", "lib/**"]));
     it.hub.err("--auto guard-check", "invalid_arguments");
+}
+
+#[test]
+fn the_session_port_is_not_used_for_another_project() {
+    let (here, other) = (Project::new(), Project::new());
+    other.hub.ok("issue move HUB-1 --to Canceled");
+    let request = json!({ "event": "PreToolUse", "port": 4999, "toolName": "Edit", "toolInput": { "file_path": other.path("src/a.rs") } });
+    let said = here.ask(&[("DOTSKILLS_HUB_PORT", "4555")], request).denies("ISSUE");
+    assert!(said["vars"]["url"].as_str().unwrap().starts_with("http://127.0.0.1:4555/"), "{said}");
+    assert_eq!(said["vars"]["portSource"], "settings");
 }

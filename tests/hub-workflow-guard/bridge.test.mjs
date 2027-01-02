@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { openCodePlugin } from "../../scripts/hook-bridge.mjs";
-import { BRIDGE, DENY, HOOKS, fixture, reasonOf, write } from "./support.mjs";
+import { BRIDGE, DENY, HOOKS, PLUGIN, fixture, lineOf, reasonOf, write } from "./support.mjs";
 
 const REASON = DENY.out.vars.message;
 const bridge = (f, host, event, input, extra) => f.run(BRIDGE, [host, event, HOOKS], input, extra);
@@ -46,7 +46,7 @@ test("훅이 던지거나 늦거나 없으면 허브 안에서는 막고, 허브
   }
 });
 
-async function openCode(t, f, hooksFile = HOOKS) {
+async function openCode(t, f, hooksFile = HOOKS, seen = {}) {
   const saved = { ...process.env };
   // 플러그인은 서버 안에서 돌아 이 프로세스의 환경을 자식에게 넘긴다.
   for (const name of ["DOTSKILLS_HOME", "DOTSKILLS_BIN", "HOME", "USERPROFILE"]) process.env[name] = f.env[name];
@@ -56,7 +56,7 @@ async function openCode(t, f, hooksFile = HOOKS) {
   const target = { hook: async (name, handle) => { hooks[name] = handle; return { dispose: async () => {} }; } };
   const dispose = await openCodePlugin({ id: "x", hooksFile }).setup({
     location: { directory: f.work }, tool: target,
-    session: { ...target, get: async ({ sessionID }) => ({ id: sessionID, location: { directory: f.work } }), context: async () => messages, prompt: async ({ text }) => { prompts.push(text); } },
+    session: { ...target, get: async ({ sessionID }) => ({ id: sessionID, location: { directory: f.work }, ...seen }), context: async () => messages, prompt: async ({ text }) => { prompts.push(text); } },
     event: { subscribe: async () => ({ async *[Symbol.asyncIterator]() { while (!ended) { if (queue.length) yield queue.shift(); else await new Promise((resolve) => { push = resolve; }); } } }) },
   });
   t.after(async () => {
@@ -87,4 +87,35 @@ test("OpenCode: 세션이 쉬면 이번 턴의 일을 모아 Stop 을 보고, �
   const { input } = f.asked().at(-1);
   assert.deepEqual([input.event, input.work, input.stopHookActive], ["Stop", [{ toolName: "Edit", toolInput: { file_path: "a" } }], false]);
   assert.deepEqual(await idle(600), [], "끝난 답 하나에 두 번 시키지 않는다");
+});
+
+test("세 호스트의 다리를 거쳐도 세션 포트가 엔진까지 간다", async (t) => {
+  const f = fixture(t), port = 4999, env = { DOTSKILLS_HUB_PORT: "4555" }, transcriptPath = agyTranscript(f);
+  await bridge(f, "antigravity", "PreToolUse", { port, toolCall: { name: "write_to_file", args: { TargetFile: "a" } } }, env);
+  await bridge(f, "antigravity", "Stop", { port, transcriptPath }, env);
+  await bridge(f, "grok", "PreToolUse", { port, toolName: "write", toolInput: { path: "a" } }, env);
+  await bridge(f, "grok", "Stop", { port, transcript_path: transcriptPath }, env);
+  const { hooks, messages, idle } = await openCode(t, f, HOOKS, { port });
+  await hooks["execute.before"]({ sessionID: "s1", tool: "edit", id: "c", input: { filePath: "a" } });
+  f.answers(DENY);
+  messages.push({ type: "user", text: "일" }, { type: "assistant", id: "a1", content: [{ type: "tool", name: "edit", state: { input: { filePath: "a" } } }, { type: "text", text: "끝" }] });
+  await idle();
+  assert.deepEqual(f.asked().map(({ input }) => [input.event, input.port]), ["PreToolUse", "Stop", "PreToolUse", "Stop", "PreToolUse", "Stop"].map((event) => [event, port]));
+});
+
+test("답하지 못한 훅의 안내도 명령과 주소를 나누고, 안내 모듈까지 없어도 꼴은 같다", async (t) => {
+  const f = fixture(t), hooksFile = broken(f, "syntax error("), ask = async (input, extra) => lineOf(await f.run(BRIDGE, ["grok", "PreToolUse", hooksFile], { toolName: "write", toolInput: { path: "a" }, ...input }, extra));
+  const check = async () => {
+    for (const [input, extra, port] of [[{}, {}, 4317], [{}, { DOTSKILLS_HUB_PORT: "4555" }, 4555], [{ port: 4999 }, { DOTSKILLS_HUB_PORT: "4555" }, 4999]]) {
+      const line = await ask(input, extra);
+      assert.deepEqual([line.code, line.command, line.port], ["UNREADABLE", "dotskills doctor", port]);
+    }
+  };
+  await check();
+  const { hooks } = await openCode(t, f, broken(f, "process.exit(3);"), { port: 4999 });
+  await assert.rejects(hooks["execute.before"]({ sessionID: "s1", tool: "edit", id: "d", input: { filePath: "a" } }), ({ message }) => lineOf({ reason: message }).port === 4999);
+  fs.cpSync(path.join(PLUGIN, "scripts"), path.join(f.base, "broken", "scripts"), { recursive: true });
+  await check();
+  write(path.join(f.work, ".dotskills", "hub.config.json"), { port: 4601 });
+  assert.equal((await ask({}, {})).port, 4601);
 });
