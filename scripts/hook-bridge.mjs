@@ -480,7 +480,8 @@ export async function grok(event, hooksFile, input) {
 const NOTE = "[dotskills 훅 — 사용자가 쓴 글이 아님]";
 const NOTED = /\n\n\[dotskills [^\]\n]*사용자가 쓴 글이 아님\]\n/;
 /** 4순위 판단(jev)이 띄운 CLI 안이다. 여기서 훅이 일하면 판단이 다시 판단을 부른다. 훅 파일들도 같은 변수를 스스로 본다. */
-const hooksSkipped = () => process.env.DOTSKILLS_SKIP_HOOKS === "1";
+const hooksSkipped = (event) => event !== "PreToolUse" && (process.env.DOTSKILLS_SKIP_HOOKS === "1" ||
+  (event === "SessionStart" && ["minimal","isolated"].includes(process.env.DOTSKILLS_PROFILE)));
 const AUTOMATIC = /^\s*\[[^\]\n]*사용자가 쓴 글이 아님\]/;
 /** 엔진이 대신 처리할 줄 아는 것. 결정 기억의 두 이벤트뿐이고, 다른 플러그인의 가드는 언제나 JS 로 돈다. */
 const byEngine = (event, hooksFile) => ["SessionStart", "PreToolUse"].includes(event) && path.basename(path.dirname(path.dirname(hooksFile))) === "decision-memory" && hookEngine() === "rust";
@@ -501,6 +502,7 @@ export function openCodePlugin({ id, hooksFile }) {
     return !own?.wants || own.wants(payload);
   };
   const run = async (event, input) => {
+    if (hooksSkipped(event)) return NOTHING;
     if (!groupsOf.has(event)) groupsOf.set(event, commandGroups(hooks[event] ?? []).groups);
     const matching = hooksFor(groupsOf.get(event), input.tool_name), payload = { ...input, hook_event_name: event };
     if (!(await Promise.all(matching.map((hook) => wanted(hook, payload)))).some(Boolean)) return NOTHING;
@@ -516,7 +518,7 @@ export function openCodePlugin({ id, hooksFile }) {
   return {
     id,
     async setup(ctx) {
-      if (hooksSkipped()) return undefined;
+      if (hooksSkipped() && !["decision-memory","verify-harness","privkey-guard","hub-workflow-guard","worktree-safety"].includes(path.basename(path.dirname(path.dirname(hooksFile))))) return undefined;
       const controller = new AbortController(), registered = [], sessions = new Map();
       const here = ctx.location?.directory;
       const stateOf = (sessionID) => {
@@ -638,7 +640,7 @@ const isMain = () => { try { return import.meta.url === pathToFileURL(fs.realpat
 if (isMain()) {
   let output = {};
   process.env.DOTSKILLS_HOOK_BRIDGE = "1";
-  if (!hooksSkipped()) try {
+  if (!hooksSkipped(process.argv[3])) try {
     const [host, event, target, briefed] = process.argv.slice(2), input = JSON.parse(fs.readFileSync(0, "utf8"));
     if (host === "run") output = await runHooks(target, event, { ...input, ...payloadOf(normalizeHookEvent("opencode", event, input) ?? {}) });
     else if (host in HOST_PLUGINS) output = event === "SessionStart" ? await sessionStart(host, target, input, { byEngine: briefed === "--briefed" }) : {};

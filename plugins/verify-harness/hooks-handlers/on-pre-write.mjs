@@ -80,7 +80,7 @@ export async function handle(inp) {
 }
 
 const isMain = () => { try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return false; } };
-if (isMain() && process.env.DOTSKILLS_SKIP_HOOKS !== "1") {
+if (isMain()) {
   let output = null;
   try { output = await handle(JSON.parse(fs.readFileSync(0, "utf8"))); } catch { /* 훅 오류로 도구 호출을 막지 않는다. */ }
   if (output) process.stdout.write(`${JSON.stringify(output)}\n`);

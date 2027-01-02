@@ -76,13 +76,13 @@ impl Args {
             };
             let value = match key {
                 "json" | "auto" | "open" | "no-open" | "verify" | "release" | "checked" | "immutable" | "semantic" | "force-new"
-                | "strict-budget" => "1",
+                | "srpt" | "claim" | "delta" | "daemon" | "with-recall" | "strict-budget" => "1",
                 "root" | "db" | "issue" | "spec" | "agent" | "title" | "north-star" | "author" | "created-by" | "kind"
                 | "body" | "priority" | "position" | "goal" | "parent" | "assignee" | "owns" | "reads" | "fails"
                 | "needs" | "verify-cmd" | "to" | "status" | "brief-hash" | "summary" | "payload" | "stage" | "sha"
                 | "test-cmd" | "test-summary" | "reviewer" | "artifact-sha256" | "verdict" | "notes" | "file" | "mime"
                 | "format" | "budget-tokens" | "host" | "port" | "nodes-json" | "note" | "action" | "add-node"
-                | "amended-text" | "context-window" | "budget-ratio" => it
+                | "amended-text" | "context-window" | "query" | "since" | "top" | "repo" | "base" | "budget-ratio" => it
                     .next()
                     .filter(|x| !x.starts_with("--") && !x.trim().is_empty())
                     .ok_or_else(|| err("missing_argument", arg))?,
@@ -251,6 +251,26 @@ fn dispatch(args: &[String], serve: impl FnOnce(ServeOptions) -> Output, semanti
         "event" => event(&mut store, &a)?,
         "stamp" => stamp(&mut store, &a)?,
         "artifact" => artifact(&mut store, &a)?,
+        "next" => {
+            let agent = if a.has("claim") { Some(a.req("agent")?) } else { None };
+            let next = super::scheduler::next(&mut store, a.parsed("spec")?, a.has("srpt"), agent)?;
+            json!(next.map(|i| json!({"id":i.id,"title":i.title,"status":i.status,"assignee":i.assignee,"owns":i.owns})))
+        }
+        "recall" => out(super::recall::search(&store, &root, a.req("query")?, a.number("top")?.unwrap_or(3))?)?,
+        "pregate" => super::pregate::run(
+            a.opt("repo").map(Path::new).unwrap_or(&root),
+            &store.get_issue(a.req_parsed("issue")?)?,
+            a.opt("base"),
+        )?,
+        "brief" if a.has("delta") => {
+            let mut delta = super::delta_brief::build(
+                &store, &root, a.req_parsed("issue")?, a.number("since")?, a.has("with-recall"),
+            )?;
+            let prefix = delta.as_object_mut().unwrap().remove("spec_prefix").unwrap();
+            #[derive(Serialize)]
+            struct Page { spec_prefix: Value, #[serde(flatten)] changes: Value }
+            return Ok(serde_json::to_string(&Page { spec_prefix: prefix, changes: delta })?);
+        }
         "brief" => return brief(&store, &a),
         "checkpoint" => checkpoint(&mut store, &a, &root)?,
         "import-linear" => store.import_linear(&fs::read(a.req("file")?)?, a.parsed("spec")?, a.has("verify"))?,

@@ -40,10 +40,10 @@ const decisions = defineHook('', async call => {
   }
 });
 
-/** defineHook 이 거르는 작업자도 셸을 쓰므로 먼저 본다. 쉬라는 표시와 Grok 이 대신 돌린 Claude 등록은 defineHook 과 같이 비킨다. */
+/** defineHook 이 거르는 작업자도 셸을 쓰므로 먼저 본다. Grok 이 대신 돌린 Claude 등록은 defineHook 과 같이 비킨다. */
 function printsSecrets(input) {
-  const { DOTSKILLS_SKIP_HOOKS, GROK_HOOK_EVENT, DOTSKILLS_HOOK_BRIDGE } = process.env;
-  if (DOTSKILLS_SKIP_HOOKS === '1' || (GROK_HOOK_EVENT && !DOTSKILLS_HOOK_BRIDGE) || input?.source === 'poll_event') return false;
+  const { GROK_HOOK_EVENT, DOTSKILLS_HOOK_BRIDGE } = process.env;
+  if ((GROK_HOOK_EVENT && !DOTSKILLS_HOOK_BRIDGE) || input?.source === 'poll_event') return false;
   try { return dumpsEnv(input?.tool_name, input?.tool_input); } catch { return false; }
 }
 

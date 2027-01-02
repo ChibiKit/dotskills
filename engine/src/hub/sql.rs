@@ -338,12 +338,13 @@ pub(super) fn move_issue(tx: &Connection, mut issue: Issue, to: IssueStatus, age
     issue.status = step.to();
     issue.updated_at = timestamp(None)?;
     tx.execute("UPDATE issues SET status=?2,updated_at=?3 WHERE id=?1", params![issue.id, issue.status, issue.updated_at])?;
-    let payload = json!({ "from": step.from(), "to": step.to() });
+    let mut payload = json!({ "from": step.from(), "to": step.to() });
     let summary = format!("{} -> {}", step.from(), step.to());
-    log(tx, Some(issue.id), issue.spec_id, agent, "issue.status", &summary, payload)?;
     if issue.status.is_closed() {
         release(tx, &issue, None, agent)?;
     }
+    super::daemon::wake(tx, &issue, &mut payload)?;
+    log(tx, Some(issue.id), issue.spec_id, agent, "issue.status", &summary, payload)?;
     Ok(issue)
 }
 

@@ -372,7 +372,9 @@ for (const [host, [args, call, block, pass]] of Object.entries(HOSTS)) test(`${h
   for (const command of ['node -e "console.log(process.env)"', 'python -c "import os; print(os.environ)"']) assert.deepEqual(fire(t, args, call(command)), block, command);
   assert.deepEqual(fire(t, args, call("env NODE_ENV=test npm test")), pass);
   for (const command of ['node -e "console.log(Object.keys(process.env))"', 'python -c "import os; print(list(os.environ))"']) assert.deepEqual(fire(t, args, call(command)), pass, command);
-  assert.deepEqual(fire(t, args, call("env"), { DOTSKILLS_SKIP_HOOKS: "1" }), {});
+  for (const profile of ["full","minimal","isolated"]) {
+    assert.deepEqual(fire(t, args, call("env"), { DOTSKILLS_SKIP_HOOKS: "1", DOTSKILLS_PROFILE:profile }), block);
+  }
 });
 
 test("결정을 보지 않는 작업자도 막고, Grok 이 대신 돌린 Claude 등록은 비킨다", async (t) => {

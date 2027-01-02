@@ -25,6 +25,7 @@ const ROUTES: &[(&[&str], &[Method])] = &[
     (&["api", "conflicts"], &[Get]),
     (&["api", "conflicts", ANY, "resolve"], &[Post]),
     (&["api", "issues"], &[Get, Post]),
+    (&["api", "issues", "next"], &[Post]),
     (&["api", "issues", ANY], &[Get, Patch]),
     (&["api", "issues", ANY, "claims"], &[Post, Delete]),
     (&["api", "issues", ANY, "stamps"], &[Post]),

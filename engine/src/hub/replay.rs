@@ -56,6 +56,8 @@ impl HubStore {
     /// 쓰기 잠금을 먼저 쥔다. 거의 동시에 온 두 번째 요청은 어느 서버로 왔든 첫 답을 기다렸다가 그것을 받는다.
     pub fn once<T: Serialize>(&mut self, ticket: &Ticket, work: impl FnOnce(&mut Self) -> HubResult<T>) -> HubResult<Once> {
         self.together(|store| {
+            // A warm writer can outlive a schema change by another connection.
+            store.conn.execute_batch(super::schema::IDEMPOTENCY)?;
             let sql = "SELECT request,answer_json FROM idempotency WHERE key=?1";
             let known = store.conn.query_row(sql, [&ticket.key], |r| Ok((r.get::<_, String>(0)?, super::sql::from_text(r, "answer_json")?))).optional()?;
             if let Some((request, answer)) = known {

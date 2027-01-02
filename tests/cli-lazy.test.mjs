@@ -15,7 +15,7 @@ test("입구에는 정적 import 가 없고 사용법에 모든 명령이 있다
   const source = fs.readFileSync(CLI, "utf8"), help = run(["--help"]);
   assert.doesNotMatch(source, /^import /m);
   const names = [...source.slice(source.indexOf("const COMMANDS")).matchAll(/^ {2}"?([\w-]+)"?: async/gm)].map(([, name]) => name);
-  assert.deepEqual(names, ["install", "map", "hub", "guide", "eval-gate", "test-affected", "enable", "disable", "doctor", "instructions", "uninstall", "migrate", "hook-mode"]);
+  assert.deepEqual(names, ["install", "map", "worker", "hub", "guide", "eval-gate", "test-affected", "enable", "disable", "doctor", "instructions", "uninstall", "migrate", "hook-mode"]);
   for (const name of names) assert.match(help.stdout, new RegExp(`^ {2}${name} `, "m"));
   for (const args of [[], ["-h"], ["help"]]) assert.deepEqual([run(args).status, run(args).stdout], [0, help.stdout]);
 });

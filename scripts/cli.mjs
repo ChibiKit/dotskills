@@ -8,7 +8,8 @@ const USAGE = `dotskills <command>
   install    [--with a,b] [--without c] [--host claude] [--dry-run]
   map        index | query <keywords...> [--root DIR] [--db FILE] [--with-guide]
              check [--recursive] [--strict] [--root DIR]
-  hub        init | spec | issue | claim | stamp | artifact | brief | checkpoint | event | import-linear [--root DIR]
+  worker     config --host HOST --profile full|isolated|minimal [--server NAME] [--skill PATH] [--guards FILE]
+  hub        init | next | pregate | recall | serve | spec | issue | claim | stamp | artifact | brief | checkpoint | event | import-linear [--root DIR]
              serve [--port N] [--no-open]   이 PC 에서만 열리는 웹 화면을 띄운다
              상세 옵션은 dotskills hub --help 참조
   context, tmp-clean  네이티브 엔진 전용 (각 명령의 --help 참조)
@@ -28,6 +29,7 @@ const USAGE = `dotskills <command>
 const COMMANDS = {
   install: async () => (await import("./install.mjs")).install,
   map: async () => (await import("./commands/map.mjs")).map,
+  worker: async () => (await import("./commands/worker.mjs")).worker,
   hub: async () => (await import("./commands/engine.mjs")).hub,
   guide: async () => (await import("./commands/guide.mjs")).guide,
   "eval-gate": async () => (await import("./eval-gate.mjs")).evalGate,

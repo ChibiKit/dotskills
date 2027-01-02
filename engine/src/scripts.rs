@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// `scripts/cli.mjs` 의 명령 표에서 엔진이 처리하는 `map` 을 뺀 것과 도움말. `engine/tests/workflow/scripts_cli.rs` 가 두 표를 견준다.
-const COMMANDS: [&str; 14] = [
-    "install", "enable", "disable", "doctor", "uninstall", "migrate", "instructions", "guide", "test-affected", "eval-gate", "hook-mode", "--help", "-h", "help",
+const COMMANDS: [&str; 15] = [
+    "install", "worker", "enable", "disable", "doctor", "uninstall", "migrate", "instructions", "guide", "test-affected", "eval-gate", "hook-mode", "--help", "-h", "help",
 ];
 
 fn repository() -> Option<PathBuf> {

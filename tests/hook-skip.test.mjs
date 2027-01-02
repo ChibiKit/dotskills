@@ -1,4 +1,4 @@
-// 4순위 판단이 띄운 CLI(DOTSKILLS_SKIP_HOOKS=1) 안에서는 등록된 훅이 하나도 일하지 않아야 한다. 같은 호출이 평소에는 일한다는 것도 함께 본다.
+// 필수 가드는 작업자에서도 호출하고 자문 훅만 생략한다.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -77,10 +77,15 @@ test("등록된 훅 파일마다 시험할 호출이 있다", () => {
 });
 
 for (const [name, prepare] of Object.entries(CALLS)) {
-  test(`DOTSKILLS_SKIP_HOOKS=1: ${name} 은 아무 일도 하지 않는다`, (t) => {
+  test(`DOTSKILLS_SKIP_HOOKS=1: ${name} 의 필수 여부를 따른다`, (t) => {
     const f = fixture(t), [plugin, handler] = name.split("/"), file = path.join(ROOT, "plugins", plugin, "hooks-handlers", `${handler}.mjs`);
     const input = prepare(f), before = snapshot(f.base);
     const skipped = f.run(file, [], input, "1");
+    if (name.startsWith("verify-harness/on-pre-")) {
+      assert.match(skipped, /deny/);
+      assert.equal(skipped, f.run(file, [], input, "0"));
+      return;
+    }
     assert.ok(SILENT.has(skipped), `건너뛰지 않았다: ${skipped}`);
     assert.ok(snapshot(f.base) === before, "건너뛰지 않았다: 파일을 바꿨다");
     const normal = f.run(file, [], input, "0");
@@ -94,9 +99,14 @@ for (const [host, event, target, input] of [
   ["run", "PreToolUse", "verify-harness/hooks/hooks.json", { tool: "bash", input: { command: PYTHON } }],
   ["claude", "SessionStart", "", { source: "startup" }],
 ]) {
-  test(`DOTSKILLS_SKIP_HOOKS=1: 훅 다리(${host})는 빈 답으로 끝난다`, (t) => {
+  test(`DOTSKILLS_SKIP_HOOKS=1: 훅 다리(${host})는 필수 가드를 유지한다`, (t) => {
     const f = fixture(t), args = [host, event, path.join(ROOT, "plugins", target)], before = snapshot(f.base);
     const skipped = f.run(BRIDGE, args, input, "1");
+    if (event === "PreToolUse") {
+      assert.ok(!SILENT.has(skipped));
+      assert.equal(skipped, f.run(BRIDGE, args, input, "0"));
+      return;
+    }
     assert.ok(SILENT.has(skipped), `건너뛰지 않았다: ${skipped}`);
     assert.ok(snapshot(f.base) === before, "건너뛰지 않았다: 파일을 바꿨다");
     const normal = f.run(BRIDGE, args, input, "0");

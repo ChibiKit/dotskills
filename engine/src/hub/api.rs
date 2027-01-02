@@ -23,6 +23,7 @@ use std::{
 
 pub struct Hub {
     db_path: PathBuf,
+    writer: std::sync::Mutex<HubStore>,
     pub bus: EventBus,
     pub heartbeat: Duration,
     pub poll: Duration,
@@ -31,8 +32,8 @@ pub struct Hub {
 
 impl Hub {
     pub fn open(db_path: PathBuf, heartbeat: Duration, poll: Duration) -> HubResult<Self> {
-        let _ = HubStore::open(&db_path)?;
-        Ok(Self { db_path, bus: EventBus::default(), heartbeat, poll, started: Instant::now() })
+        let writer = std::sync::Mutex::new(HubStore::open(&db_path)?);
+        Ok(Self { db_path, writer, bus: EventBus::default(), heartbeat, poll, started: Instant::now() })
     }
 
     /// 연결 하나는 스레드 하나가 쓰므로 요청마다 연다.
@@ -42,7 +43,7 @@ impl Hub {
 
     /// 쓰고 나서 구독자를 깨운다. 거절된 쓰기도 `claim.conflict` 같은 이벤트를 남길 수 있어 결과를 가리지 않는다.
     fn write<T>(&self, work: impl FnOnce(&mut HubStore) -> HubResult<T>) -> HubResult<T> {
-        let mut store = self.store()?;
+        let mut store = self.writer.lock().map_err(|_| HubError::invalid("hub writer unavailable"))?;
         let out = work(&mut store);
         if let Ok(seq) = store.latest_event_seq() {
             self.bus.notify(seq);
@@ -200,6 +201,25 @@ pub fn route(hub: &Hub, request: &Request, path: &[&str]) -> ApiResult<Response>
             Response::ok(hub.write(|store| store.resolve_conflict(conflict, how, &choice.note, &author))?)
         }
 
+        (Post, ["issues", "next"]) => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Next {
+                spec: Option<SpecId>,
+                #[serde(default)]
+                srpt: bool,
+                #[serde(default)]
+                claim: bool,
+                agent: Option<String>,
+            }
+            let next: Next = request.json()?;
+            let agent = if next.claim {
+                Some(next.agent.as_deref().ok_or_else(|| HubError::invalid("missing agent"))?)
+            } else {
+                None
+            };
+            Response::ok(hub.write(|s| super::scheduler::next(s, next.spec, next.srpt, agent))?)
+        }
         (Get, ["issues"]) => {
             let wanted = IssueFilter { status: filter(request, "status")?, spec_id: filter(request, "specId")? };
             Response::ok(hub.store()?.list_issue_summaries(wanted)?)
