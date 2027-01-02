@@ -7,7 +7,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
-import { CLOSE_GRACE_MS, dispose, findChrome, openBrowser, until } from "./support/chrome.mjs";
+import { CLOSE_GRACE_MS, dispose, findChrome, openBrowser, REMOVE_MS, SLOW_CLOSE_MS, TASKKILL_MS, until } from "./support/chrome.mjs";
 
 test("다른 프로세스가 프로필을 몇 초 더 쥐고 있어도 풀리는 대로 지운다", { skip: (process.platform !== "win32" && "폴더 잠금은 윈도우에만 있다") || (!findChrome() && "Chrome 이 없다"), timeout: 90_000 }, async (t) => {
   const temp = createTempDir("dotskills-hub-ui-locked-"), saved = process.env.DOTSKILLS_TEST_TMP;
@@ -35,8 +35,18 @@ test("홈이 빈 임시 폴더여도 Chrome 이 뜬다", { skip: !findChrome() &
   try { assert.equal(await page.evaluate(() => 1 + 1), 2); } finally { await page.close(); }
 });
 
-// 실제 Chrome 시험은 바쁜 PC 를 감안해 넉넉히 기다린다. 원래 상한(8초)은 여기서 가짜 시계로 지킨다.
-test("닫기: 기다리는 시간은 3초 안에 강제 종료로 넘어가고 모두 더해도 8초를 넘지 않는다", async () => {
+test("평소의 닫기는 실제 Chrome 에서 8초 안에 프로필까지 치운다", { skip: !findChrome() && "Chrome 이 없다", timeout: 90_000 }, async (t) => {
+  const temp = createTempDir("dotskills-hub-ui-quick-"), saved = process.env.DOTSKILLS_TEST_TMP;
+  t.after(() => { if (saved === undefined) delete process.env.DOTSKILLS_TEST_TMP; else process.env.DOTSKILLS_TEST_TMP = saved; removeTempDir(temp); });
+  process.env.DOTSKILLS_TEST_TMP = temp;
+  const page = await openBrowser("about:blank"), t0 = Date.now();
+  await page.close();
+  assert.ok(Date.now() - t0 <= 8000, `${Date.now() - t0}ms`);
+  assert.deepEqual(fs.readdirSync(temp), []);
+});
+
+// 느린 정리의 상한은 단계마다의 몫을 더한 SLOW_CLOSE_MS 다. 가짜 시계로 끝내기와 지우기에 든 시간까지 센다.
+test("닫기: 3초 안에 강제 종료로 넘어가고, 도우미·끝내기·지우기가 느려도 정해 둔 상한 안이다", async () => {
   const close = async (behavior) => {
     let now = 0;
     const child = Object.assign(new EventEmitter(), { pid: 1, exitCode: null, signalCode: null }), log = [];
@@ -55,4 +65,14 @@ test("닫기: 기다리는 시간은 3초 안에 강제 종료로 넘어가고 �
     assert.deepEqual(log, [["kill", 3000, [7]], ["remove", "profile"]], behavior);
     assert.ok(now <= 8000, `${behavior}: ${now}ms`);
   }
+  // 도우미 번호를 못 얻어 taskkill 을 끝까지 기다리고, 프로필도 끝까지 잠겨 있는 가장 느린 경우.
+  let now = 0;
+  await dispose({ child: Object.assign(new EventEmitter(), { pid: 1, exitCode: null, signalCode: null }), port: "1" }, "profile", CLOSE_GRACE_MS, {
+    wait: async (ms) => { now += ms; },
+    askHelpers: async () => [],
+    kill: async () => { now += TASKKILL_MS; },
+    remove: async () => { now += REMOVE_MS + 500; },
+  });
+  assert.equal(now, SLOW_CLOSE_MS);
+  assert.ok(SLOW_CLOSE_MS <= 33_500, `${SLOW_CLOSE_MS}ms`);
 });

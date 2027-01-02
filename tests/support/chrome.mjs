@@ -48,7 +48,7 @@ async function helperPids(port, ms) {
  */
 async function killTree(child, pids) {
   if (process.platform === "win32") {
-    if (!pids.length) await new Promise((done) => execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], { timeout: 15_000, windowsHide: true }, done));
+    if (!pids.length) await new Promise((done) => execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], { timeout: TASKKILL_MS, windowsHide: true }, done));
     for (const pid of pids) try { process.kill(pid); } catch { /* 이미 끝났다 */ }
   }
   child.kill("SIGKILL");
@@ -56,7 +56,7 @@ async function killTree(child, pids) {
 
 /** 끝난 프로세스의 파일 잠금은 조금 늦게 풀리고, 바쁜 PC 에서는 몇 초 걸린다. 지워지면 바로 돌아오고, 10초까지 다시 지운다. 그래도 남으면 removeTempDir 가 0.5초 더 해 본다. */
 async function removeProfile(profile) {
-  const end = Date.now() + 10_000;
+  const end = Date.now() + REMOVE_MS;
   for (let wait = 25; process.env.DOTSKILLS_KEEP_TMP !== "1"; wait = Math.min(wait * 2, 200)) {
     try { await fs.promises.rm(profile, { recursive: true, force: true }); break; } catch (error) {
       if (!["EBUSY", "EPERM", "ENOTEMPTY"].includes(error.code) || Date.now() + wait > end) break;
@@ -68,6 +68,10 @@ async function removeProfile(profile) {
 
 /** Browser.close 뒤 Chrome 이 스스로 끝나기를 기다리는 시간과, 강제로 끝낸 뒤 기다리는 시간. 더하면 8초다. */
 export const CLOSE_GRACE_MS = 3000, KILL_WAIT_MS = 5000;
+/** 느린 정리의 몫: taskkill 을 기다리는 시간, 프로필을 다시 지우는 시간. */
+export const TASKKILL_MS = 15_000, REMOVE_MS = 10_000;
+/** 가장 느린 닫기의 상한. 0.5초는 removeTempDir 가 더 해 보는 시간이다. 도우미 번호는 CLOSE_GRACE_MS 안에 묻는다. */
+export const SLOW_CLOSE_MS = CLOSE_GRACE_MS + TASKKILL_MS + KILL_WAIT_MS + REMOVE_MS + 500;
 
 /** 끝내 달라고 했는지와 상관없이 정해진 시간 안에 프로세스를 끝내고 프로필을 지운다. steps 는 시험이 가짜 시계를 넣을 때만 준다. */
 export async function dispose({ child, port, scratch }, profile, graceMs = 0, steps = {}) {

@@ -283,6 +283,16 @@ function writeStamp(home, sourceHash) {
   }
 }
 
+/** 백업에서 되살린 파일처럼 실행 권한이 빠졌으면 되돌린다. 바이트가 같다고 확인한 엔진만 넘긴다. 되돌리지 못하면 false 라 새로 놓는다. */
+function ensureExecutable(file) {
+  if (process.platform === "win32") return true;
+  try {
+    try { fs.accessSync(file, fs.constants.X_OK); }
+    catch { fs.chmodSync(file, fs.statSync(file).mode | 0o111); fs.accessSync(file, fs.constants.X_OK); }
+    return true;
+  } catch { return false; }
+}
+
 /** 놓여 있는 엔진이 이 소스로 만든 그대로인지. 기록·파일을 읽지 못하거나 실행되지 않으면 다시 만든다. */
 function isCurrentEngine({ root, home, env, sourceHash, verifyVersion }) {
   const [destination] = enginePaths(home);
@@ -291,6 +301,7 @@ function isCurrentEngine({ root, home, env, sourceHash, verifyVersion }) {
     if (stamp.sourceHash !== sourceHash || !fs.lstatSync(destination).isFile() || stamp.binaryHash !== hash(destination)) return false;
     // 같은 소스의 다른 체크아웃에서 설치했으면 repo-path 도 함께 바꿔야 하므로 처음부터 놓는다.
     if (fs.readFileSync(path.join(home, "state", "repo-path"), "utf8").trim() !== path.resolve(root)) return false;
+    if (!ensureExecutable(destination)) return false;
     verifyVersion(destination, root, env);
     return true;
   } catch { return false; }
@@ -317,7 +328,7 @@ export function installEngine({ root, home, env, dry, force = false, reuse = !en
     const [destination] = enginePaths(home), [tier] = enginePaths(path.join(os.homedir(), ".dotskills-tier"));
     console.log(`엔진 소스가 그대로라 다시 빌드하지 않습니다: ${destination} (새로 놓으려면 --force)`);
     // 이미 같은 훅 엔진을 다시 놓으면 직전 판(prev)을 잃는다.
-    if (fs.existsSync(tier) && fs.statSync(tier).isFile() && hash(tier) === hash(destination)) return true;
+    if (fs.existsSync(tier) && fs.statSync(tier).isFile() && hash(tier) === hash(destination) && ensureExecutable(tier)) return true;
     return installTierEngine(destination);
   }
   const publish = built => {

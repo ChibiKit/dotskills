@@ -131,6 +131,21 @@ test("릴리스: 고정한 SHA-256 과 같은 것만 받아 놓고, 다음 설�
   assert.equal(urls.length, 1);
 });
 
+test("바이트가 같아도 실행 권한이 빠진 엔진과 훅 엔진은 고쳐 놓는다", { skip: process.platform === "win32" && "윈도우에는 실행 권한이 없다" }, (t) => {
+  const { install, user, bin } = sandbox(t), tier = path.join(user, ".dotskills-tier", "bin", EXE), prev = path.join(path.dirname(tier), "dotskills.prev");
+  install({ tag: "a" });
+  fs.mkdirSync(path.dirname(tier), { recursive: true });
+  fs.copyFileSync(bin, tier);
+  for (const lost of [bin, tier]) {
+    for (const file of [bin, tier]) fs.chmodSync(file, file === lost ? 0o644 : 0o755);
+    // 기본 검사(verifyVersion)를 그대로 쓴다.
+    const again = install({ verifyVersion: undefined });
+    assert.deepEqual([again.ok, again.builds], [true, 0], again.out);
+    for (const file of [bin, tier]) assert.doesNotThrow(() => fs.accessSync(file, fs.constants.X_OK), `${lost} 의 권한이 빠진 뒤: ${file}`);
+  }
+  assert.ok(!fs.existsSync(prev), "같은 바이트로 직전 판을 덮지 않는다");
+});
+
 test("릴리스: 믿을 수 없거나 받지 못하면 까닭을 알리고 직접 빌드한다", (t) => {
   const box = sandbox(t), { install, engine } = box;
   const cases = [

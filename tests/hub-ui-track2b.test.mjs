@@ -11,7 +11,7 @@ import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
-import { findChrome, openBrowser, until } from "./support/chrome.mjs";
+import { findChrome, openBrowser, SLOW_CLOSE_MS, until } from "./support/chrome.mjs";
 import { createHub, NEXT, scenario } from "./support/hub-mock.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -96,8 +96,8 @@ test("T02: Browser.close 에 답이 없어도 정해진 시간 안에 프로세�
     WebSocket.prototype.send = function (data) { if (data.includes("Browser.close")) withheld.push(() => send.call(this, data)); else send.call(this, data); };
     const closed = page.close().then(() => "closed");
     // 답을 영영 주지 않으므로, 답을 기다리는 구현은 아무리 오래 두어도 끝나지 않는다.
-    // 45초는 정리 단계의 상한(3 + 15 + 5 + 10.5초)을 더한 것보다 길다. 기다리는 시간의 원래 상한(8초)은 chrome-support.test.mjs 가 가짜 시계로 지킨다.
-    const first = await Promise.race([closed, sleep(45_000, "still waiting", { ref: false })]);
+    // 상한은 정리 단계의 몫을 더한 SLOW_CLOSE_MS 다. 평소의 닫기(8초)와 느린 정리는 chrome-support.test.mjs 가 지킨다.
+    const first = await Promise.race([closed, sleep(SLOW_CLOSE_MS, "still waiting", { ref: false })]);
     if (first !== "closed") { withheld.forEach((release) => release()); await closed; }
     assert.deepEqual([first, withheld.length, fs.readdirSync(temp)], ["closed", 1, []]);
     assert.throws(() => process.kill(page.pid, 0), { code: "ESRCH" }, "Chrome 이 끝났다");

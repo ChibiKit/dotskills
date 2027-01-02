@@ -270,6 +270,15 @@ test("세션 정리: 요청의 상한 안에서 끝내고, 못 지운 것은 결
   assert.ok(!("cleanupWarning" in (await ladder({ clis: ["grok"] }).jev(noul)).json));
 });
 
+test("세션 정리: 짧은 상한 3초에서 실제 정리가 멈춰도 끊고 돌아온다", async t => {
+  const f = hanging(t, { clis: ["grok"], cleanup: { ms: 120_000 } });
+  for (const key of Object.keys(f.env).filter(k => k.startsWith("FAKE_CLI_"))) { process.env[key] = f.env[key]; t.after(() => { delete process.env[key]; }); }
+  // jev 를 띄우는 시간을 빼고 잰다. 바쁜 PC 에서 답이 늦어 끊겨도 정리 몫은 남아, 멈춘 정리를 실제로 띄우고 끊는다.
+  const t0 = Date.now(), r = await callCli({ name: "grok", model: "m", launch: { file: process.execPath, args: [FAKE] } }, { prompt: "질문", timeoutMs: 3000 }), ms = Date.now() - t0;
+  assert.ok(ms < 3000 + 1000, `${ms}ms`);
+  assert.match(r.cleanupWarning, /grok 세션 정리 실패.*시간 초과/);
+});
+
 test("답 형식이 틀리고 세션 정리도 실패하면 두 이유를 모두 남긴다", async () => {
   const opts = { clis: ["gemini"], cleanup: { code: 7 }, answer: { q0: { choice: "standard", confidence: 0.9 } } };
   for (const extra of [{}, { JEV_BACKEND: "cli" }]) {
