@@ -238,10 +238,11 @@ live("기획서: 비슷한 기획서 비교, 규칙 충돌로 막힌 승인, 해
 }, { allow: [/409.*CONF-2\/resolve/] });
 
 live("보드: 명령줄이 쓴 것이 바로 보이고, 브리프가 명령줄과 같다", async ({ root, hub, block, page, call, clean }) => {
+  const head = spawnSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
   offlineSpec({ hub, block });
   const issue = (title, goal, owns, agent, ...more) => hub("issue", "create", "--spec", "SPEC-1", "--title", title, "--goal", goal, "--owns", owns, "--assignee", agent, ...more).id;
   const move = (id, ...path) => { for (const to of path) hub("issue", "move", id, "--to", to); };
-  const stamp = (id, stage) => hub("stamp", "--issue", id, "--stage", stage, "--sha", "4f1c2ab", "--test-cmd", "cargo test sync", "--test-summary", "42 passed", "--reviewer", "reviewer-x", "--author", "author-y");
+  const stamp = (id, stage) => hub("stamp", "--issue", id, "--stage", stage, "--sha", head, "--test-cmd", "cargo test sync", "--test-summary", "42 passed", "--reviewer", "reviewer-x", "--author", "author-y");
   // 승인한 기획서에서 이슈를 만든 뒤, 다른 기획서가 그 규칙을 대체한 상태
   hub("spec", "approve", "SPEC-1");
   assert.equal((await call("POST", "/api/specs/SPEC-1/generate-issues", {})).data.created.length, 3);

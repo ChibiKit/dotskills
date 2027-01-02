@@ -1,4 +1,6 @@
 //! 행 읽기와 한 트랜잭션 안에서 여러 저장 연산이 함께 쓰는 조각. 이벤트 기록과 번호 발급도 여기 있다.
+use super::brief;
+use super::commit::CommitSource;
 use super::store::{ImportIssue, IssueFilter, IssuePatch, IssueSummary, NewEvent, NewIssue, NewNode, NewSpec, NodePatch};
 use super::dag::Dag;
 use super::types::*;
@@ -49,7 +51,13 @@ pub(super) fn issue_by_ref(conn: &Connection, external_ref: &str) -> HubResult<O
 }
 
 pub(super) fn issues(conn: &Connection, filter: IssueFilter) -> HubResult<Vec<Issue>> {
-    let sql = "SELECT * FROM issues WHERE (?1 IS NULL OR status=?1) AND (?2 IS NULL OR spec_id=?2) ORDER BY rowid";
+    // `?1 IS NULL OR status=?1` 한 문장으로 적으면 색인을 쓰지 못한다.
+    let sql = match (filter.status, filter.spec_id) {
+        (None, None) => "SELECT * FROM issues WHERE ?1 IS NULL AND ?2 IS NULL ORDER BY rowid",
+        (Some(_), None) => "SELECT * FROM issues WHERE status=?1 AND ?2 IS NULL ORDER BY rowid",
+        (None, Some(_)) => "SELECT * FROM issues WHERE ?1 IS NULL AND spec_id=?2 ORDER BY rowid",
+        (Some(_), Some(_)) => "SELECT * FROM issues WHERE status=?1 AND spec_id=?2 ORDER BY rowid",
+    };
     all(conn, sql, params![filter.status, filter.spec_id], issue_row)
 }
 
@@ -298,6 +306,7 @@ pub(super) fn insert_issue(tx: &Connection, new: &NewIssue) -> HubResult<Issue> 
 pub(super) fn edit_issue(tx: &Connection, mut issue: Issue, patch: &IssuePatch, agent: &str) -> HubResult<Issue> {
     ensure_open(&issue)?;
     let (id, patch) = (issue.id, patch.clone());
+    let before = brief::scope_hash(tx, &issue)?;
     set(&mut issue.title, patch.title);
     set(&mut issue.goal, patch.goal);
     set(&mut issue.priority, patch.priority);
@@ -328,13 +337,14 @@ pub(super) fn edit_issue(tx: &Connection, mut issue: Issue, patch: &IssuePatch, 
             text(&issue.needs), text(&issue.fails), issue.verify_cmd, issue.updated_at, issue.spec_id, issue.parent_id
         ],
     )?;
-    log(tx, Some(id), issue.spec_id, agent, "issue.updated", &issue.title, json!({}))?;
+    let payload = json!({ "scopeChanged": brief::scope_hash(tx, &issue)? != before });
+    log(tx, Some(id), issue.spec_id, agent, "issue.updated", &issue.title, payload)?;
     Ok(issue)
 }
 
 /// 상태를 바꾸는 유일한 길. 허용된 이동이고 필요한 증거가 있어야 한다. 끝나거나 취소되면 잡고 있던 경로를 놓는다.
-pub(super) fn move_issue(tx: &Connection, mut issue: Issue, to: IssueStatus, agent: &str) -> HubResult<Issue> {
-    let step = issue.status.transition(to)?.authorize(issue.id, &stamps(tx, issue.id)?)?;
+pub(super) fn move_issue(tx: &Connection, mut issue: Issue, to: IssueStatus, agent: &str, commits: &CommitSource) -> HubResult<Issue> {
+    let step = issue.status.transition(to)?.authorize(issue.id, || Evidence::of(tx, &issue, commits))?;
     issue.status = step.to();
     issue.updated_at = timestamp(None)?;
     tx.execute("UPDATE issues SET status=?2,updated_at=?3 WHERE id=?1", params![issue.id, issue.status, issue.updated_at])?;
@@ -499,7 +509,7 @@ row!(issue_row -> Issue {
 });
 row!(claim_row -> Claim { id, issue_id, agent, pattern, mode, active, claimed_at, released_at });
 row!(stamp_row -> Stamp {
-    id, issue_id, stage, commit_sha, test_cmd, test_summary, reviewer_model, author_model, artifact_sha256, verdict, notes, created_at
+    id, issue_id, stage, commit_sha, test_cmd, test_summary, reviewer_model, author_model, artifact_sha256, verdict, notes, created_at, brief_scope_hash
 });
 row!(stored_event -> Event { seq, issue_id, spec_id, agent, kind, summary, created_at; payload = "payload_json" });
 

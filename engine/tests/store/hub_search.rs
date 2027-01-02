@@ -229,7 +229,7 @@ fn v1_file_is_upgraded_without_losing_a_row() {
     let clash = propose(&mut store, "Sign-in latency", "Cut waiting time", wish);
     let _ = store.resolve_conflict(clash.conflicts[0].id, Resolution::Supersede, "encrypted now", "lead").unwrap();
     let issue = store.create_issue(&NewIssue { title: "결제인증모듈".into(), goal: "goal".into(), ..NewIssue::default() }).unwrap().id;
-    let stamp = json!({ "stage": "R1Pass", "commitSha": "abc", "testCmd": "t", "testSummary": "ok", "reviewerModel": "b", "authorModel": "a", "verdict": "pass" });
+    let stamp = json!({ "stage": "R1Pass", "commitSha": "abc1234", "testCmd": "t", "testSummary": "ok", "reviewerModel": "b", "authorModel": "a", "verdict": "pass" });
     store.add_stamp(issue, &serde_json::from_value(stamp).unwrap()).unwrap();
     let path = store.path().to_owned();
     drop(store);
@@ -321,4 +321,21 @@ fn query_syntax_and_long_text_are_only_text() {
     // 세 글자 조각이 수천 개인 질의도 FTS5 한도에 걸리지 않는다.
     let long: String = (0..4000u32).filter_map(|n| char::from_u32(0x4e00 + n * 5)).collect();
     store.similar_specs("인증기능", &long).unwrap();
+}
+
+/// 한쪽은 글자와 부호를 나누어 적었다. 같은 글자이므로 같은 명세로 본다.
+#[test]
+fn decomposed_letters_of_any_script_still_match() {
+    for (whole, apart) in [
+        ("Åsa", "A\u{30a}sa"),
+        ("Dvořák", "Dvor\u{30c}a\u{301}k"),
+        ("Việt", "Vie\u{302}\u{323}t"),
+        ("Αθήνα", "Αθη\u{301}να"),
+        ("Йод", "И\u{306}од"),
+        ("결제", "\u{1100}\u{1167}\u{11af}\u{110c}\u{1166}"),
+        ("ガイド", "カ\u{3099}イト\u{3099}"),
+    ] {
+        finds((whole, "Orchard"), (apart, "Skyline"));
+        finds((apart, "Orchard"), (whole, "Skyline"));
+    }
 }

@@ -178,6 +178,23 @@ pub(super) fn current_hash(conn: &Connection, issue: &Issue) -> HubResult<String
     Ok(hash(&snapshot(conn, issue)?))
 }
 
+/// 검수한 내용의 해시. 브리프에서 진행 상황(상태·담당·우선순위·잡은 경로·체크 표시·명세의 판 번호)과 이름표를 뺐다.
+/// 상태를 옮기기만 해도 바뀌는 브리프 해시로는 검수 뒤에 내용이 바뀌었는지 알 수 없다.
+/// 뺄 것만 적으므로 새 필드는 저절로 내용에 든다.
+pub(super) fn scope_hash(conn: &Connection, issue: &Issue) -> HubResult<String> {
+    let mut scope = snapshot(conn, issue)?;
+    scope.remove("active_owns");
+    let mut strip = |section: &str, progress: &[&str]| match scope.get_mut(section) {
+        Some(Value::Object(fields)) => fields.retain(|key, _| !progress.contains(&key.as_str())),
+        Some(Value::Array(items)) => items.iter_mut().filter_map(Value::as_object_mut).for_each(|item| item.retain(|key, _| !progress.contains(&key.as_str()))),
+        _ => {}
+    };
+    strip("issue", &["status", "assignee", "priority", "parentId", "externalRef"]);
+    strip("spec", &["status", "version"]);
+    strip("nodes", &["checked"]);
+    Ok(hash(&scope))
+}
+
 /// `expected` 가 지금의 브리프와 다르면 `STALE_BRIEF`. 쓰기와 같은 트랜잭션에서 부른다.
 pub(super) fn guard(conn: &Connection, id: IssueId, expected: Option<&str>) -> HubResult<()> {
     let Some(expected) = expected else { return Ok(()) };

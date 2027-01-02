@@ -48,8 +48,8 @@ impl Reply {
 }
 
 pub(super) struct Server {
+    pub(super) handle: Option<ServerHandle>, // 연결을 쥐고 있으므로 폴더보다 먼저 멈춘다.
     pub(super) dir: tempfile::TempDir,
-    pub(super) handle: Option<ServerHandle>,
     pub(super) port: u16,
     pub(super) token: String,
 }
@@ -460,16 +460,16 @@ fn issue_status_needs_legal_moves_and_proof() {
     to("InProgress").data();
     to("R1Review").data();
     to("R2Pass").fails(422, "proof_required");
-    stamp("R2Pass", "abc123", "model-a", "model-a", "pass");
+    stamp("R2Pass", "abc1234", "model-a", "model-a", "pass");
     to("R2Pass").fails(422, "proof_required");
     stamp("R2Pass", " ", "model-b", "model-a", "pass");
-    stamp("R2Pass", "abc123", "", "model-a", "pass");
-    stamp("R2Pass", "abc123", "model-b", "model-a", "fail");
-    stamp("R1Pass", "abc123", "model-b", "model-a", "pass");
+    stamp("R2Pass", "abc1234", "", "model-a", "pass");
+    stamp("R2Pass", "abc1234", "model-b", "model-a", "fail");
+    stamp("R1Pass", "abc1234", "model-b", "model-a", "pass");
     to("R2Pass").fails(422, "proof_required");
     assert_eq!(server.get(&path).data()["issue"]["status"], "R1Review", "막힌 전이는 상태를 바꾸지 않는다");
     to("R1Fix").data();
-    stamp("R2Pass", "abc123", "model-b", "model-a", "pass");
+    stamp("R2Pass", "abc1234", "model-b", "model-a", "pass");
     assert_eq!(to("R2Pass").data()["status"], "R2Pass");
     to("Canceled").fails(409, "invalid_transition");
     to("Done").data();
@@ -485,7 +485,7 @@ fn issue_status_needs_legal_moves_and_proof() {
     server.db().execute("UPDATE issues SET status = 'R2Pass' WHERE id = ?1", [&imported]).unwrap();
     let path = format!("/api/issues/{imported}");
     server.patch(&path, json!({ "status": "Done" })).fails(422, "proof_required");
-    server.post(&format!("{path}/stamps"), json!({ "stage": "DoneProof", "commitSha": "abc", "testCmd": "t", "testSummary": "", "reviewerModel": "", "verdict": "pass" })).data();
+    server.post(&format!("{path}/stamps"), json!({ "stage": "DoneProof", "commitSha": "abc1234", "testCmd": "t", "testSummary": "", "reviewerModel": "", "verdict": "pass" })).data();
     server.patch(&path, json!({ "status": "Done" })).data();
     assert_eq!(server.get("/api/issues?status=Done&specId=").data().as_array().unwrap().len(), 2);
     assert_eq!(server.get("/api/issues?status=Todo").data(), json!([]));
@@ -653,7 +653,7 @@ fn agents_see_only_approved_nodes_and_stale_briefs_are_refused() {
     let second = brief();
     assert!(second["compact"].as_str().unwrap().contains("second wording"));
 
-    let stamp = |hash: &Value| server.post(&format!("{path}/stamps"), json!({ "stage": "R1Pass", "commitSha": "abc", "testCmd": "t", "testSummary": "ok", "reviewerModel": "", "verdict": "pass", "briefHash": hash }));
+    let stamp = |hash: &Value| server.post(&format!("{path}/stamps"), json!({ "stage": "R1Pass", "commitSha": "abc1234", "testCmd": "t", "testSummary": "ok", "reviewerModel": "", "verdict": "pass", "briefHash": hash }));
     let error = stamp(&first["briefHash"]).fails(409, "STALE_BRIEF");
     assert_eq!(error["brief_hash"], second["briefHash"]);
     server.patch(&path, json!({ "status": "InProgress", "briefHash": first["briefHash"] })).fails(409, "STALE_BRIEF");

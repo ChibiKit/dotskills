@@ -65,7 +65,7 @@ fn proof_and_budget() {
     let hash = b["brief_hash"].as_str().unwrap();
     assert!(compact.contains(hash));
     assert_ne!(old["brief_hash"], hash);
-    let stamp="stamp --issue HUB-1 --stage R2Pass --sha abc --test-cmd check --test-summary pass --reviewer other --author agent --brief-hash";
+    let stamp="stamp --issue HUB-1 --stage R2Pass --sha abc1234 --test-cmd check --test-summary pass --reviewer other --author agent --brief-hash";
     assert_eq!(
         h.err(
             &format!("{stamp} {}", old["brief_hash"].as_str().unwrap()),
@@ -126,7 +126,7 @@ fn claims_dag_and_authority() {
     h.ok("issue move HUB-2 --to InProgress");
     assert_eq!(h.ok("brief")["issue"]["id"], "HUB-2");
     h.ok("issue move HUB-2 --to R1Review");
-    h.ok("stamp --issue HUB-2 --stage R2Pass --sha abc --test-cmd test --test-summary success --reviewer same --author same");
+    h.ok("stamp --issue HUB-2 --stage R2Pass --sha abc1234 --test-cmd test --test-summary success --reviewer same --author same");
     h.err("issue move HUB-2 --to R2Pass", "proof_required");
 }
 #[test]
@@ -339,7 +339,7 @@ fn forced_import_and_done_proof() {
         .execute("UPDATE issues SET status='R2Pass'", [])
         .unwrap();
     h.err("issue move HUB-1 --to Done", "proof_required");
-    h.ok("stamp --issue HUB-1 --stage DoneProof --sha abc --test-cmd check --test-summary ok --reviewer other");
+    h.ok("stamp --issue HUB-1 --stage DoneProof --sha abc1234 --test-cmd check --test-summary ok --reviewer other");
     h.ok("issue move HUB-1 --to Done");
 }
 #[test]
@@ -356,7 +356,7 @@ fn finished_issue_takes_no_new_constraint_and_stamps_need_a_real_digest() {
     let h = Hub::init();
     h.ok("issue create --title A --goal B");
     h.ok("issue add-constraint HUB-1 --title T --body B");
-    let stamp = "stamp --issue HUB-1 --stage DoneProof --sha abc --test-cmd check --test-summary ok --reviewer other";
+    let stamp = "stamp --issue HUB-1 --stage DoneProof --sha abc1234 --test-cmd check --test-summary ok --reviewer other";
     h.err(&format!("{stamp} --artifact-sha256 abc"), "invalid_input");
     h.ok(stamp);
     h.db().execute("UPDATE issues SET status='R2Pass'", []).unwrap();

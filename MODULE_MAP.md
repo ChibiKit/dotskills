@@ -40,19 +40,21 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 환경변수 값 출력 차단: `env_dump.rs` 와 `plugins/decision-memory/lib/env-dump.mjs` 가 같은 규칙이다. 기록과 상관없이 언제나 막고 작업자도 막는다. 명령 목록은 `tests/env-dump-guard.test.mjs` 하나이며 두 쪽의 시험이 함께 읽는다.
 
 ### `engine/src/hub`
-- 파일: `api.rs`, `artifacts.rs`, `base.rs`, `brief.rs`, `budget.rs`, `checkpoint.rs`, `clash.rs`, `cli.rs`, `dag.rs`, `error.rs`, `glob.rs`, `guardrails.rs`, `import_linear.rs`, `intel.rs`, `lexicon.rs`, `mod.rs`, `nfc.rs`, `replay.rs`, `reply.rs`, `request.rs`, `routes.rs`, `schema.rs`, `server.rs`, `settings.rs`, `sql.rs`, `sse.rs`, `store.rs`, `types.rs`
+- 파일: `api.rs`, `artifacts.rs`, `base.rs`, `brief.rs`, `budget.rs`, `checkpoint.rs`, `clash.rs`, `cli.rs`, `commit.rs`, `dag.rs`, `error.rs`, `glob.rs`, `guardrails.rs`, `import_linear.rs`, `intel.rs`, `lexicon.rs`, `mod.rs`, `nfc.rs`, `nfc_tables.rs`, `pool.rs`, `proof.rs`, `replay.rs`, `reply.rs`, `request.rs`, `routes.rs`, `schema.rs`, `server.rs`, `settings.rs`, `spec_cli.rs`, `sql.rs`, `sse.rs`, `store.rs`, `store_tx.rs`, `types.rs`
 - 역할: `dotskills hub`. 명세·이슈·소유권·검수 증거를 `.dotskills/hub.sqlite` 한 파일에 둔다.
 - 공개: `HubStore`(`store.rs`, 명세 판정은 `intel.rs`, 충돌을 설명하는 글은 `clash.rs`, 여덟 언어의 금지·허용 어휘는 `lexicon.rs`, 지시 요약은 `brief.rs`, 압축 직전 상태는 `checkpoint.rs`, 첨부 파일은 `artifacts.rs`, 옮겨 오기는 `import_linear.rs`), `cli::run_cli_with_serve`(서버는 콜백으로 받는다), `server::start`·`serve`(127.0.0.1 에서만 연다).
 - 의존: `cli` 와 `server` → `api`·`sse` 가 같은 `store`·`intel`·`brief`·`checkpoint`·`artifacts` 를 부른다 → `sql` → `dag`·`types`·`error`. 표는 `schema.rs` 에만 있다.
-- 낱말 견주기: 비슷한 명세 찾기는 조사를 넉넉히 떼고, 승인을 막는 규칙 충돌은 뜻이 분명한 조사만 떼어 통째로 견준다(`lexicon.rs` 의 `related` 와 `same_rule_word`). 둘을 합치지 않는다. 글은 `nfc.rs` 로 완성형(NFC)으로 바꾼 뒤 낱말로 나누고, 저장한 글은 적은 그대로 둔다.
+- 낱말 견주기: 비슷한 명세 찾기는 조사를 넉넉히 떼고, 승인을 막는 규칙 충돌은 뜻이 분명한 조사만 떼어 통째로 견준다(`lexicon.rs` 의 `related` 와 `same_rule_word`). 둘을 합치지 않는다. 글은 `nfc.rs` 로 유니코드 전체에서 완성형(NFC)으로 바꾼 뒤(표는 `nfc_tables.rs`) 낱말로 나누고, 저장한 글은 적은 그대로 둔다.
+- 검수 증거: `R2Pass` 와 `Done` 으로 옮길 수 있는지는 `proof.rs` 가 정한다. 가장 새 증거 뒤에 풀리지 않은 실패나 다른 커밋의 스탬프가 없고, 검수한 내용의 해시(`brief.rs` 의 `scope_hash`, 상태·담당·소유 같은 진행 상황은 뺀다)가 지금과 같아야 한다. 실패한 2차 검수는 새 `R2Pass` 로만 풀린다. 커밋은 `commit.rs` 가 확인한다. 16진수 7~64자리여야 하고 0 만 이어지면 안 된다. 허브의 작업 폴더나 데이터베이스가 Git 저장소 안에 있으면 그 저장소의 커밋만 받아 온전한 SHA 로 기록하고, 증거가 필요한 이동마다 다시 찾는다. Git 으로 확인하지 못하면 받지 않는다. 저장소 밖에서는 줄여 적은 값이 그 이슈에 적힌 서로 다른 커밋에 맞으면 새 증거를 받는다. 해시가 없는 옛 스탬프는 기록한 뒤로 이슈와 명세를 고친 이벤트가 없을 때만 받는다. 이슈 편집은 `issue.updated` 의 `scopeChanged` 가 거짓이면 세지 않는다. 그 칸이 없는 v2.0.2 까지의 편집과 이어진 명세의 편집은 담당자나 체크 표시만 바꿨어도 다시 검수해야 한다.
+- 트랜잭션: `store_tx.rs` 에만 둔다. 실패하면 언제나 되돌리고, `together` 안의 실패는 묶음 전체를 되돌린다.
 - 비슷한 명세: `intel.rs` 의 `similar` 는 보관하지 않은 명세를 모두 견준다. 색인은 순위에만 쓴다.
-- 검색: 낱말 색인 `hub_fts` 와 세 글자 색인 `hub_fts_trigram` 을 트리거가 함께 채운다. 표를 바꾸면 `SCHEMA_VERSION` 을 올리고 `schema.rs` 의 `upgrade` 한 트랜잭션에서 옮긴다. 모르는 버전은 열지 않는다.
+- 검색: 낱말 색인 `hub_fts` 와 세 글자 색인 `hub_fts_trigram` 을 트리거가 함께 채운다. 표를 바꾸면 `SCHEMA_VERSION` 을 올리고 `schema.rs` 의 `upgrade` 한 트랜잭션에서 옮긴다. 모르는 버전은 열지 않는다. 더하기만 하는 것(`idempotency` 표, 색인, `superseded_by`·`brief_scope_hash` 열)은 버전을 올리지 않고 열 때 확인한다.
 - 설정: 한도·비율·기본 포트는 `settings.rs` 에만 적는다(환경변수 → `hub.config.json` → 기본값). 브리프 예산은 `budget.rs` 가 정한다. 주소·CSP·요청 크기는 보안 값이라 설정으로 열지 않는다.
 - 훅 예외: `guardrails.rs` 가 `<DOTSKILLS_HOME>/py-allow.json` 을 읽고 쓴다. 그 파일이 단일 원천이라 표에 두지 않고, 모르는 칸은 남긴다. 저장은 `py-allow.json.lock` 으로 한 번에 하나만 하고, 보낸 `baseVersion` 이 파일과 다르면 409 `settings_changed` 로 거절한다. 읽는 규칙과 `mode` 의 이름은 `plugins/verify-harness/scripts/py-guard.mjs` 와 같아야 한다.
-- 요청 검사: Host·토큰·Origin·크기는 `server.rs` 가 본문을 읽기 전에 본다. 머리를 값으로 읽는 일은 `request.rs`, 응답과 멈춘 상대 끊기는 `reply.rs`, 같은 `Idempotency-Key` 의 재전송은 `replay.rs` 가 맡는다. 답은 그 쓰기와 같은 트랜잭션으로 `idempotency` 표에 7일 동안 남긴다. 이 표는 열 때마다 없으면 만들므로 `SCHEMA_VERSION` 을 올리지 않는다. `api.rs` 는 길 안내만 한다.
+- 요청 검사: Host·토큰·Origin·크기는 `server.rs` 가 본문을 읽기 전에 본다. 머리를 값으로 읽는 일은 `request.rs`, 응답과 멈춘 상대 끊기는 `reply.rs`, 같은 `Idempotency-Key` 의 재전송은 `replay.rs` 가 맡는다. 답은 그 쓰기와 같은 트랜잭션으로 `idempotency` 표에 7일 동안 남기고, 찾기 전에 기한이 지난 것부터 지운다. 서버는 켤 때 한 번만 표를 준비하고, 요청은 `pool.rs` 에서 쉬는 연결을 빌린다. `api.rs` 는 길 안내만 한다.
 - 경로: 받는 경로와 메서드는 `routes.rs` 의 표 하나에만 적는다. 404·405·`Allow` 가 모두 여기서 나온다. 경로를 더하면 표와 `api.rs` 의 `route` 를 함께 고친다.
 - 산출물: `hub.sqlite` 는 `hub-artifacts/`, 이름이 다른 데이터베이스는 그 아래 `db-<해시>/` 에 둔다. 기록에 없는 파일은 덮지 않는다(`artifacts.rs`).
-- 화면과의 약속: 이벤트는 이름 없는 프레임 다음에 이름 있는 프레임으로 보내고, `EventSource` 가 따로 쓰는 `error`·`open`·`message` 는 이름 없이 한 번만 보낸다(`sse.rs`). `baseVersion` 을 보낸 노드 편집은 승인 전에도 명세의 판을 올린다. 판을 밝히지 않은 초안 편집은 판을 올리지 않으므로, `baseNodes`(블록 ID 마다 읽은 `updatedAt`)나 그 판의 개정과 견주어 알아낸다(`base.rs`). 블록의 `updatedAt` 은 고칠 때마다 반드시 커진다. `baseVersion`·`baseNodes`·`briefHash`·`Idempotency-Key` 는 선택이고, 확장자와 검수 판정 규칙은 `types.rs` 와 `ui/artifacts.js`·`ui/messages.js` 가 같아야 한다.
+- 화면과의 약속: 이벤트는 이름 없는 프레임 다음에 이름 있는 프레임으로 보내고, `EventSource` 가 따로 쓰는 `error`·`open`·`message` 는 이름 없이 한 번만 보낸다(`sse.rs`). 위치(`sinceSeq`·`Last-Event-ID`)를 밝히지 않은 구독은 최근 256건부터 받는다. `baseVersion` 을 보낸 노드 편집은 승인 전에도 명세의 판을 올린다. 판을 밝히지 않은 초안 편집은 판을 올리지 않으므로, `baseNodes`(블록 ID 마다 읽은 `updatedAt`)나 그 판의 개정과 견주어 알아낸다(`base.rs`). 명령줄의 `spec revise`·`approve`·`add-node` 는 같은 것을 `--base-version`·`--base-nodes` 로 받는다(`spec_cli.rs`). 무엇을 견줄지는 두 길 모두 `base.rs` 의 `Target` 이 정한다. 명세에 쓸 때는 밝힌 블록을 모두 견주고, 블록 하나에 쓸 때는 그 블록만 견준다. 블록의 `updatedAt` 은 고칠 때마다 반드시 커진다. `baseVersion`·`baseNodes`·`briefHash`·`Idempotency-Key` 는 선택이고, 확장자와 검수 판정 규칙은 `types.rs` 와 `ui/artifacts.js`·`ui/messages.js` 가 같아야 한다.
 - 소유권 경로: 두 글롭이 겹치는지는 `glob.rs` 가 정한다. 중괄호와 문자 묶음은 정확히 견주고, 도구마다 달리 읽는 모양은 겹친다고 본다. 점이 든 이름은 저장소에 그 디렉터리가 있으면 디렉터리다.
 - 읽기: 여러 번 나눠 읽는 공개 함수는 `HubStore::read` 로 감싸고, 그 안에서는 `&Connection` 을 받는 `sql.rs` 의 조각을 부른다.
 - 옮겨 오기: 이슈는 저장하기 전에 `Entry` 로 읽는다. 생략·`null`·값은 `Given` 으로 가르고, 외부 ID 는 `reference` 하나로만 읽는다.
@@ -146,7 +148,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - `scratch.rs`: 시험이 만든 임시 폴더를 그 시험의 스레드가 끝날 때 지운다. `sandbox()` 는 모두 `remove_later` 에 맡긴다. 남겨서 보려면 `DOTSKILLS_KEEP_TEST_TMP=1`.
 
 ### `engine/tests/store`
-- 파일: `context_store_size.rs`, `db_claim.rs`, `db_claim2.rs`, `db_claim3.rs`, `db_claim4.rs`, `db_claim5.rs`, `hub_core.rs`, `hub_intel.rs`, `hub_reads.rs`, `hub_rules.rs`, `hub_search.rs`, `main.rs`, `map_query.rs`, `runtime_db.rs`
+- 파일: `context_store_size.rs`, `db_claim.rs`, `db_claim2.rs`, `db_claim3.rs`, `db_claim4.rs`, `db_claim5.rs`, `hub_core.rs`, `hub_intel.rs`, `hub_proof.rs`, `hub_reads.rs`, `hub_rules.rs`, `hub_search.rs`, `main.rs`, `map_query.rs`, `runtime_db.rs`
 - 크레이트 하나. 문맥·지도·실행 상태·스킬 DB.
 
 ### `engine/tests/store/context_mode`
@@ -163,7 +165,7 @@ The installer calls `scripts/lib/engine.mjs` after plugin selection. Only native
 - 파일: `mod.rs`
 
 ### `engine/tests/workflow`
-- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `hub_artifacts.rs`, `hub_brief.rs`, `hub_cli.rs`, `hub_contract.rs`, `hub_feed.rs`, `hub_guardrails.rs`, `hub_http.rs`, `hub_import.rs`, `hub_server.rs`, `hub_writes.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
+- 파일: `hook_cli.rs`, `hook_differential.rs`, `hook_golden.rs`, `hub_artifacts.rs`, `hub_base_cli.rs`, `hub_brief.rs`, `hub_cli.rs`, `hub_commit.rs`, `hub_contract.rs`, `hub_feed.rs`, `hub_guardrails.rs`, `hub_http.rs`, `hub_import.rs`, `hub_lifecycle.rs`, `hub_server.rs`, `hub_writes.rs`, `kind.rs`, `kind_id_suffix.rs`, `main.rs`, `project_init_rollback.rs`, `scripts_cli.rs`
 - 크레이트 하나. 훅·점검표·프로젝트 시작.
 
 ### `engine/tests/workflow/gitrepo`
