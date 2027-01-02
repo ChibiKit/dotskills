@@ -431,8 +431,8 @@ export default {
   "error.db_error": "Hub 数据库报告错误",
 
   "errorDetail.invalid_transition": "不能从“{from}”移动到“{to}”",
-  "errorDetail.needs_r2_pass": "{issueId} 需要结论为通过的 R2Pass 审查记录，其中包含提交 SHA 和测试命令，且审查模型不同于编写模型",
-  "errorDetail.needs_done_proof": "{issueId} 需要有效的 R2Pass 审查记录，或结论为通过且包含提交 SHA 和测试命令的 DoneProof 记录",
+  "errorDetail.needs_r2_pass": "{issueId} 需要结论为通过的 R2Pass 审查记录，其中包含提交 SHA 和测试命令，且审查模型不同于编写模型。该记录必须针对当前的任务内容和提交，且其后没有未通过的记录",
+  "errorDetail.needs_done_proof": "{issueId} 需要有效的 R2Pass 审查记录，或结论为通过且包含提交 SHA 和测试命令的 DoneProof 记录。该记录必须针对当前的任务内容和提交；审查未通过后，需要新的 R2Pass 审查记录",
   "errorDetail.immutable_node": "{nodeId} 不能编辑或删除",
   "errorDetail.open_rule_conflict": "批准 {specId} 之前需要解决的冲突：{conflictIds}",
   "errorDetail.still_contradicts": "改写后的内容仍与 {nodeId} 相矛盾。{conflictId} 仍未解决，未保存任何内容",

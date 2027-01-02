@@ -431,8 +431,8 @@ export default {
   "error.db_error": "Hub 資料庫回報錯誤",
 
   "errorDetail.invalid_transition": "無法從「{from}」移至「{to}」",
-  "errorDetail.needs_r2_pass": "{issueId} 需要結論為通過的 R2Pass 審查紀錄，其中包含提交 SHA 和測試指令，且審查模型不同於撰寫模型",
-  "errorDetail.needs_done_proof": "{issueId} 需要有效的 R2Pass 審查紀錄，或結論為通過且包含提交 SHA 和測試指令的 DoneProof 紀錄",
+  "errorDetail.needs_r2_pass": "{issueId} 需要結論為通過的 R2Pass 審查紀錄，其中包含提交 SHA 和測試指令，且審查模型不同於撰寫模型。該紀錄必須針對目前的任務內容和提交，且其後沒有未通過的紀錄",
+  "errorDetail.needs_done_proof": "{issueId} 需要有效的 R2Pass 審查紀錄，或結論為通過且包含提交 SHA 和測試指令的 DoneProof 紀錄。該紀錄必須針對目前的任務內容和提交；審查未通過後，需要新的 R2Pass 審查紀錄",
   "errorDetail.immutable_node": "{nodeId} 無法編輯或刪除",
   "errorDetail.open_rule_conflict": "核准 {specId} 之前需要解決的衝突：{conflictIds}",
   "errorDetail.still_contradicts": "改寫後的內容仍與 {nodeId} 相牴觸。{conflictId} 仍未解決，未儲存任何內容",

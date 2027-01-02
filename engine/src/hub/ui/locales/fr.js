@@ -431,8 +431,8 @@ export default {
   "error.db_error": "La base de données du hub a signalé une erreur",
 
   "errorDetail.invalid_transition": "Un ticket ne peut pas passer de « {from} » à « {to} »",
-  "errorDetail.needs_r2_pass": "{issueId} nécessite une revue R2Pass réussie, avec un SHA de commit, une commande de test et un modèle relecteur différent du modèle auteur",
-  "errorDetail.needs_done_proof": "{issueId} nécessite une revue R2Pass valide, ou une preuve DoneProof réussie avec un SHA de commit et une commande de test",
+  "errorDetail.needs_r2_pass": "{issueId} nécessite une revue R2Pass réussie, avec un SHA de commit, une commande de test et un modèle relecteur différent du modèle auteur. Elle doit porter sur la tâche et le commit actuels, sans échec ultérieur",
+  "errorDetail.needs_done_proof": "{issueId} nécessite une revue R2Pass valide, ou une preuve DoneProof réussie avec un SHA de commit et une commande de test. Elle doit porter sur la tâche et le commit actuels. Après une revue échouée, il faut une nouvelle revue R2Pass",
   "errorDetail.immutable_node": "{nodeId} ne peut être ni modifié ni supprimé",
   "errorDetail.open_rule_conflict": "Conflits à résoudre avant d’approuver {specId} : {conflictIds}",
   "errorDetail.still_contradicts": "Le texte corrigé contredit toujours {nodeId}. {conflictId} reste ouvert et rien n’a été enregistré",

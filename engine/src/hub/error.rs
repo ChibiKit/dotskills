@@ -79,8 +79,8 @@ impl MissingProof {
 impl fmt::Display for MissingProof {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::R2Pass => "needs an R2Pass stamp with verdict pass, commit_sha, test_cmd and a reviewer_model other than author_model",
-            Self::Done => "needs a valid R2Pass stamp, or a DoneProof stamp with verdict pass, commit_sha and test_cmd",
+            Self::R2Pass => "needs an R2Pass stamp with verdict pass, commit_sha, test_cmd and a reviewer_model other than author_model, recorded for the current brief and commit with no failed check after it",
+            Self::Done => "needs a valid R2Pass stamp, or a DoneProof stamp with verdict pass, commit_sha and test_cmd, recorded for the current brief and commit; a failed review needs a new R2Pass",
         })
     }
 }

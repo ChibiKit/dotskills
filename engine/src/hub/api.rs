@@ -2,9 +2,10 @@
 //! 상태 전이·증거·소유권·규칙 충돌은 명령줄과 같은 저장소가 판정한다.
 use super::{
     artifacts,
-    base::{Base, Relies, SeenNodes, Target},
+    base::{Base, Relies, SeenSpec, Target},
     budget::BudgetRequest,
     intel::{ProposeSpec, Resolution, ResolveConflict, ReviseSpec},
+    pool::{Lease, Pool},
     replay::{Once, Ticket},
     reply::Response,
     request::{Method, Request},
@@ -22,7 +23,7 @@ use std::{
 };
 
 pub struct Hub {
-    db_path: PathBuf,
+    pool: Pool,
     pub bus: EventBus,
     pub heartbeat: Duration,
     pub poll: Duration,
@@ -31,13 +32,12 @@ pub struct Hub {
 
 impl Hub {
     pub fn open(db_path: PathBuf, heartbeat: Duration, poll: Duration) -> HubResult<Self> {
-        let _ = HubStore::open(&db_path)?;
-        Ok(Self { db_path, bus: EventBus::default(), heartbeat, poll, started: Instant::now() })
+        Ok(Self { pool: Pool::open(db_path)?, bus: EventBus::default(), heartbeat, poll, started: Instant::now() })
     }
 
-    /// 연결 하나는 스레드 하나가 쓰므로 요청마다 연다.
-    pub fn store(&self) -> HubResult<HubStore> {
-        HubStore::open(&self.db_path)
+    /// 연결 하나는 스레드 하나가 쓰므로 요청마다 하나씩 빌린다.
+    pub fn store(&self) -> HubResult<Lease<'_>> {
+        self.pool.lease()
     }
 
     /// 쓰고 나서 구독자를 깨운다. 거절된 쓰기도 `claim.conflict` 같은 이벤트를 남길 수 있어 결과를 가리지 않는다.
@@ -73,7 +73,7 @@ fn stale(error: HubError) -> ApiError {
     }
 }
 
-fn base(target: Target, seen: Option<(i64, Option<SeenNodes>)>) -> Option<Base> {
+fn base(target: Target, seen: Option<SeenSpec>) -> Option<Base> {
     seen.map(|(version, nodes)| Base { target, version, nodes })
 }
 
@@ -133,7 +133,7 @@ pub fn route(hub: &Hub, request: &Request, path: &[&str]) -> ApiResult<Response>
     match (request.method, path) {
         (Get, ["health"]) => Response::ok(json!({
             "version": env!("CARGO_PKG_VERSION"),
-            "dbPath": hub.db_path.to_string_lossy(),
+            "dbPath": hub.pool.path().to_string_lossy(),
             // 산출물을 올리는 요청 본문 전체의 상한(바이트). Base64 와 나머지 필드를 포함한다.
             "artifactLimit": ARTIFACT_BODY_LIMIT,
             "uptimeMs": hub.started.elapsed().as_millis() as u64,

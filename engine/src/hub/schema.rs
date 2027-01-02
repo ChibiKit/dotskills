@@ -100,7 +100,8 @@ CREATE TABLE IF NOT EXISTS stamps (
   artifact_sha256 TEXT NOT NULL DEFAULT '',
   verdict TEXT NOT NULL CHECK(verdict IN ('pass','fail')),
   notes TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  brief_scope_hash TEXT             -- what was reviewed; NULL in stamps recorded before v2.1.0
 );
 
 -- Live Agent Event Stream (Drives SSE feed + audit trail)
@@ -218,6 +219,16 @@ CREATE TABLE IF NOT EXISTS idempotency (
 );
 ";
 
+/// 자주 찾는 열과 외래 키의 색인. 표의 내용은 그대로이므로 판을 올리지 않고 열 때마다 확인한다. 옛 엔진도 그대로 쓴다.
+const INDEXES: &str = "
+CREATE INDEX IF NOT EXISTS events_issue ON events(issue_id);
+CREATE INDEX IF NOT EXISTS events_spec ON events(spec_id);
+CREATE INDEX IF NOT EXISTS issues_status ON issues(status);
+CREATE INDEX IF NOT EXISTS issues_spec ON issues(spec_id);
+CREATE INDEX IF NOT EXISTS issues_parent ON issues(parent_id);
+CREATE INDEX IF NOT EXISTS stamps_issue ON stamps(issue_id);
+";
+
 /// 이미 있던 명세와 살아 있는 노드를 새 색인에 채운다. 원본 표는 읽기만 한다.
 const BACKFILL_TRIGRAM: &str = "
 DELETE FROM hub_fts_trigram;
@@ -227,14 +238,26 @@ INSERT INTO hub_fts_trigram SELECT 'node',id,spec_id,kind,title,body FROM nodes 
 
 /// 연결마다 필요한 설정을 켜고, 처음 여는 파일이면 표를 만들고 옛 판이면 올린다. 모르는 판은 거절한다.
 pub fn initialize(conn: &mut Connection) -> HubResult<()> {
-    conn.busy_timeout(BUSY)?;
-    conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+    configure(conn)?;
     enable_wal(conn)?;
-    if version(conn)?.as_deref() != Some(SCHEMA_VERSION) {
+    if !is_current(conn)? {
         upgrade(conn)?;
     }
     conn.execute_batch(IDEMPOTENCY)?;
-    add_superseded_by(conn)
+    conn.execute_batch(INDEXES)?;
+    add_column(conn, "nodes", "superseded_by", ADD_SUPERSEDED_BY)?;
+    add_column(conn, "stamps", "brief_scope_hash", "ALTER TABLE stamps ADD COLUMN brief_scope_hash TEXT")
+}
+
+/// 파일이 아니라 연결에 붙는 설정. 이미 준비된 파일에 연결을 더할 때는 이것만 한다.
+pub(super) fn configure(conn: &Connection) -> HubResult<()> {
+    conn.busy_timeout(BUSY)?;
+    Ok(conn.execute_batch("PRAGMA foreign_keys=ON;")?)
+}
+
+/// 이 엔진의 판으로 준비된 파일인가.
+pub(super) fn is_current(conn: &Connection) -> HubResult<bool> {
+    Ok(version(conn)?.as_deref() == Some(SCHEMA_VERSION))
 }
 
 /// 표·채우기·버전을 한 트랜잭션에 넣어, 버전이 보이면 색인까지 모두 있다. 중간에 멈추면 옛 판 그대로 남는다.
@@ -259,11 +282,17 @@ fn upgrade(conn: &mut Connection) -> HubResult<()> {
     Ok(tx.commit()?)
 }
 
-/// 이 열이 없던 파일에 열을 더하고, 이미 대체된 규칙은 충돌 기록에서 값을 채운다.
-fn add_superseded_by(conn: &mut Connection) -> HubResult<()> {
+/// 열을 더하고, 이미 대체된 규칙은 충돌 기록에서 값을 채운다.
+const ADD_SUPERSEDED_BY: &str = "ALTER TABLE nodes ADD COLUMN superseded_by TEXT;
+    UPDATE nodes SET superseded_by=(SELECT coalesce(source_node_id,source_spec_id) FROM spec_conflicts
+    WHERE target_node_id=nodes.id AND resolution_action='supersede' ORDER BY resolved_at DESC LIMIT 1)
+    WHERE superseded=1;";
+
+/// 이 열이 없던 파일에 `sql` 로 열을 더한다. 옛 엔진은 이 열을 모른 채 그대로 쓴다.
+fn add_column(conn: &mut Connection, table: &str, column: &str, sql: &str) -> HubResult<()> {
     let missing = |conn: &Connection| -> HubResult<bool> {
-        let sql = "SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('nodes') WHERE name='superseded_by')";
-        Ok(conn.query_row(sql, [], |r| r.get(0))?)
+        let sql = "SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)";
+        Ok(conn.query_row(sql, [table, column], |r| r.get(0))?)
     };
     if !missing(conn)? {
         return Ok(());
@@ -271,12 +300,7 @@ fn add_superseded_by(conn: &mut Connection) -> HubResult<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // 잠금을 기다리는 사이 다른 프로세스가 먼저 더했을 수 있다.
     if missing(&tx)? {
-        tx.execute_batch(
-            "ALTER TABLE nodes ADD COLUMN superseded_by TEXT;
-             UPDATE nodes SET superseded_by=(SELECT coalesce(source_node_id,source_spec_id) FROM spec_conflicts
-             WHERE target_node_id=nodes.id AND resolution_action='supersede' ORDER BY resolved_at DESC LIMIT 1)
-             WHERE superseded=1;",
-        )?;
+        tx.execute_batch(sql)?;
     }
     Ok(tx.commit()?)
 }

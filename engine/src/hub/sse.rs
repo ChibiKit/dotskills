@@ -13,6 +13,17 @@ use std::{
 };
 
 const BATCH: u32 = 256;
+/// 위치를 밝히지 않은 구독자에게 먼저 보내는 최근 이벤트 수.
+const RECENT: i64 = 256;
+
+/// 구독을 시작하는 위치.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cursor {
+    /// 이 번호 뒤를 빠짐없이.
+    After(i64),
+    /// 밝히지 않았다. 쌓인 기록 전부가 아니라 최근 것부터 보낸다. 처음부터 모두 받으려면 `sinceSeq=0` 을 적는다.
+    Recent,
+}
 
 pub fn list(hub: &Hub, request: &Request) -> ApiResult<Response> {
     let seq = request.query_int("sinceSeq", 0, 0..=i64::MAX)?;
@@ -71,16 +82,20 @@ impl EventBus {
 }
 
 /// 재연결한 브라우저는 URL 은 그대로 두고 `Last-Event-ID` 로 마지막 위치를 알린다. 더 뒤쪽을 쓴다.
-pub fn cursor(request: &Request) -> ApiResult<i64> {
-    let since = request.query_int("sinceSeq", 0, 0..=i64::MAX)?;
-    let Some(last) = request.headers("last-event-id").next().filter(|id| !id.is_empty()) else { return Ok(since) };
-    let last: i64 = last.parse().map_err(|_| bad("Last-Event-ID must be an integer"))?;
-    Ok(since.max(last))
+pub fn cursor(request: &Request) -> ApiResult<Cursor> {
+    let since = request.query("sinceSeq").map(|_| request.query_int("sinceSeq", 0, 0..=i64::MAX)).transpose()?;
+    let last = request.headers("last-event-id").next().filter(|id| !id.is_empty());
+    let last = last.map(|id| id.parse().map_err(|_| bad("Last-Event-ID must be an integer"))).transpose()?;
+    Ok(since.max(last).map_or(Cursor::Recent, Cursor::After))
 }
 
 /// `head_only`(`HEAD`)면 머리만 보내고 끝낸다.
-pub fn stream(hub: &Hub, mut last: i64, mut out: impl Write, head_only: bool) -> io::Result<()> {
+pub fn stream(hub: &Hub, from: Cursor, mut out: impl Write, head_only: bool) -> io::Result<()> {
     let store = hub.store().map_err(io::Error::other)?;
+    let mut last = match from {
+        Cursor::After(seq) => seq,
+        Cursor::Recent => store.latest_event_seq().map_err(io::Error::other)?.saturating_sub(RECENT),
+    };
     out.write_all(
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\n\r\n",
     )?;

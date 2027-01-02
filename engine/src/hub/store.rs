@@ -1,15 +1,14 @@
-//! 허브 데이터베이스를 읽고 쓰는 길. 쓰기는 모두 `BEGIN IMMEDIATE` 한 번으로 끝나고 이벤트를 함께 남긴다.
+//! 허브 데이터베이스를 읽고 쓰는 길. 쓰기는 모두 `BEGIN IMMEDIATE` 한 번으로 끝나고(`store_tx`) 이벤트를 함께 남긴다.
 //!
 //! 연결 하나는 스레드 하나가 쓴다. 여러 스레드는 저마다 `HubStore::open` 을 부른다.
 use super::artifacts;
-use super::base::{Base, Unrecorded};
+use super::base::Base;
 use super::brief;
 use super::intel::{self, Bump};
 use super::dag::Dag;
-use super::schema;
 use super::sql::*;
 use super::types::*;
-use rusqlite::{params, Connection, TransactionBehavior};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -217,22 +216,14 @@ impl IssuePatch {
 
 pub struct HubStore {
     pub(super) conn: Connection,
-    path: PathBuf,
+    pub(super) path: PathBuf,
     /// 다음 쓰기가 지켜야 할 판. `at_version` 이 걸고 `write` 가 같은 트랜잭션에서 확인한다.
-    base: Option<Base>,
+    pub(super) base: Option<Base>,
+    /// 묶음을 되돌린 뒤 새 판으로 남길 명세. `write` 가 적고 `together` 가 남긴다.
+    pub(super) unrecorded: Option<SpecId>,
 }
 
 impl HubStore {
-    pub fn open(path: impl AsRef<Path>) -> HubResult<Self> {
-        let path = path.as_ref().to_path_buf();
-        if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir)?;
-        }
-        let mut conn = Connection::open(&path)?;
-        schema::initialize(&mut conn)?;
-        Ok(Self { conn, path, base: None })
-    }
-
     pub fn open_root(root: impl AsRef<Path>) -> HubResult<Self> {
         Self::open(root.as_ref().join(DEFAULT_DB))
     }
@@ -245,71 +236,6 @@ impl HubStore {
     fn root(&self) -> PathBuf {
         let folder = self.path.parent().filter(|dir| dir.file_name() == Path::new(DEFAULT_DB).parent().and_then(Path::file_name));
         folder.and_then(Path::parent).unwrap_or(Path::new("")).into()
-    }
-
-    /// 거절하면서도 기록은 남겨야 할 때는 `T` 를 `HubResult` 로 두고 `Ok(Err(..))` 를 돌려준다.
-    pub(super) fn write<T>(&mut self, work: impl FnOnce(&Connection) -> HubResult<T>) -> HubResult<T> {
-        let base = self.base.take();
-        let mut unrecorded = None;
-        let out = self.commit(|tx| {
-            let missed = base.as_ref().map(|base| base.check(tx)).transpose()?.flatten();
-            let out = work(tx)?;
-            // 입력이 틀렸으면 그것부터 알린다. 맞는 입력일 때만 겹친 편집을 탓한다.
-            if let Some(Unrecorded(id)) = missed {
-                unrecorded = Some(id);
-                return Err(HubError::StaleBrief { current: String::new() });
-            }
-            Ok(out)
-        });
-        let Some(id) = unrecorded else { return out };
-        // 그 편집을 새 판으로 남겨야 부른 쪽이 다시 읽은 것과 읽지 않은 것을 가릴 수 있다.
-        let current = self.commit(|tx| intel::record_edits(tx, id))?;
-        Err(HubError::StaleBrief { current: current.to_string() })
-    }
-
-    /// `together` 안에서는 그 트랜잭션의 한 부분이 된다.
-    fn commit<T>(&mut self, work: impl FnOnce(&Connection) -> HubResult<T>) -> HubResult<T> {
-        if self.conn.is_autocommit() {
-            let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let out = work(&tx)?;
-            tx.commit()?;
-            Ok(out)
-        } else {
-            let part = self.conn.savepoint()?;
-            let out = work(&part)?;
-            part.commit()?;
-            Ok(out)
-        }
-    }
-
-    /// `work` 가 부르는 쓰기를 모두 한 트랜잭션에 넣는다. 실패한 쓰기는 저마다 되돌려지므로 끝은 언제나 커밋이다.
-    pub(super) fn together<T>(&mut self, work: impl FnOnce(&mut Self) -> HubResult<T>) -> HubResult<T> {
-        self.conn.execute_batch("BEGIN IMMEDIATE")?;
-        let out = work(self);
-        if let Err(error) = self.conn.execute_batch("COMMIT") {
-            let _ = self.conn.execute_batch("ROLLBACK");
-            return Err(error.into());
-        }
-        out
-    }
-
-    /// 판을 밝힌 노드 편집은 언제나 판을 올리므로 같은 판을 본 다음 편집이 걸린다.
-    fn bump(&self) -> Bump {
-        if self.base.is_some() { Bump::Always } else { Bump::IfApproved }
-    }
-
-    /// `work` 의 첫 쓰기를, 읽은 뒤로 명세가 바뀌지 않았을 때만 한다. `base` 가 없으면 그냥 쓴다.
-    pub fn at_version<T>(&mut self, base: Option<Base>, work: impl FnOnce(&mut Self) -> HubResult<T>) -> HubResult<T> {
-        self.base = base;
-        let out = work(self);
-        self.base = None;
-        out
-    }
-
-    /// 여러 번 나눠 읽어도 한 시점의 내용만 보게 한다.
-    pub(super) fn read<T>(&self, work: impl FnOnce(&Connection) -> HubResult<T>) -> HubResult<T> {
-        let tx = self.conn.unchecked_transaction()?;
-        work(&tx)
     }
 
     // 명세
@@ -367,12 +293,13 @@ impl HubStore {
     // 명세와 이슈에 붙는 노드
 
     pub fn add_node(&mut self, new: &NewNode) -> HubResult<Node> {
+        let bump = self.bump();
         self.write(|tx| {
             ensure_owner_open(tx, new.issue_id)?;
             let node = insert_node(tx, new)?;
             let kind = if node.kind == NodeKind::Constraint { "constraint.added" } else { node_event(&node) };
             log_node(tx, &node, &node.created_by, kind, "added")?;
-            intel::node_edited(tx, &node, &node.created_by, NodeChange::Added, Bump::IfApproved)?;
+            intel::node_edited(tx, &node, &node.created_by, NodeChange::Added, bump)?;
             Ok(node)
         })
     }
@@ -666,10 +593,10 @@ impl HubStore {
             let issue = issue(tx, id)?;
             let stamp = tx.query_row(
                 "INSERT INTO stamps(issue_id,stage,commit_sha,test_cmd,test_summary,reviewer_model,author_model,
-                 artifact_sha256,verdict,notes,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) RETURNING *",
+                 artifact_sha256,verdict,notes,created_at,brief_scope_hash) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) RETURNING *",
                 params![
                     id, new.stage, new.commit_sha, new.test_cmd, new.test_summary, new.reviewer_model, new.author_model,
-                    new.artifact_sha256, new.verdict, new.notes, timestamp(None)?
+                    new.artifact_sha256, new.verdict, new.notes, timestamp(None)?, brief::scope_hash(tx, &issue)?
                 ],
                 stamp_row,
             )?;

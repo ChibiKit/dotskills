@@ -431,8 +431,8 @@ export default {
   "error.db_error": "Die Hub-Datenbank hat einen Fehler gemeldet",
 
   "errorDetail.invalid_transition": "Eine Aufgabe kann nicht von „{from}“ zu „{to}“ wechseln",
-  "errorDetail.needs_r2_pass": "{issueId} braucht einen bestandenen Prüfnachweis R2Pass mit Commit-SHA, Testbefehl und einem prüfenden Modell, das nicht das schreibende ist",
-  "errorDetail.needs_done_proof": "{issueId} braucht einen gültigen Prüfnachweis R2Pass oder einen bestandenen DoneProof mit Commit-SHA und Testbefehl",
+  "errorDetail.needs_r2_pass": "{issueId} braucht einen bestandenen Prüfnachweis R2Pass mit Commit-SHA, Testbefehl und einem prüfenden Modell, das nicht das schreibende ist. Er muss für die aktuelle Aufgabe und den aktuellen Commit gelten, ohne späteren Fehlschlag",
+  "errorDetail.needs_done_proof": "{issueId} braucht einen gültigen Prüfnachweis R2Pass oder einen bestandenen DoneProof mit Commit-SHA und Testbefehl. Er muss für die aktuelle Aufgabe und den aktuellen Commit gelten. Nach einer fehlgeschlagenen Prüfung ist ein neuer Prüfnachweis R2Pass nötig",
   "errorDetail.immutable_node": "{nodeId} kann weder bearbeitet noch gelöscht werden",
   "errorDetail.open_rule_conflict": "Löse diese Konflikte, bevor du {specId} genehmigst: {conflictIds}",
   "errorDetail.still_contradicts": "Der geänderte Text widerspricht weiterhin {nodeId}. {conflictId} bleibt offen, nichts wurde gespeichert",

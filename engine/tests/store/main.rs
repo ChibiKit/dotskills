@@ -13,6 +13,7 @@ mod db_claim4;
 mod db_claim5;
 mod hub_core;
 mod hub_intel;
+mod hub_proof;
 mod hub_reads;
 mod hub_rules;
 mod hub_search;

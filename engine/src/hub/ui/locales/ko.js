@@ -431,8 +431,8 @@ export default {
   "error.db_error": "허브 데이터베이스 오류입니다",
 
   "errorDetail.invalid_transition": "‘{from}’ 상태에서 ‘{to}’ 상태로 옮길 수 없습니다",
-  "errorDetail.needs_r2_pass": "{issueId}: 통과 판정을 받은 R2Pass 스탬프가 필요합니다. 커밋 SHA와 시험 명령이 있어야 하고, 검수 모델이 작성 모델과 달라야 합니다",
-  "errorDetail.needs_done_proof": "{issueId}: 유효한 R2Pass 스탬프나, 통과 판정·커밋 SHA·시험 명령이 있는 DoneProof 스탬프가 필요합니다",
+  "errorDetail.needs_r2_pass": "{issueId}: 통과 판정을 받은 R2Pass 스탬프가 필요합니다. 커밋 SHA와 시험 명령이 있어야 하고, 검수 모델이 작성 모델과 달라야 합니다. 지금의 작업 내용과 커밋을 검수한 것이어야 하고, 그 뒤에 실패한 기록이 없어야 합니다",
+  "errorDetail.needs_done_proof": "{issueId}: 유효한 R2Pass 스탬프나, 통과 판정·커밋 SHA·시험 명령이 있는 DoneProof 스탬프가 필요합니다. 지금의 작업 내용과 커밋에 대한 것이어야 하며, 검수가 실패한 뒤에는 새 R2Pass 스탬프가 필요합니다",
   "errorDetail.immutable_node": "{nodeId}: 고치거나 지울 수 없습니다",
   "errorDetail.open_rule_conflict": "{specId} 승인 전에 해결할 충돌: {conflictIds}",
   "errorDetail.still_contradicts": "고쳐 쓴 글도 {nodeId} 규칙에 어긋납니다. {conflictId} 충돌은 그대로 열려 있고 아무것도 저장하지 않았습니다",

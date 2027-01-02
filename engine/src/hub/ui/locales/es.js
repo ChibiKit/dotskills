@@ -431,8 +431,8 @@ export default {
   "error.db_error": "La base de datos del hub informó de un error",
 
   "errorDetail.invalid_transition": "Una tarea no puede pasar de «{from}» a «{to}»",
-  "errorDetail.needs_r2_pass": "{issueId} necesita una revisión R2Pass aprobada, con SHA del commit, comando de prueba y un modelo revisor distinto del modelo autor",
-  "errorDetail.needs_done_proof": "{issueId} necesita una revisión R2Pass válida o una prueba DoneProof aprobada, con SHA del commit y comando de prueba",
+  "errorDetail.needs_r2_pass": "{issueId} necesita una revisión R2Pass aprobada, con SHA del commit, comando de prueba y un modelo revisor distinto del modelo autor. Debe corresponder a la tarea y al commit actuales, sin ningún fallo posterior",
+  "errorDetail.needs_done_proof": "{issueId} necesita una revisión R2Pass válida o una prueba DoneProof aprobada, con SHA del commit y comando de prueba. Debe corresponder a la tarea y al commit actuales. Tras una revisión fallida hace falta una nueva revisión R2Pass",
   "errorDetail.immutable_node": "{nodeId} no se puede editar ni eliminar",
   "errorDetail.open_rule_conflict": "Resuelve estos conflictos antes de aprobar {specId}: {conflictIds}",
   "errorDetail.still_contradicts": "El texto corregido sigue contradiciendo {nodeId}. {conflictId} sigue abierto y no se guardó nada",

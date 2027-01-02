@@ -472,10 +472,10 @@ fn handle(shared: &Shared, stream: &TcpStream) {
     };
 }
 
-/// 한 번에 다 쓰는 응답이거나, 이 번호 뒤부터 이어 보내는 이벤트다.
+/// 한 번에 다 쓰는 응답이거나, 이 위치부터 이어 보내는 이벤트다.
 enum Served {
     Whole(Response),
-    Events(i64),
+    Events(sse::Cursor),
 }
 
 struct Conn<'a> {

@@ -48,8 +48,8 @@ impl Reply {
 }
 
 pub(super) struct Server {
+    pub(super) handle: Option<ServerHandle>, // 연결을 쥐고 있으므로 폴더보다 먼저 멈춘다.
     pub(super) dir: tempfile::TempDir,
-    pub(super) handle: Option<ServerHandle>,
     pub(super) port: u16,
     pub(super) token: String,
 }

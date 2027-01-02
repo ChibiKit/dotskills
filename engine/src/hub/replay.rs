@@ -51,19 +51,20 @@ impl Ticket {
 }
 
 impl HubStore {
-    /// 거절된 요청은 기억하지 않으므로 같은 키로 다시 보낼 수 있다.
+    /// 거절된 요청은 기억하지 않으므로 같은 키로 다시 보낼 수 있다. 답을 남기지 못하면 만든 것도 되돌린다.
     ///
     /// 쓰기 잠금을 먼저 쥔다. 거의 동시에 온 두 번째 요청은 어느 서버로 왔든 첫 답을 기다렸다가 그것을 받는다.
     pub fn once<T: Serialize>(&mut self, ticket: &Ticket, work: impl FnOnce(&mut Self) -> HubResult<T>) -> HubResult<Once> {
         self.together(|store| {
+            // 찾기 전에 지워야 기한이 지난 답이 다음 쓰기까지 살아남지 않는다.
+            let old = (Utc::now() - Duration::days(KEPT_DAYS)).to_rfc3339_opts(SecondsFormat::Millis, true);
+            store.conn.execute("DELETE FROM idempotency WHERE created_at<?1", [old])?;
             let sql = "SELECT request,answer_json FROM idempotency WHERE key=?1";
             let known = store.conn.query_row(sql, [&ticket.key], |r| Ok((r.get::<_, String>(0)?, super::sql::from_text(r, "answer_json")?))).optional()?;
             if let Some((request, answer)) = known {
                 return Ok(if request == ticket.request { Once::Answer(answer) } else { Once::KeyTaken });
             }
             let answer = json!(work(store)?);
-            let old = (Utc::now() - Duration::days(KEPT_DAYS)).to_rfc3339_opts(SecondsFormat::Millis, true);
-            store.conn.execute("DELETE FROM idempotency WHERE created_at<?1", [old])?;
             store.conn.execute(
                 "INSERT INTO idempotency(key,request,answer_json,created_at) VALUES(?1,?2,?3,?4)",
                 params![ticket.key, ticket.request, answer.to_string(), timestamp(None)?],

@@ -322,3 +322,20 @@ fn query_syntax_and_long_text_are_only_text() {
     let long: String = (0..4000u32).filter_map(|n| char::from_u32(0x4e00 + n * 5)).collect();
     store.similar_specs("인증기능", &long).unwrap();
 }
+
+/// 한쪽은 글자와 부호를 나누어 적었다. 같은 글자이므로 같은 명세로 본다.
+#[test]
+fn decomposed_letters_of_any_script_still_match() {
+    for (whole, apart) in [
+        ("Åsa", "A\u{30a}sa"),
+        ("Dvořák", "Dvor\u{30c}a\u{301}k"),
+        ("Việt", "Vie\u{302}\u{323}t"),
+        ("Αθήνα", "Αθη\u{301}να"),
+        ("Йод", "И\u{306}од"),
+        ("결제", "\u{1100}\u{1167}\u{11af}\u{110c}\u{1166}"),
+        ("ガイド", "カ\u{3099}イト\u{3099}"),
+    ] {
+        finds((whole, "Orchard"), (apart, "Skyline"));
+        finds((apart, "Orchard"), (whole, "Skyline"));
+    }
+}

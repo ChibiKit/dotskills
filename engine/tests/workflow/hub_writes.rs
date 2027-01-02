@@ -214,10 +214,15 @@ fn u09_two_servers_racing_on_one_key_create_one_row() {
 /// 이 표가 없던 판이 만든 데이터베이스도 그대로 열고, `schema_version` 을 올리지 않으므로 그 판도 계속 열 수 있다.
 #[test]
 fn u09_an_older_database_gains_the_table_without_a_new_schema_version() {
-    let server = Server::new();
+    let mut server = Server::new();
+    server.db().execute_batch("DROP TABLE idempotency").unwrap();
+    // 표는 파일을 열 때 만든다. 도는 서버는 요청마다 확인하지 않는다.
+    drop(server.handle.take());
+    let again = start(ServerConfig::new(server.dir.path().join(".dotskills/hub.sqlite"))).unwrap_or_else(|error| panic!("{}", error.message()));
+    (server.port, server.token) = (again.addr().port(), again.token().to_owned());
+    server.handle = Some(again);
     let version = || server.db().query_row("SELECT value FROM hub_meta WHERE key='schema_version'", [], |row| row.get::<_, String>(0)).unwrap();
     assert_eq!(version(), "2");
-    server.db().execute_batch("DROP TABLE idempotency").unwrap();
     let body = json!({ "title": "Pay", "goal": "g" });
     let first = keyed(&server, "/api/issues", "k", &body).data();
     assert_eq!(keyed(&server, "/api/issues", "k", &body).data(), first);

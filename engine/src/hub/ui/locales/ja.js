@@ -431,8 +431,8 @@ export default {
   "error.db_error": "ハブのデータベースエラーです",
 
   "errorDetail.invalid_transition": "「{from}」から「{to}」には移動できません",
-  "errorDetail.needs_r2_pass": "{issueId}: 合格の R2Pass スタンプが必要です。コミット SHA とテストコマンドがあり、レビューしたモデルが作成したモデルと異なる必要があります",
-  "errorDetail.needs_done_proof": "{issueId}: 有効な R2Pass スタンプか、合格の判定・コミット SHA・テストコマンドのある DoneProof スタンプが必要です",
+  "errorDetail.needs_r2_pass": "{issueId}: 合格の R2Pass スタンプが必要です。コミット SHA とテストコマンドがあり、レビューしたモデルが作成したモデルと異なる必要があります。現在の作業内容とコミットが対象で、その後に不合格の記録がないことも必要です",
+  "errorDetail.needs_done_proof": "{issueId}: 有効な R2Pass スタンプか、合格の判定・コミット SHA・テストコマンドのある DoneProof スタンプが必要です。現在の作業内容とコミットが対象でなければならず、レビューが不合格になった後は新しい R2Pass スタンプが必要です",
   "errorDetail.immutable_node": "{nodeId} は編集も削除もできません",
   "errorDetail.open_rule_conflict": "{specId} を承認する前に解決が必要な矛盾: {conflictIds}",
   "errorDetail.still_contradicts": "書き直した文章も {nodeId} と矛盾しています。{conflictId} は未解決のままで、何も保存していません",

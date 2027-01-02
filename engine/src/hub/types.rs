@@ -9,6 +9,7 @@ use std::str::FromStr;
 
 pub use super::clash::RuleClash;
 pub use super::error::{HubError, HubResult, InputProblem, MissingProof, PathProblem};
+pub use super::proof::Evidence;
 
 pub(super) fn join<T: fmt::Display>(items: &[T], separator: &str) -> String {
     items.iter().map(ToString::to_string).collect::<Vec<_>>().join(separator)
@@ -259,12 +260,10 @@ impl IssueStatus {
 }
 
 impl Transition {
-    pub fn authorize(self, issue_id: IssueId, stamps: &[Stamp]) -> HubResult<AuthorizedTransition> {
+    pub fn authorize(self, issue_id: IssueId, evidence: Evidence) -> HubResult<AuthorizedTransition> {
         let missing = match self.to {
-            IssueStatus::R2Pass => (!stamps.iter().any(Stamp::proves_r2)).then_some(MissingProof::R2Pass),
-            IssueStatus::Done => {
-                (!stamps.iter().any(|s| s.proves_r2() || s.proves_done())).then_some(MissingProof::Done)
-            }
+            IssueStatus::R2Pass => (!evidence.r2).then_some(MissingProof::R2Pass),
+            IssueStatus::Done => (!evidence.done).then_some(MissingProof::Done),
             IssueStatus::Todo
             | IssueStatus::InProgress
             | IssueStatus::R1Review
@@ -504,6 +503,8 @@ model! {
         verdict: StampVerdict,
         notes: String,
         created_at: String,
+        /// 검수한 내용의 해시(`brief::scope_hash`). 이 칸이 없던 허브가 남긴 스탬프에는 없다.
+        brief_scope_hash: Option<String>,
     }
     Event {
         seq: i64,
@@ -590,7 +591,7 @@ impl Stamp {
             && !self.test_cmd.trim().is_empty()
     }
 
-    /// 작성자와 다른 모델이 검수한 R2 통과 증거인가. 작성 모델이 비어 있으면 견주지 않는다.
+    /// 작성자와 다른 모델이 검수한 R2 통과 증거인가. 작성 모델이 비어 있으면 견주지 않는다. 지금도 유효한지는 `proof` 가 본다.
     #[must_use]
     pub fn proves_r2(&self) -> bool {
         let (reviewer, author) = (self.reviewer_model.trim(), self.author_model.trim());

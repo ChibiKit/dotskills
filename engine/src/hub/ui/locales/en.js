@@ -431,8 +431,8 @@ export default {
   "error.db_error": "The hub database reported an error",
 
   "errorDetail.invalid_transition": "An issue cannot move from {from} to {to}",
-  "errorDetail.needs_r2_pass": "{issueId} needs an R2Pass stamp with the verdict pass, a commit SHA, a test command and a reviewer model that differs from the author model",
-  "errorDetail.needs_done_proof": "{issueId} needs a valid R2Pass stamp, or a DoneProof stamp with the verdict pass, a commit SHA and a test command",
+  "errorDetail.needs_r2_pass": "{issueId} needs an R2Pass stamp with the verdict pass, a commit SHA, a test command and a reviewer model that differs from the author model; it must cover the current task and commit, with no failed check after it",
+  "errorDetail.needs_done_proof": "{issueId} needs a valid R2Pass stamp, or a DoneProof stamp with the verdict pass, a commit SHA and a test command; it must cover the current task and commit. A failed review needs a new R2Pass stamp",
   "errorDetail.immutable_node": "{nodeId} cannot be edited or deleted",
   "errorDetail.open_rule_conflict": "Resolve these conflicts before approving {specId}: {conflictIds}",
   "errorDetail.still_contradicts": "The amended text still contradicts {nodeId}, so {conflictId} stays open and nothing was saved",
