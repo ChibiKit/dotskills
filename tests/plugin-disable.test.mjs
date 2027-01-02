@@ -122,7 +122,7 @@ function legacyInstall({ home, codex, account, cli, dot }) {
   const legacy = path.join(dot, "opencode", "project-journal"), openCode = path.join(home, ".config", "opencode", "opencode.json");
   write(path.join(legacy, "package.json"), '{"name":"dotskills-project-journal"}');
   const plugins = JSON.parse(read(openCode));
-  plugins.plugins = [...plugins.plugins, pathToFileURL(legacy).href, "file:///opt/other-tool"];
+  plugins.plugin = [...plugins.plugin, pathToFileURL(legacy).href, "file:///opt/other-tool"];
   write(openCode, JSON.stringify(plugins));
 }
 
@@ -153,7 +153,7 @@ test("설치 목록이 없던 판 위에서도 disable 하면 모든 호스트�
   const settings = JSON.parse(read(path.join(home, ".claude", "settings.json")));
   assert.equal(settings.enabledPlugins["jev@another"], true);
   assert.match(JSON.stringify(settings.hooks), /other-tool/);
-  assert.ok(JSON.parse(read(openCode)).plugins.includes("file:///opt/other-tool"));
+  assert.ok(JSON.parse(read(openCode)).plugin.includes("file:///opt/other-tool"));
   assert.equal(read(path.join(home, ".claude", "skills", "project-journal", "my-notes.txt")), "mine");
   assert.ok(files(path.join(dot, "state", "disabled")).some((file) => file.endsWith(path.join(".claude", "skills", "project-journal", "hooks", "hooks.json"))));
   // 다른 플러그인은 그대로 돈다.
@@ -163,7 +163,7 @@ test("설치 목록이 없던 판 위에서도 disable 하면 모든 호스트�
   cli("install", "--skip-gortex-download");
   for (const name of NAMES) assert.ok(active(name, box).length >= 4, `${name} 이 돌아오지 않았다: ${active(name, box).join("\n")}`);
   assert.equal(JSON.parse(read(path.join(home, ".claude", "settings.json"))).enabledPlugins["jev@dotskills"], true);
-  assert.ok(JSON.parse(read(openCode)).plugins.some((item) => item.endsWith("/opencode/project-journal")));
+  assert.ok(JSON.parse(read(openCode)).plugin.some((item) => item.endsWith("/opencode/project-journal")));
 }));
 
 test("새 판을 설치하기 전에 config.json 에서 꺼 두어도 옛 판의 훅이 남지 않고, 남아 있으면 doctor 가 알린다", () => sandbox((box) => {

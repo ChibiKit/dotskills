@@ -32,6 +32,15 @@ export const asciiIfNeeded = (file, text) => (needsAscii(file, text) ? text.repl
 export const hostJson = (file, value) => asciiIfNeeded(file, `${JSON.stringify(value, null, 2)}\n`);
 
 const RENAME_TRIES = 5, RENAME_WAIT_MS = 40;
+export function checkWriteTarget(file) {
+  const target = fs.existsSync(file) ? fs.realpathSync(file) : file;
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() && !fs.existsSync(file)) throw new Error("Broken link: " + file);
+  let dir = path.dirname(target);
+  while (!fs.existsSync(dir) && dir !== path.dirname(dir)) dir = path.dirname(dir);
+  if (!fs.statSync(dir).isDirectory()) throw new Error("Expected a directory: " + dir);
+  fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
+}
+
 /**
  * 같은 폴더의 임시 파일에 쓴 뒤 바꿔 넣는다. 링크로 둔 설정 파일은 링크가 가리키는 파일을 바꾼다.
  * @param isCurrent 바꿔 넣기 직전마다 부른다. false 면 그사이 파일이 바뀐 것이라 쓰지 않는다
@@ -260,7 +269,7 @@ async function server({ directory, client }) {
         if (name === "context") hooks["experimental.chat.system.transform"] = async (input, output) => {
           const event = { ...input, system: output.system };
           await handle(event);
-          output.system = event.system;
+          output.system.splice(0, output.system.length, ...event.system);
         };
         if (name === "compaction") hooks["experimental.session.compacting"] = async (input, output) => {
           const event = { ...input, system: output.context };

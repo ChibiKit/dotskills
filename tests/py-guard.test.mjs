@@ -321,3 +321,41 @@ test("V2-06 Rust default explains exceptions in English and Korean", t => {
   assert.match(put("src/a.py", "en").reason, /Rust.*Python.*Guardrails.*allowPaths/);
   assert.match(put("src/a.py", "ko").reason, /[가-힣].*Guardrails.*allowPaths/);
 });
+
+test("relative exceptions follow the repository across nested workspaces and outside cwd", t => {
+  for (const cargo of [true, false]) {
+    const box = sandbox(t, ["repo/.git/", "repo/apps/app/", ...cargo ? ["repo/Cargo.toml", "repo/apps/app/Cargo.toml"] : []],
+      { mode: cargo ? "auto" : "always", allowPaths: ["apps/app"] });
+    assert.equal(box.write("a.py", "repo/apps/app"), false);
+    assert.equal(box.write(box.at("repo/apps/app/a.py")), false);
+  }
+});
+
+test("nested cwd cannot rebase an exception", t => {
+  const box = sandbox(t, ["Cargo.toml", "src/"], { allowPaths: ["tools"] });
+  assert.ok(box.shell("touch tools/a.py", "src"));
+});
+
+test("hybrid Rust package declarations cannot be widened by edits", t => {
+  const box = sandbox(t, ["Cargo.toml", "pyproject.toml"]);
+  const content = '[tool.maturin]\npython-source = "src"';
+  assert.ok(box.check({ cwd: box.at(), tool_name: "Write", tool_input: { file_path: "pyproject.toml", content } }).deny);
+  assert.ok(box.shell("echo 'python-source = src' >> pyproject.toml"));
+  fs.writeFileSync(box.at("pyproject.toml"), content);
+  assert.ok(box.shell("cp replacement pyproject.toml"));
+});
+
+test("policy checks normalize quoted options, prefixes and wrappers", t => {
+  const { shell } = policy(t);
+  const file = "home/.dotskills/config.json";
+  for (const cmd of ['DOTSKILLS_HOME=x node --test "--test-reporter-destination=' + file + '" --test-reporter=tap',
+    'DOTSKILLS_HOME="a cat "q rm ' + file, "FOO=1 rm " + file, "sudo rm " + file,
+    "DOTSKILLS_HOME=x NODE_OPTIONS=--import=./e.mjs node --test", "DOTSKILLS_HOME=x node --test -r ./e.cjs"]) assert.ok(shell(cmd), cmd);
+});
+
+test("scoped read-only inspection accepts safe shell forms", t => {
+  const { shell } = policy(t);
+  for (const cmd of ["git status", "rg foo", "node --test 2>&1", "dotskills install --dry-run", "node scripts/cli.mjs install --dry-run"])
+    assert.equal(shell("DOTSKILLS_HOME=/tmp/x " + cmd), false, cmd);
+  assert.equal(shell("DOTSKILLS_HOME=$PWD/t node --test"), false);
+});

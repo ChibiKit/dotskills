@@ -324,8 +324,8 @@ test("같은 홈을 다른 표기로 이어서 설치해도 등록이 늘지 않
     const theirs = ["other-plugin", "file:///opt/other-tool", pathToFileURL(path.join(home, ".config", "opencode", "plugins", "context-mode-mine")).href];
     for (const [file, value] of [[openCode, { plugins: theirs }], [agy, {}]]) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); }
     const configs = [path.join(home, ".claude", "settings.json"), path.join(home, ".codex", "hooks.json"), agy, openCode];
-    const read = () => configs.map((file) => JSON.parse(fs.readFileSync(file, "utf8")));
-    const plugins = () => read().at(-1).plugins;
+    const read = () => configs.map((file, index) => index === 1 && !fs.existsSync(file) ? null : JSON.parse(fs.readFileSync(file, "utf8")));
+    const plugins = () => read().at(-1).plugin;
     const commands = () => read().map((value) => (JSON.stringify(value).match(/"command":/g) ?? []).length);
     const spelled = alias(home), [first, second] = aliasFirst ? [spelled, home] : [home, spelled];
     ok(as(first)("install"));
@@ -338,14 +338,14 @@ test("같은 홈을 다른 표기로 이어서 설치해도 등록이 늘지 않
     }
     // 고치기 전 판이 이미 두 번 등록해 둔 것도 설치 한 번으로 하나가 된다.
     const value = read().at(-1), folder = (dir) => pathToFileURL(path.join(dir, ".config", "opencode", "plugins", "context-mode")).href;
-    fs.writeFileSync(openCode, JSON.stringify({ ...value, plugins: [...new Set([...value.plugins, folder(home), folder(spelled)])] }));
+    fs.writeFileSync(openCode, JSON.stringify({ ...value, plugins: [...new Set([...value.plugin, folder(home), folder(spelled)])] }));
     ok(as(first)("install"));
     assert.equal(plugins().length, registered, plugins().join(" "));
     ok(as(second)("uninstall"));
     assert.deepEqual(plugins(), theirs);
     const [claude, codex, antigravity] = read();
     assert.deepEqual(claude, { model: "x", hooks: { PostToolUse: [FOREIGN] } });
-    assert.deepEqual([codex.hooks ?? {}, antigravity], [{}, {}]);
+    assert.deepEqual([codex, antigravity], [null, {}]);
   });
 });
 
@@ -429,7 +429,7 @@ test("maintenance 를 끄면 정리 훅이 모든 호스트에서 빠지고, 다
   install();
   assert.ok(cleaning().every((count) => count > 0), "다시 켜면 돌아온다");
   assert.equal(cli("uninstall").code, 0);
-  assert.deepEqual(JSON.parse(fs.readFileSync(openCode, "utf8")).plugins, [], "지운 파일을 부르는 OpenCode 등록을 남기지 않는다");
+  assert.deepEqual(JSON.parse(fs.readFileSync(openCode, "utf8")).plugin ?? [], [], "지운 파일을 부르는 OpenCode 등록을 남기지 않는다");
   assert.deepEqual(files(path.join(path.dirname(openCode), "plugins")), []);
 }));
 

@@ -271,7 +271,8 @@ function unregister({ home, env, owned: files, hooks, plugins, created }) {
   const editJson = (file, change) => edit(file, (before) => {
     const value = JSON.parse(before.replace(/^\uFEFF/, "")), original = JSON.stringify(value);
     change(value);
-    const empty = !Object.keys(value).length || (path.basename(file) === "hooks.json" &&
+    const empty = !Object.keys(value).length ||
+      (path.basename(file) === "opencode.json" && Object.keys(value).every(key => key === "$schema")) || (path.basename(file) === "hooks.json" &&
       Object.keys(value).length === 1 && value.hooks && !Array.isArray(value.hooks) &&
       typeof value.hooks === "object" && !Object.keys(value.hooks).length);
     if (empty && created.has(pathKey(file))) return "";
@@ -340,7 +341,12 @@ function unregister({ home, env, owned: files, hooks, plugins, created }) {
   if (!plugins || plugins.has("master-prompt")) for (const { file, role, writable } of instructionSources({ home, env })) {
     if (role !== "source") continue;
     if (writable) edit(file, removeCommonBlocks, true);
-    else if (fs.existsSync(file)) problems.push(file + ": 계정별 사본 또는 안전하지 않은 링크라 고치지 않습니다");
+    else if (fs.existsSync(file) && fs.statSync(file).isFile()) {
+      try {
+        const original = text(file);
+        if (removeCommonBlocks(original) !== original) problems.push(file + ": 계정별 사본 또는 외부 링크에 관리 블록이 남아 있습니다");
+      } catch (error) { problems.push(file + ": " + error.message); }
+    }
   }
   return { edits, problems, undo, failed };
 }
@@ -348,7 +354,7 @@ function unregister({ home, env, owned: files, hooks, plugins, created }) {
 function pruneEmpty(dir, stop) {
   const inside = (current) => { const rel = path.relative(stop, current); return rel && rel.split(path.sep)[0] !== ".." && !path.isAbsolute(rel); };
   for (let current = dir; inside(current); current = path.dirname(current)) {
-    try { fs.rmdirSync(current); } catch { return; }
+    try { if (fs.lstatSync(current).isSymbolicLink()) return; fs.rmdirSync(current); } catch { return; }
   }
 }
 
@@ -466,12 +472,14 @@ export function removeOwned({ home = os.homedir(), env = process.env, plugins = 
   if (edits.length) {
     result.backupDir = path.join(dotHome, "state", "uninstall-backup", new Date().toISOString().replace(/[:.]/g, "-"));
     edits.forEach(({ file, bytes }, index) => backupBytes(result.backupDir, `${index}-${path.basename(file)}`, bytes));
+    const emptied = [];
     for (const { file, after, isCurrent } of edits) {
       const isEmptied = after === "" && (file === grokHooksFile({ home, env }) || created.has(pathKey(file)));
       // 등록이 남은 채 파일을 지우면 없는 훅을 부르게 되므로 여기서 멈춘다. 설치 목록은 그대로라 다시 실행하면 이어진다.
       if (isEmptied ? !isCurrent() : !writeTextAtomic(file, after, isCurrent)) throw new Error(`읽은 뒤 다른 프로그램이 고친 파일이라 덮지 않고 멈췄습니다: ${file}. 다시 실행하십시오. 고치기 전 사본: ${result.backupDir}`);
-      if (isEmptied) { fs.rmSync(file); pruneEmpty(path.dirname(file), home); }
+      if (isEmptied) { fs.rmSync(file); emptied.push(path.dirname(file)); }
     }
+    for (const dir of emptied) pruneEmpty(dir, home);
   }
   const failed = new Set(), inUse = [];
   for (const item of unchanged) {

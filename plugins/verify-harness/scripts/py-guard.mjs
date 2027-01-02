@@ -15,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { withoutQuotedText, writesGuardrails } from "./guardrails-command.mjs";
-import { changesPolicyEnv, isPolicyTarget, nativePath, patchTargets, resolveTarget, shellTargets } from "./policy-targets.mjs";
+import { shellWords, changesPolicyEnv, isPolicyTarget, nativePath, patchTargets, resolveTarget, shellTargets } from "./policy-targets.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(HERE, "..");
@@ -153,11 +153,16 @@ function normalizePath(p) {
   return (process.platform === "win32" ? p.toLowerCase() : p).replaceAll("\\", "/").replace(/\/+$/, "");
 }
 
-/**
- * allowPaths 아래에 있는지. 상대 경로 예외는 작업 폴더와 대상의 모든 상위 폴더를 기준으로 푼다.
- * 그래서 저장소 밖에서 부르거나 `apps/example-app` 안에서 불러도 같은 예외가 맞는다.
- * `.` 과 `..` 로 시작하는 예외는 모든 파일에 맞게 되므로 작업 폴더 기준으로만 푼다.
- */
+// Relative entries belong to the target repository, even when invoked from outside it.
+function projectRoot(target, fallback) {
+  let workspace;
+  for (let dir = target; ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, ".git"))) return dir;
+    if (fs.existsSync(path.join(dir, "Cargo.toml"))) workspace = dir;
+    if (dir === path.dirname(dir)) return workspace ?? fallback;
+  }
+}
+
 function isPathAllowed(candidate, allowPaths, cwd = process.cwd()) {
   if (!candidate || !allowPaths.length) return false;
   const cleaned = String(candidate).trim().replace(/^["']|["']$/g, "");
@@ -166,19 +171,9 @@ function isPathAllowed(candidate, allowPaths, cwd = process.cwd()) {
   const target = normalizePath(path.resolve(base, nativePath(cleaned)));
   return allowPaths.some(entry => {
     const expanded = nativePath(entry.replaceAll("\\", "/")).replace(/^~(?=\/|$)/, () => os.homedir());
-    const root = normalizePath(path.resolve(base, expanded));
-    if (target === root || target.startsWith(root + "/")) return true;
-    if (path.isAbsolute(expanded)) return false;
-    const relative = normalizePath(path.normalize(expanded));
-    if (!relative || /^\.{1,2}(?:\/|$)/.test(relative)) return false;
-    // An absolute tool path can be supplied from above or inside the workspace.
-    for (let dir = path.dirname(target); ; dir = path.dirname(dir)) {
-      if (fs.existsSync(path.join(dir, "Cargo.toml"))) {
-        const prefix = normalizePath(path.resolve(dir, relative));
-        return target === prefix || target.startsWith(prefix + "/");
-      }
-      if (dir === path.dirname(dir)) return false;
-    }
+    const anchor = path.isAbsolute(expanded) || /^\.{1,2}(?:\/|$)/.test(expanded) ? base : projectRoot(target, base);
+    const root = normalizePath(path.resolve(anchor, expanded));
+    return target === root || target.startsWith(root + "/");
   });
 }
 
@@ -419,6 +414,13 @@ export function checkPythonPolicy(payload, opts = {}) {
       if (remove) return protectedReason("Cargo.toml 삭제·이동 금지");
       if (isPathAllowed(target, cfg.allowPaths, cwd)) continue;
       if (!isMarker) return { deny: true, reason: buildPyBanReason(file, "py-ban", opts.locale) };
+      if (name === "pyproject.toml" && fs.existsSync(path.join(path.dirname(target), "Cargo.toml"))) {
+        // The same declarations that grant package roots must be user controlled.
+        const grants = /python-source|python-packages|package-dir|packages|where|tool\.(?:maturin|setuptools)/i;
+        if (grants.test(JSON.stringify(input)) || (fs.existsSync(target) && grants.test(fs.readFileSync(target, "utf8")))) {
+          return protectedReason("Rust 프로젝트의 Python 패키지 경로 보호");
+        }
+      }
       if (!fs.existsSync(target)) return protectedReason("Python 마커 파일 신규 생성 금지");
     }
   }
@@ -426,10 +428,11 @@ export function checkPythonPolicy(payload, opts = {}) {
   // 1) 셸 도구 검사
   if (["bash", "powershell", "shell", "shell_command", "exec_command", "run_command"].includes(toolLower)) {
     const cmd = String(input.command ?? input.cmd ?? input.CommandLine ?? "");
-    if (changesPolicyEnv(cmd)) return protectedReason("훅 환경변수 변경 금지");
+    const words = shellWords(cmd);
+    if (changesPolicyEnv(cmd, words)) return protectedReason("훅 환경변수 변경 금지");
     if (writesGuardrails(input.command ?? input.cmd ?? input.CommandLine, toolLower)) return protectedReason("허브를 통한 py-allow.json 변경 금지");
     const cwd = shellCwd(cmd, toolCwd(payload), dotHome);
-    const blocked = checkTargets(shellTargets(cmd, cwd), cwd);
+    const blocked = checkTargets(shellTargets(words, cwd), cwd);
     if (blocked) return blocked;
     const texts = withoutQuotedText(cmd, toolLower);
     const hit = firstHit(texts, inlinePython);

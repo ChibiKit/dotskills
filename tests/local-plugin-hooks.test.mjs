@@ -119,7 +119,7 @@ test("훅 폴더를 없애면 옛 등록이 빠지고, 훅이 빈 이벤트는 �
   cli("install");
   assert.ok(!["codex", "agy", "openCode"].some((name) => fs.readFileSync(files[name], "utf8").includes("notes")));
   assert.equal(fs.existsSync(folder), false);
-  assert.ok(json(files.openCode).plugins.includes("file:///opt/other"));
+  assert.ok(json(files.openCode).plugin.includes("file:///opt/other"));
   assert.deepEqual(recordsOf(dot, "notes"), []);
   assert.ok(fs.existsSync(at(".codex", "skills", "notes", "SKILL.md")), "스킬은 그대로 쓴다");
 }));

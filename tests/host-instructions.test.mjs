@@ -484,3 +484,99 @@ test("V2-05 remove only generated empty configs across reinstall", t => {
     assert.ok(hasOpenCode);
   }
 });
+
+test("host directory links survive pruning and repeated uninstall", t => {
+  const { at, run, write, files } = hostSandbox(t);
+  write(at("dot/AGENTS.md"), "user\n");
+  fs.symlinkSync(at("dot"), at(".codex"), process.platform === "win32" ? "junction" : "dir");
+  run("install", "--host", "codex", "--with", "master-prompt");
+  assert.match(read(files.codex), /BEGIN dotskills-/);
+  run("uninstall");
+  run("uninstall");
+  assert.ok(fs.lstatSync(at(".codex")).isSymbolicLink());
+  assert.equal(read(files.codex), "user\n");
+});
+
+test("invalid OpenCode config leaves all hosts untouched", t => {
+  const { home, at, write, cli } = hostSandbox(t);
+  if (process.platform === "win32") fs.mkdirSync(at("AppData/Roaming"), { recursive: true });
+  for (const body of ["{bad", '{"plugins":"oops"}', '{"plugin":false}']) {
+    const file = at(".config/opencode/opencode.json");
+    write(file, body);
+    const entries = () => fs.readdirSync(home, { recursive: true });
+    const before = entries();
+    assert.equal(cli("install", "--host", "claude,codex,opencode").status, 1);
+    assert.deepEqual(entries(), before);
+    assert.equal(read(file), body);
+  }
+});
+
+test("external instruction links allow purge unless managed blocks remain", { skip: process.platform === "win32" }, t => {
+  const { at, files, cli, run, write } = hostSandbox(t);
+  const outside = hostSandbox(t).at("rules");
+  write(outside, "manual");
+  fs.mkdirSync(at(".claude"));
+  fs.symlinkSync(outside, files.claude);
+  run("install", "--host", "codex");
+  write(at(".dotskills/data"), "data");
+  run("uninstall", "--purge-data");
+  assert.ok(!fs.existsSync(at(".dotskills/data")));
+  run("install", "--host", "codex");
+  write(outside, installed("claude", "manual"));
+  const result = cli("uninstall");
+  assert.equal(result.status, 1);
+  assert.match(result.stdout + result.stderr, /블록이 남아/);
+  assert.match(read(outside), /BEGIN dotskills-/);
+});
+
+test("custom Grok home supplies the actual journal command", t => {
+  const { at, env, run } = hostSandbox(t);
+  env.GROK_HOME = at("custom-grok");
+  run("install", "--host", "grok", "--with", "master-prompt,project-journal");
+  assert.match(read(at("custom-grok/AGENTS.md")), /custom-grok\/skills\/project-journal\/scripts\/worklog.mjs/);
+  assert.ok(fs.existsSync(at("custom-grok/skills/project-journal/scripts/worklog.mjs")));
+});
+
+test("disabled journal installs neither commands nor skills", t => {
+  for (const config of [false, true]) {
+    const { at, files, run, write } = hostSandbox(t);
+    if (config) write(at(".dotskills/config.json"), '{"version":1,"enabledPlugins":{"project-journal":false}}');
+    run("install", "--host", "claude,codex,grok", "--with", "master-prompt", ...(config ? [] : ["--without", "project-journal"]));
+    assert.doesNotMatch(read(files.grok), /worklog\.|--agent grok/);
+    assert.doesNotMatch(read(files.codex), /worklog.mjs/);
+    assert.ok(!fs.existsSync(at(".codex/skills/project-journal")));
+    run("uninstall");
+    assert.equal(read(files.grok), "");
+  }
+});
+
+test("Claude reconciles managed Grok and doctor detects lost inheritance", t => {
+  const { home, env, files, install } = hostSandbox(t);
+  assert.ok(install("grok").ok && install("claude").ok);
+  assert.doesNotMatch(read(files.grok), /BEGIN dotskills-master/);
+  fs.unlinkSync(files.claude);
+  assert.ok(rulesOf(inspectInstructions({ home, env }), "grok").includes("missing-inheritance"));
+  assert.ok(install("grok").ok);
+  assert.match(read(files.grok), /BEGIN dotskills-master/);
+});
+
+test("read-only instruction parent rejects every host before writes", { skip: process.platform === "win32" || process.getuid() === 0 }, t => {
+  const { home, at, cli } = hostSandbox(t);
+  fs.mkdirSync(at(".gemini/config"), { recursive: true });
+  fs.chmodSync(at(".gemini"), 0o555);
+  try {
+    const entries = () => fs.readdirSync(home, { recursive: true });
+    const before = entries();
+    assert.equal(cli("install", "--host", "claude,antigravity", "--with", "master-prompt").status, 1);
+    assert.deepEqual(entries(), before);
+  } finally { fs.chmodSync(at(".gemini"), 0o755); }
+});
+
+test("OpenCode schema alone does not retain a generated config", t => {
+  const { at, run, write } = hostSandbox(t);
+  const file = at(".config/opencode/opencode.json");
+  run("install", "--host", "opencode");
+  write(file, JSON.stringify({ ...JSON.parse(read(file)), $schema: "https://opencode.ai/config.json" }));
+  run("uninstall");
+  assert.ok(!fs.existsSync(file));
+});

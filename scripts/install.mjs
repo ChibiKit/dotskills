@@ -30,7 +30,7 @@ import { engineCodec } from "./lib/hooks/mode.mjs";
 import { HostConfigPatch, writtenRecords } from "./lib/host-config-patch.mjs";
 import { confineHostEnv } from "./lib/hostless-env.mjs";
 import { retireLegacyDecisionHooks } from "./lib/legacy-decision-hooks.mjs";
-import { stageOpenCode, discoverAgyConfigDirs } from "./lib/hook-files.mjs";
+import { checkWriteTarget, grokHooksFile, stageOpenCode, discoverAgyConfigDirs } from "./lib/hook-files.mjs";
 import { seedLocalState } from "./lib/local-defaults.mjs";
 import { detectMachine, writeMachine } from "./lib/machine.mjs";
 import { installMasterPrompt } from "./lib/master-prompt-install.mjs";
@@ -38,7 +38,7 @@ import { claimReplaced, collectOwned, disablePlugins, ownedChecker, readManifest
 import { installPluginHooks } from "./lib/plugin-hooks-install.mjs";
 import { syncTmpcleanProtect } from "./lib/protect-discover.mjs";
 import { installPushCleanupHooks } from "./lib/push-cleanup-install.mjs";
-import { loadLocalPlugins, loadRegistry, missingRequirements, resolveHosts, resolvePlugins, RETIRED_PLUGINS } from "./lib/registry.mjs";
+import { hostSkillRoots, loadLocalPlugins, loadRegistry, missingRequirements, resolveHosts, resolvePlugins, RETIRED_PLUGINS } from "./lib/registry.mjs";
 import { installStandaloneSkill } from "./lib/standalone-skill-install.mjs";
 import { installTierGuardHooks } from "./lib/tier-guard-install.mjs";
 
@@ -110,8 +110,31 @@ async function run(args, env, home) {
     return 1;
   }
   const isEnabled = (name) => resolved.get(name)?.enabled === true;
+  const journal = isEnabled("project-journal");
+  const openCodeConfig = path.join(env.OPENCODE_CONFIG_DIR || path.join(home, ".config", "opencode"), "opencode.json");
+  try {
+    const preview = new HostConfigPatch({ dry: true });
+    const targets = {
+      claude: [path.join(env.CLAUDE_HOME || path.join(home, ".claude"), "settings.json")],
+      codex: codexHomes({ home, env }).map(dir => path.join(dir, "hooks.json")),
+      antigravity: discoverAgyConfigDirs({ home, env }).map(dir => path.join(dir, "hooks.json")),
+      grok: [grokHooksFile({ home, env })],
+      opencode: [openCodeConfig],
+    };
+    const roots = hostSkillRoots({ home, env });
+    for (const host of hosts) for (const dir of roots[host]) checkWriteTarget(path.join(dir, "SKILL.md"));
+    if (hosts.includes("opencode")) checkWriteTarget(path.join(path.dirname(openCodeConfig), "plugins", "index.js"));
+    for (const host of hosts) for (const file of targets[host]) {
+      checkWriteTarget(file);
+      if (host === "opencode") stageOpenCode({ configs: preview, file, dry: true });
+      else preview.editJson(file, () => {});
+    }
+  } catch (error) {
+    console.error(error.message);
+    return 1;
+  }
   if (isEnabled("master-prompt")) {
-    const check = installMasterPrompt({ root: ROOT, home, env, hosts, dry: true, pruneProjectRules: flags.has("--prune-project-rules") });
+    const check = installMasterPrompt({ root: ROOT, home, env, hosts, journal, dry: true, pruneProjectRules: flags.has("--prune-project-rules") });
     if (!check.ok) {
       for (const note of check.notes) console.error(note);
       return 1;
@@ -125,7 +148,6 @@ async function run(args, env, home) {
   for (const [name, { enabled, reason }] of resolved) if (!enabled) console.log(`  skipped: ${name} (${reason})`);
 
   // 호스트 설정은 여기에 모았다가 훅 등록이 끝난 자리에서 파일마다 한 번만 쓴다.
-  const openCodeConfig = path.join(env.OPENCODE_CONFIG_DIR || path.join(home, ".config", "opencode"), "opencode.json");
   const missing = [openCodeConfig, ...[...codexHomes({ home, env }), ...discoverAgyConfigDirs({ home, env })]
     .map(dir => path.join(dir, "hooks.json"))].filter(file => !fs.existsSync(file));
   const configs = new HostConfigPatch({ dry, codec: engineCodec({ home, env }) });
@@ -235,7 +257,7 @@ async function run(args, env, home) {
   if (isEnabled("verify-harness") && hosts.includes("opencode")) {
     placeSkill({ skillName: "verify-harness", source: path.join(ROOT, "plugins", "verify-harness"), hosts: ["opencode"] });
   }
-  if (isEnabled("master-prompt")) step(installMasterPrompt({ ...common, pruneProjectRules: flags.has("--prune-project-rules") }));
+  if (isEnabled("master-prompt")) step(installMasterPrompt({ ...common, journal, pruneProjectRules: flags.has("--prune-project-rules") }));
 
   // 결정 훅과 로컬 플러그인의 훅. 옛 사본의 결정 훅을 먼저 멈춰, 두 벌이 함께 도는 순간이 없게 한다.
   if (isEnabled("decision-memory")) step(retireLegacyDecisionHooks(common));

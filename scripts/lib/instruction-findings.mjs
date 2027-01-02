@@ -11,12 +11,13 @@ import { pathKey } from "../dotskills-config.mjs";
 import { codexHomes, uniqueDirs } from "./codex-homes.mjs";
 import { discoverAgyConfigDirs, grokHome } from "./hook-files.mjs";
 import { BLOCKS, firstEol, HOST_AGENT, instructionSources, parseInstructionSegments, readInstructionFile, renderBlock, resolveReads } from "./host-instructions.mjs";
-import { isLegacySection } from "./master-prompt-install.mjs";
+import { isGrokAgent, isLegacySection } from "./master-prompt-install.mjs";
 import { hostSkillRoots, RETIRED_PLUGINS } from "./registry.mjs";
 
 const BLOAT_RATIO = 0.6;
 /** 규칙과 심각도. 적은 순서가 같은 심각도 안에서 보이는 순서다. */
 const RULES = {
+  "missing-inheritance": "fail",
   "broken-marker": "fail",
   "dup-effective": "warn",
   "conflict-agent": "warn",
@@ -103,6 +104,10 @@ export function inspectInstructions({ home, env }) {
 
   for (const { host, effectiveFiles, directFiles, limitBytes } of reads) {
     const docs = effectiveFiles.map(read);
+    if (host === "grok" && docs.some(doc => doc.segments.some(isGrokAgent)) &&
+        !BLOCKS.every(({ id }) => docs.some(doc => doc.segments.some(segment => segment.kind === "owned" && segment.id === id)))) {
+      add("missing-inheritance", [host], "Grok is missing inherited Claude rules. Reinstall master-prompt for Grok.");
+    }
     const twice = BLOCKS.filter(({ id }) => docs.filter((doc) => doc.segments.some((segment) => segment.kind === "owned" && segment.id === id)).length > 1);
     if (twice.length) add("dup-effective", [host], `함께 읽는 파일들에 dotskills 블록 ${twice.length}개가 겹칩니다`);
     const agents = new Set(docs.flatMap((doc) => [...doc.segments.map((segment) => segment.prose).join("").matchAll(/worklog\.mjs[^\n]*?--agent\s+([\w-]+)/g)].map((match) => match[1])));
@@ -132,7 +137,9 @@ export function inspectInstructions({ home, env }) {
     const stale = segments.flatMap((segment) => {
       if (segment.kind !== "owned" || segment.duplicate) return [];
       const tail = /(?:\r?\n)?$/.exec(segment.raw)[0];
-      const fresh = renderBlock(segment.id, BLOCKS.find(({ id }) => id === segment.id).body(host), firstEol(segment.raw) || eol) + tail;
+      const block = BLOCKS.find(({ id }) => id === segment.id);
+      const journal = segment.raw.includes("worklog.mjs") || !segment.raw.includes("JOURNAL.md");
+      const fresh = renderBlock(segment.id, block.body(host, { home, env, journal }), firstEol(segment.raw) || eol) + tail;
       return fresh === segment.raw ? [] : [[segment, fresh]];
     });
     if (stale.length) add("stale-block", [host], `dotskills 블록 ${stale.length}개가 지금 판과 다릅니다`, { file, segments: stale.map(([segment]) => segment), edits: stale });

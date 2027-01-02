@@ -24,7 +24,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadLocalState, pathKey } from "../dotskills-config.mjs";
-import { writeTextAtomic } from "./hook-files.mjs";
+import { checkWriteTarget, writeTextAtomic } from "./hook-files.mjs";
 import {
   backupBytes, claudeCompatOff, beginMarker, BLOCKS, BrokenMarkerError, endMarker, fileGuard, firstEol, globalInstructionFiles,
   instructionSources, instructionStateDir, markerId, parseInstructionSegments, readInstructionFile, renderBlock, sha256, stateId,
@@ -81,7 +81,7 @@ export function upsertBlock(content, begin, end, body, { anchor = "" } = {}) {
   return bom + block + eol + (segments.length ? eol + content.slice(bom.length) : "");
 }
 
-const upsertOwned = (content, { id, body }, host, anchor) => upsertBlock(content, beginMarker(id), endMarker(id), body(host), { anchor: anchor ? endMarker(anchor.id) : "" });
+const upsertOwned = (content, { id, body }, host, anchor, options) => upsertBlock(content, beginMarker(id), endMarker(id), body(host, options), { anchor: anchor ? endMarker(anchor.id) : "" });
 
 /** 1층 핵심 원칙 블록을 넣거나 갱신한다. 없으면 파일 최상단에 붙인다. */
 export const upsertPrinciplesBlock = (content) => upsertOwned(content, BLOCKS[0]);
@@ -114,18 +114,20 @@ const isRedundant = (segment) => isLegacySection(segment) && linesOf(segment.raw
  *  - 그다음 공통 블록을 principles 블록 뒤(없으면 최상단)에 차례로 둔다.
  *  - censor_unlock 등 그 밖의 사용자 마커·섹션은 건드리지 않는다.
  */
-export function upsertCommonBlocks(content, host, { pruneHeadings = [] } = {}) {
+export function upsertCommonBlocks(content, host, { pruneHeadings = [], ...options } = {}) {
   let out = removeSections(content, (segment) => isRedundant(segment) || pruneHeadings.some((heading) => hasHeading(segment, heading)));
-  for (const [index, block] of BLOCKS.entries()) if (index) out = upsertOwned(out, block, host, BLOCKS[index - 1]);
+  for (const [index, block] of BLOCKS.entries()) if (index) out = upsertOwned(out, block, host, BLOCKS[index - 1], options);
   return out;
 }
 
 const grokAgent = {
   id: "dotskills-grok-worklog",
-  body: () => "For Grok sessions, use --agent grok when appending to the inherited worklog.",
+  body: (_host, { journal = true } = {}) => journal
+    ? "For Grok sessions, use --agent grok when appending to the inherited worklog."
+    : "Grok inherits the managed rules from Claude.",
 };
-const isGrokAgent = segment => segment?.kind === "foreign" && segment.id === grokAgent.id &&
-  segment.raw.trimEnd() === renderBlock(grokAgent.id, grokAgent.body(), firstEol(segment.raw));
+export const isGrokAgent = segment => segment?.kind === "foreign" && segment.id === grokAgent.id &&
+  [true, false].some(journal => segment.raw.trimEnd() === renderBlock(grokAgent.id, grokAgent.body("grok", { journal }), firstEol(segment.raw)));
 
 /** 이 모듈이 넣은 블록과 그 뒤의 빈 줄 하나만 뺀다. 넣을 때처럼 마커가 하나라도 손상됐으면 BrokenMarkerError 를 던진다. 우리 블록이 남의 블록 안의 예시일 수 있다. */
 export function removeCommonBlocks(content) {
@@ -149,6 +151,7 @@ export function installMasterPrompt({
   env = process.env,
   dry = false,
   pruneProjectRules = false,
+  journal = true,
   hosts = ALL_HOSTS,
   isOwned,
 } = {}) {
@@ -169,7 +172,8 @@ export function installMasterPrompt({
   // ---- 1층: 다섯 호스트 글로벌 지시문 파일에 핵심 원칙 블록 삽입·갱신 ----
   const sources = instructionSources({ home, env });
   const claude = sources.find(source => source.host === "claude");
-  const globalFiles = sources.filter((source) => source.role === "source" && hosts.includes(source.host));
+  const globalFiles = sources.filter((source) => source.role === "source" && (hosts.includes(source.host) ||
+    (source.host === "grok" && hosts.includes("claude") && source.writable && fs.existsSync(source.file))));
   const pruneHeadings = pruneProjectRules ? loadLocalState({ env, home }).projectRuleHeadings : [];
   const tier1 = [];
   const dotHome = env.DOTSKILLS_HOME || path.join(home, ".dotskills"), backupDir = instructionStateDir(dotHome, `install-${stateId()}`);
@@ -185,6 +189,7 @@ export function installMasterPrompt({
     owners.set(key, host);
     try {
       const before = readInstructionFile(file), isCurrent = fileGuard(file, before?.sha256 ?? null), prev = before?.text ?? "";
+      if (!hosts.includes(host) && !before?.segments.some(segment => segment.kind === "owned" || isGrokAgent(segment))) continue;
       const unreadable = before?.issues.filter((issue) => issue.reason === "invalid-utf8") ?? [];
       if (unreadable.length) throw new BrokenMarkerError(unreadable, file);
       let inherited = false;
@@ -195,9 +200,10 @@ export function installMasterPrompt({
       }
       const cleaned = inherited || before?.segments.some(isGrokAgent) ? removeCommonBlocks(prev) : prev;
       const next = inherited
-        ? upsertOwned(cleaned, grokAgent, host)
-        : upsertCommonBlocks(upsertPrinciplesBlock(cleaned), host, { pruneHeadings });
+        ? upsertOwned(cleaned, grokAgent, host, null, { journal })
+        : upsertCommonBlocks(upsertPrinciplesBlock(cleaned), host, { pruneHeadings, home, env, journal });
       const written = next !== prev;
+      if (written) checkWriteTarget(file);
       if (written && !dry) pending.push({ host, file, before, next, isCurrent });
       tier1.push({ host, file, written });
       if (written) notes.push(`${host} 핵심 원칙 블록 ${prev === "" ? "생성" : "갱신"}: ${file}`);
@@ -239,11 +245,11 @@ export function installMasterPrompt({
   }
   // ---- 2층: 온디맨드 스킬과 업무일지 명령 배치 ----
   const journalHosts = hosts.filter(host => host !== "claude");
-  if (journalHosts.length) {
-    const journal = installStandaloneSkill({ root, home, env, dry, hosts: journalHosts, isOwned,
+  if (journal && journalHosts.length) {
+    const placed = installStandaloneSkill({ root, home, env, dry, hosts: journalHosts, isOwned,
       skillName: "project-journal", source: path.join(root, "plugins", "project-journal") });
-    if (!journal.ok) ok = false;
-    notes.push(...journal.notes);
+    if (!placed.ok) ok = false;
+    notes.push(...placed.notes);
   }
   const skill = installStandaloneSkill({ skillName: SKILL_NAME, root, home, env, dry, hosts, isOwned });
   if (!skill.ok) ok = false;
