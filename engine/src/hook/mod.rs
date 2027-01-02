@@ -8,6 +8,7 @@
 //! 되돌리기: `dotskills hook-mode js`, 또는 환경변수 `DOTSKILLS_HOOK_ENGINE=js`.
 mod brief;
 mod env_dump;
+pub mod profile;
 mod gate;
 mod inline_code;
 mod js;
@@ -167,6 +168,9 @@ pub fn classify(host: Host, event: Event, raw: &[u8], env: Env) -> Plan {
     let Some(call) = serde_json::from_slice(raw).ok().and_then(|v: Value| NormalizedHookEvent::from_payload(host, event, &v)) else {
         return Plan::Pass;
     };
+    if event == Event::SessionStart && !profile::WorkerProfile::current().runs(profile::GuardTier::Optional) {
+        return Plan::Pass;
+    }
     if env.under_grok && matches!(host, Host::Claude | Host::Codex) {
         return Plan::Pass;
     }
@@ -175,7 +179,7 @@ pub fn classify(host: Host, event: Event, raw: &[u8], env: Env) -> Plan {
         Event::PreToolUse if call.source.as_deref() != Some("poll_event") && call.tool.as_ref().is_some_and(env_dump::dumps_env) => {
             Plan::Deny(env_dump::GUIDANCE)
         }
-        Event::PreToolUse if env.worker || call.source.as_deref() == Some("poll_event") => Plan::Pass,
+        Event::PreToolUse if skipped() || env.worker || call.source.as_deref() == Some("poll_event") => Plan::Pass,
         Event::PreToolUse => match call.tool.as_ref().and_then(target::call_target) {
             Some(target) => Plan::Native(Box::new(call), Work::Gate(target)),
             None => Plan::Pass,
@@ -366,7 +370,7 @@ pub fn run(args: &[OsString]) -> i32 {
     let mut raw = Vec::new();
     let _ = std::io::stdin().lock().read_to_end(&mut raw);
     let (output, path, code) = match words.first().and_then(|name| Event::parse(name)) {
-        Some(event) if !skipped() => respond(host, event, value_of("--target").map(|t| t.to_string()), &raw),
+        Some(event) if event == Event::PreToolUse || !skipped() => respond(host, event, value_of("--target").map(|t| t.to_string()), &raw),
         // 건너뛰라고 했거나 맡지 않는 이벤트.
         _ => (render::nothing(host), "pass", 0),
     };
@@ -375,4 +379,13 @@ pub fn run(args: &[OsString]) -> i32 {
         eprintln!("dotskills hook: {path} {}us", started.elapsed().as_micros());
     }
     code
+}
+#[cfg(test)]
+#[test]
+fn mandatory_profiles() {
+    use profile::*;
+    for p in [WorkerProfile::Isolated, WorkerProfile::Minimal, WorkerProfile::Full] {
+        assert!(p.runs(GuardTier::Mandatory));
+        assert_eq!(p.runs(GuardTier::Optional), p == WorkerProfile::Full);
+    }
 }

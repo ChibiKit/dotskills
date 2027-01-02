@@ -57,6 +57,11 @@ fn segments_overlap(a: &str, b: &str) -> bool {
 
 /// 중괄호의 선택지마다 글롭 하나.
 fn readings(segment: &str) -> Vec<Vec<Glob>> {
+    expand(segment).unwrap_or_else(|| vec![vec![Glob::Star]])
+}
+
+// Authorization must not widen a pattern when brace expansion exceeds the budget.
+fn expand(segment: &str) -> Option<Vec<Vec<Glob>>> {
     let mut out: Vec<Vec<Glob>> = vec![Vec::new()];
     let mut rest = segment;
     while let Some(c) = rest.chars().next() {
@@ -67,9 +72,13 @@ fn readings(segment: &str) -> Vec<Vec<Glob>> {
             '{' => match group(rest) {
                 None => (vec![vec![letter(c)]], 1),
                 Some((choices, used)) => {
-                    let options: Vec<_> = choices.iter().flat_map(|choice| readings(choice)).collect();
-                    let fits = !options.is_empty() && out.len() * options.len() <= MAX_READINGS;
-                    (if fits { options } else { vec![vec![Glob::Star]] }, used)
+                    let mut options = Vec::new();
+                    for choice in choices {
+                        options.extend(expand(choice)?);
+                        if out.len() * options.len() > MAX_READINGS { return None; }
+                    }
+                    if options.is_empty() { return None; }
+                    (options, used)
                 }
             },
             c => (vec![c.to_lowercase().map(letter).collect()], c.len_utf8()),
@@ -77,7 +86,34 @@ fn readings(segment: &str) -> Vec<Vec<Glob>> {
         out = out.iter().flat_map(|head| options.iter().map(move |tail| [head.as_slice(), tail.as_slice()].concat())).collect();
         rest = &rest[used..];
     }
-    out
+    Some(out)
+}
+
+/// Match a concrete Git path, never interpreting the filename as a second glob.
+pub(super) fn covers(pattern: &str, file: &str) -> bool {
+    let pattern = pattern.split_once("::").map_or(pattern, |(path, _)| path);
+    if !pattern.contains(['*','?','[','{']) {
+        let (p, f) = (pattern.to_lowercase(), file.to_lowercase());
+        return p == f || f.strip_prefix(&p).is_some_and(|tail| tail.starts_with('/'));
+    }
+    let parts: Vec<_> = file.split('/').collect();
+    let mut matched = vec![false; parts.len() + 1];
+    matched[0] = true;
+    for part in pattern.split('/') {
+        if part == "**" {
+            for i in 1..matched.len() { matched[i] |= matched[i-1]; }
+        } else {
+            let Some(options) = expand(part) else { return false; };
+            for i in (1..matched.len()).rev() {
+                matched[i] = matched[i-1] && {
+                    let literal: Vec<_> = parts[i-1].to_lowercase().chars().map(letter).collect();
+                    options.iter().any(|tokens| tokens_overlap(tokens, &literal))
+                };
+            }
+            matched[0] = false;
+        }
+    }
+    matched[parts.len()]
 }
 
 fn letter(c: char) -> Glob {

@@ -1,4 +1,4 @@
-// 4순위 판단이 띄운 CLI(DOTSKILLS_SKIP_HOOKS=1) 안에서는 등록된 훅이 하나도 일하지 않아야 한다. 같은 호출이 평소에는 일한다는 것도 함께 본다.
+// 필수 가드는 작업자에서도 호출하고 자문 훅만 생략한다.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -27,8 +27,8 @@ function fixture(t) {
   write(path.join(dot, "hooks", "opencode-models-sync.mjs"), `import fs from "node:fs";\nexport const syncOpenCodeProviderModels = async () => fs.writeFileSync(${JSON.stringify(path.join(dot, "synced"))}, "1");\n`);
   const env = { ...hostlessEnv(), HOME: home, USERPROFILE: home, DOTSKILLS_HOME: dot, DOTSKILLS_GORTEX_BIN: path.join(base, "gortex.exe"), DOTSKILLS_GORTEX_NO_SPAWN: "1" };
   for (const name of ["DOTSKILLS_TEST_TMP", "DUALTRACK_CODEX", "BLIND_AUDIT_WORKER", "DOTSKILLS_SKIP_GORTEX", "DOTSKILLS_SKILL_ROUTE", "DM_CLI"]) delete env[name];
-  const run = (file, args, input, skip) => {
-    const r = spawnSync(process.execPath, [file, ...args], { env: { ...env, ...(skip ? { DOTSKILLS_SKIP_HOOKS: skip } : {}) }, cwd: work, input: JSON.stringify({ cwd: work, session_id: "s", ...input }), encoding: "utf8", windowsHide: true, timeout: 60000 });
+  const run = (file, args, input, skip, profile = 'full') => {
+    const r = spawnSync(process.execPath, [file, ...args], { env: { ...env, DOTSKILLS_PROFILE: profile, ...(skip ? { DOTSKILLS_SKIP_HOOKS: skip } : {}) }, cwd: work, input: JSON.stringify({ cwd: work, session_id: "s", ...input }), encoding: "utf8", windowsHide: true, timeout: 60000 });
     assert.equal(r.status, 0, `${file}\n${r.stderr}`);
     return r.stdout.trim();
   };
@@ -81,10 +81,15 @@ test("등록된 훅 파일마다 시험할 호출이 있다", () => {
 });
 
 for (const [name, prepare] of Object.entries(CALLS)) {
-  test(`DOTSKILLS_SKIP_HOOKS=1: ${name} 은 아무 일도 하지 않는다`, (t) => {
+  test(`DOTSKILLS_SKIP_HOOKS=1: ${name} 의 필수 여부를 따른다`, (t) => {
     const f = fixture(t), [plugin, handler] = name.split("/"), file = path.join(ROOT, "plugins", plugin, "hooks-handlers", `${handler}.mjs`);
     const input = prepare(f), before = snapshot(f.base);
     const skipped = f.run(file, [], input, "1");
+    if (name.startsWith("verify-harness/on-pre-") || name === "verify-harness/on-hub-pretool") {
+      assert.match(skipped, /deny/);
+      assert.equal(skipped, f.run(file, [], input, "0"));
+      return;
+    }
     assert.ok(SILENT.has(skipped), `건너뛰지 않았다: ${skipped}`);
     assert.ok(snapshot(f.base) === before, "건너뛰지 않았다: 파일을 바꿨다");
     const normal = f.run(file, [], input, "0");
@@ -98,9 +103,14 @@ for (const [host, event, target, input] of [
   ["run", "PreToolUse", "verify-harness/hooks/hooks.json", { tool: "bash", input: { command: PYTHON } }],
   ["claude", "SessionStart", "", { source: "startup" }],
 ]) {
-  test(`DOTSKILLS_SKIP_HOOKS=1: 훅 다리(${host})는 빈 답으로 끝난다`, (t) => {
+  test(`DOTSKILLS_SKIP_HOOKS=1: 훅 다리(${host})는 필수 가드를 유지한다`, (t) => {
     const f = fixture(t), args = [host, event, path.join(ROOT, "plugins", target)], before = snapshot(f.base);
     const skipped = f.run(BRIDGE, args, input, "1");
+    if (event === "PreToolUse") {
+      assert.ok(!SILENT.has(skipped));
+      assert.equal(skipped, f.run(BRIDGE, args, input, "0"));
+      return;
+    }
     assert.ok(SILENT.has(skipped), `건너뛰지 않았다: ${skipped}`);
     assert.ok(snapshot(f.base) === before, "건너뛰지 않았다: 파일을 바꿨다");
     const normal = f.run(BRIDGE, args, input, "0");
@@ -122,3 +132,13 @@ test("DOTSKILLS_SKIP_HOOKS=1: OpenCode 플러그인은 훅을 하나도 등록�
   assert.deepEqual(await names("1"), []);
   assert.ok((await names("0")).length > 3);
 });
+
+for (const plugin of ["project-journal","verify-harness","decision-memory","gortex"]) {
+  test("direct SessionStart respects worker profile: " + plugin, t => {
+    const f = fixture(t);
+    const file = path.join(ROOT, "plugins", plugin, "hooks-handlers", plugin === "decision-memory" ? "on-session.mjs" : "on-session-start.mjs");
+    const input = {hook_event_name:"SessionStart"};
+    for (const profile of ["isolated","minimal"]) assert.ok(SILENT.has(f.run(file, [], input, "0", profile)));
+    assert.ok(!SILENT.has(f.run(file, [], input, "0", "full")));
+  });
+}

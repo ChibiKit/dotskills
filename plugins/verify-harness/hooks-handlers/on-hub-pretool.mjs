@@ -18,7 +18,8 @@ export async function handle(inp) {
 }
 
 const isMain = () => { try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return false; } };
-if (isMain() && process.env.DOTSKILLS_SKIP_HOOKS !== "1") {
+// 작업 흐름은 필수 가드라 DOTSKILLS_SKIP_HOOKS 에도 쉬지 않는다.
+if (isMain()) {
   let input = null;
   try { input = JSON.parse(fs.readFileSync(0, "utf8")); } catch { /* 깨진 입력은 null 로 넘긴다. 허브 안이면 막는다. */ }
   const output = await handle(input);

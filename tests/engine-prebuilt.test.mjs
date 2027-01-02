@@ -9,6 +9,15 @@ import { once } from "node:events";
 import { downloadEngine, engineAssetName, engineSourceHash, fetchPrebuiltEngine } from "../scripts/lib/engine-prebuilt.mjs";
 import { createTempDir, removeTempDir } from "../scripts/lib/tmp-cleanup.mjs";
 
+test("embedded privacy rules affect the prebuilt source hash", () => sandbox(({ root }) => {
+  const file = path.join(root, "scripts", "lib", "privacy-patterns.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "{}");
+  const before = engineSourceHash(root);
+  fs.writeFileSync(file, JSON.stringify({ credential: "changed" }));
+  assert.notEqual(engineSourceHash(root), before);
+}));
+
 function sandbox(run) {
   const base = createTempDir("dotskills-test-prebuilt-"), root = path.join(base, "root"), release = path.join(base, "release"), stage = path.join(base, "stage");
   for (const dir of [path.join(root, "engine", "src"), release, stage]) fs.mkdirSync(dir, { recursive: true });

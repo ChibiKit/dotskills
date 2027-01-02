@@ -21,7 +21,7 @@ let n = 0;
 /** 게이트와 그 의존 파일만 둔 작은 저장소. */
 function repo(files, manifest) {
   const root = path.join(tmp, `r${n++}`);
-  for (const file of ["scripts/privacy-gate.mjs", "scripts/dotskills-config.mjs", "scripts/lib/privacy-scan.mjs", "scripts/lib/public-manifest.mjs"]) w(root, file, fs.readFileSync(path.join(REPO, file)));
+  for (const file of ["scripts/privacy-gate.mjs", "scripts/dotskills-config.mjs", "scripts/lib/privacy-scan.mjs", "scripts/lib/privacy-patterns.json", "scripts/lib/public-manifest.mjs"]) w(root, file, fs.readFileSync(path.join(REPO, file)));
   for (const [rel, text] of Object.entries(files)) w(root, rel, text);
   w(root, "public-manifest", manifest.join("\n"));
   return root;
@@ -132,4 +132,25 @@ test("공개판: 이 저장소의 package.json 과 README 는 공개판에서 �
     : Object.fromEntries(["package.json", "README.md"].map((file) => [file, fs.readFileSync(path.join(REPO, file), "utf8")]));
   assert.deepEqual(JSON.parse(text["package.json"]).scripts, { test: "node scripts/test-all.mjs" });
   assert.doesNotMatch(text["README.md"], /privacy-gate|public-manifest/);
+});
+test("escaped Windows home after a literal newline escape", () => {
+  assert.deepEqual(rules(join("\\n", "C:", "\\\\Users\\\\", "realperson")), ["user-home"]);
+  assert.deepEqual(rules("https://example.com/home/page"), []);
+});
+
+test("credential suffixes and bare assignments", () => {
+  const value = "hunter2".repeat(2);
+  for (const prefix of ["DB_PASSWORD=", "PASSWORD=", "password: "]) assert.deepEqual(rules(prefix + value), ["secret"]);
+  for (const key of ["client_secret", "access_token"]) assert.deepEqual(rules(JSON.stringify({ [key]: value })), ["secret"]);
+  assert.deepEqual(rules(join("redis://:", value, "@host")), ["secret"]);
+  assert.deepEqual(rules(join('DB_PASSWORD="', value, '"')), ["secret"]);
+  for (const safe of ['DB_PASSWORD="$DB_PASSWORD_FROM_ENV"', "password: alphabet", "PASSWORD=abc1234", "let token = &found[0];"]) {
+    assert.deepEqual(rules(safe), []);
+  }
+});
+
+test("quoted credentials and URL credentials are private, identifiers are not", () => {
+  assert.deepEqual(rules(join('{"password": "',"hunter2".repeat(2),'"}')),["secret"]);
+  assert.deepEqual(rules(join("postgres://","u:pa55word99","@h/db")),["secret"]);
+  for (const line of ["let token = generate_token();", "token: CancellationToken,"]) assert.deepEqual(rules(line),[]);
 });

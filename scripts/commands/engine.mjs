@@ -25,13 +25,14 @@ export const HUB = {
   commands: {
     init: [], spec: ["create", "propose", "revise", "list", "show", "approve", "add-node", "conflicts", "resolve-conflict"],
     issue: ["list", "show", "create", "move", "link-spec", "set-owns", "add-constraint"], claim: [], event: [], stamp: [], artifact: ["list", "add"],
-    brief: [], checkpoint: [], "guard-check": [], "import-linear": [], serve: [],
+    brief: [], next: [], recall: [], pregate: [], checkpoint: [], "guard-check": [], "import-linear": [], serve: [],
   },
-  switches: ["--json", "--auto", "--open", "--no-open", "--verify", "--release", "--checked", "--immutable", "--semantic", "--force-new", "--strict-budget"],
+  switches: ["--json", "--auto", "--open", "--no-open", "--verify", "--release", "--checked", "--immutable", "--semantic", "--force-new", "--strict-budget", "--srpt", "--claim", "--delta", "--with-recall"],
   values: ["--root", "--db", "--issue", "--spec", "--agent", "--title", "--north-star", "--author", "--created-by", "--kind", "--body", "--priority", "--position",
     "--goal", "--parent", "--assignee", "--owns", "--reads", "--fails", "--needs", "--verify-cmd", "--to", "--status", "--brief-hash", "--summary", "--payload", "--stage", "--sha",
     "--test-cmd", "--test-summary", "--reviewer", "--artifact-sha256", "--verdict", "--notes", "--file", "--mime", "--format", "--budget-tokens", "--host", "--port", "--nodes-json",
-    "--note", "--action", "--add-node", "--amended-text", "--context-window", "--budget-ratio", "--base-version", "--base-nodes"],
+    "--note", "--action", "--add-node", "--amended-text", "--context-window", "--budget-ratio", "--base-version", "--base-nodes",
+    "--query", "--since", "--top", "--repo", "--base"],
 };
 
 /** hub — 명세·이슈·소유권·증거를 한 파일에 두는 작업 허브. */

@@ -195,6 +195,25 @@ pub fn route(hub: &Hub, request: &Request, path: &[&str]) -> ApiResult<Response>
             Response::ok(hub.write(|store| store.resolve_conflict(conflict, how, &choice.note, &author))?)
         }
 
+        (Post, ["issues", "next"]) => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Next {
+                spec: Option<SpecId>,
+                #[serde(default)]
+                srpt: bool,
+                #[serde(default)]
+                claim: bool,
+                agent: Option<String>,
+            }
+            let next: Next = request.json()?;
+            let agent = if next.claim {
+                Some(next.agent.as_deref().ok_or_else(|| HubError::invalid("missing agent"))?)
+            } else {
+                None
+            };
+            Response::ok(hub.write(|s| super::scheduler::next(s, next.spec, next.srpt, agent))?)
+        }
         (Get, ["issues"]) => {
             let wanted = IssueFilter { status: filter(request, "status")?, spec_id: filter(request, "specId")? };
             Response::ok(hub.store()?.list_issue_summaries(wanted)?)

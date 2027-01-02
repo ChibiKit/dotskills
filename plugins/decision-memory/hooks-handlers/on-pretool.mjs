@@ -43,11 +43,11 @@ const decisions = defineHook('', async call => {
 
 /**
  * 언제나 막는 호출이면 그 사유. defineHook 이 거르는 작업자도 도구를 쓰므로 먼저 본다.
- * 쉬라는 표시와 Grok 이 대신 돌린 Claude 등록은 defineHook 과 같이 비킨다.
+ * 쉬라는 표시(DOTSKILLS_SKIP_HOOKS)가 있어도 막는다. Grok 이 대신 돌린 Claude 등록은 defineHook 과 같이 비킨다.
  */
 function alwaysDenied(input) {
-  const { DOTSKILLS_SKIP_HOOKS, GROK_HOOK_EVENT, DOTSKILLS_HOOK_BRIDGE } = process.env;
-  if (DOTSKILLS_SKIP_HOOKS === '1' || (GROK_HOOK_EVENT && !DOTSKILLS_HOOK_BRIDGE)) return null;
+  const { GROK_HOOK_EVENT, DOTSKILLS_HOOK_BRIDGE } = process.env;
+  if (GROK_HOOK_EVENT && !DOTSKILLS_HOOK_BRIDGE) return null;
   const is = found => { try { return found(input?.tool_name, input?.tool_input); } catch { return false; } };
   if (is(readsPrivateKey)) return keyGuidance();
   return input?.source !== 'poll_event' && is(dumpsEnv) ? GUIDANCE : null;

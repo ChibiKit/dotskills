@@ -240,7 +240,7 @@ impl HubStore {
     }
 
     /// 스탬프의 커밋을 확인할 곳. 작업하는 폴더가 저장소 밖이면 데이터베이스가 놓인 폴더를 본다.
-    fn commits(&self) -> CommitSource {
+    pub(super) fn commits(&self) -> CommitSource {
         CommitSource::new([self.root(), self.path.parent().unwrap_or(Path::new("")).into()])
     }
 

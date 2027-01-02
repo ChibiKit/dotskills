@@ -74,10 +74,33 @@ export const HELP = {
   query       <keywords...> [--root DIR] [--db FILE] [--limit N] [--json] [--with-guide]
   check       [--root DIR] [--recursive] [--strict]   MODULE_MAP.md 를 디스크의 파일과 맞춰 본다`,
   },
+  worker: {
+    en: `dotskills worker config --host HOST --profile full|isolated|minimal [--server NAME]... [--skill PATH]... [--guards FILE]
+
+  Prints the launch plan of a worker as JSON and starts nothing.
+
+  --host NAME     claude, codex, antigravity, opencode or grok
+  --profile NAME  full, isolated or minimal
+  --server NAME   a Codex MCP server to turn off; repeat for each
+  --skill PATH    a Codex skill to turn off; repeat for each
+  --guards FILE   JSON that maps every required guard to its command`,
+    ko: `dotskills worker config --host HOST --profile full|isolated|minimal [--server NAME]... [--skill PATH]... [--guards FILE]
+
+  작업자를 띄울 계획을 JSON 으로 보이고 아무것도 실행하지 않는다.
+
+  --host NAME     claude, codex, antigravity, opencode, grok
+  --profile NAME  full, isolated, minimal
+  --server NAME   끌 Codex MCP 서버. 여러 번 적을 수 있다
+  --skill PATH    끌 Codex 스킬. 여러 번 적을 수 있다
+  --guards FILE   필수 가드마다 명령을 적은 JSON`,
+  },
   hub: {
     en: `dotskills hub <command> [--root DIR | --db FILE] [--json]
 
   init        create the hub database
+  next        [--srpt] [--spec ID] [--claim --agent NAME]   show or claim the next ready issue
+  recall      --query TEXT [--top N]   search the hub, JOURNAL.md and decision memory
+  pregate     --issue ID [--repo DIR] [--base SHA]   check ownership and leaks, then run the verification command of a trusted issue
   spec        create, propose, revise and approve specs    (dotskills hub spec --help)
   issue       create and move issues                       (dotskills hub issue --help)
   claim       --issue ID --agent NAME [--owns PATHS] [--reads PATHS] [--release]
@@ -85,6 +108,7 @@ export const HELP = {
               [--author MODEL] [--verdict pass|fail] [--artifact-sha256 HASH] [--notes TEXT] [--brief-hash HASH]
   artifact    list [--issue ID] [--spec ID] | add --file FILE --title TEXT [--mime TYPE] [--issue ID] [--spec ID]
   brief       [ISSUE | --agent NAME] [--format compact|json] [--budget-tokens N] [--context-window N] [--budget-ratio R] [--strict-budget]
+  brief       --issue ID --delta [--since SEQ] [--with-recall]   show only what changed
   checkpoint  [ISSUE] --auto | --note TEXT [--agent NAME]
   guard-check [--json]   used by the hooks: judge the tool call given as JSON on standard input. Exits 2 when it is refused
   event       --agent NAME --kind KIND --summary TEXT [--issue ID] [--spec ID] [--payload JSON]
@@ -95,6 +119,9 @@ export const HELP = {
     ko: `dotskills hub <command> [--root DIR | --db FILE] [--json]
 
   init        허브 DB 를 만든다
+  next        [--srpt] [--spec ID] [--claim --agent NAME]   바로 시작할 수 있는 다음 이슈를 보거나 맡는다
+  recall      --query TEXT [--top N]   허브·JOURNAL.md·결정 기억에서 찾는다
+  pregate     --issue ID [--repo DIR] [--base SHA]   소유권과 유출을 보고, 믿는 이슈의 검증 명령을 실행한다
   spec        기획서를 만들고, 제안하고, 고치고, 승인한다    (dotskills hub spec --help)
   issue       이슈를 만들고 옮긴다                           (dotskills hub issue --help)
   claim       --issue ID --agent NAME [--owns PATHS] [--reads PATHS] [--release]
@@ -102,6 +129,7 @@ export const HELP = {
               [--author MODEL] [--verdict pass|fail] [--artifact-sha256 HASH] [--notes TEXT] [--brief-hash HASH]
   artifact    list [--issue ID] [--spec ID] | add --file FILE --title TEXT [--mime TYPE] [--issue ID] [--spec ID]
   brief       [ISSUE | --agent NAME] [--format compact|json] [--budget-tokens N] [--context-window N] [--budget-ratio R] [--strict-budget]
+  brief       --issue ID --delta [--since SEQ] [--with-recall]   바뀐 것만 본다
   checkpoint  [ISSUE] --auto | --note TEXT [--agent NAME]
   guard-check [--json]   훅이 쓴다. 표준 입력의 JSON 으로 받은 도구 호출을 판정하고, 거절이면 2 로 끝난다
   event       --agent NAME --kind KIND --summary TEXT [--issue ID] [--spec ID] [--payload JSON]

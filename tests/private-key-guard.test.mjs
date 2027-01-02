@@ -85,10 +85,10 @@ for (const [host, [args, calls, block, pass]] of Object.entries(HOSTS)) test(`${
   ]));
 });
 
-test("결정을 보지 않는 작업자도 막고, 쉬라는 표시와 Grok 이 대신 돌린 등록은 비킨다", async (t) => {
+test("결정을 보지 않는 작업자와 쉬라는 표시가 있는 실행도 막고, Grok 이 대신 돌린 등록은 비킨다", async (t) => {
   const [args, [call]] = HOSTS.claude, input = call("server.key");
-  for (const worker of ["DUALTRACK_CODEX", "BLIND_AUDIT_WORKER"]) assert.deepEqual((await fire(t, args, input, { [worker]: "1" })).answer, denied);
-  for (const more of [{ DOTSKILLS_SKIP_HOOKS: "1" }, { GROK_HOOK_EVENT: "PreToolUse" }]) assert.deepEqual(await fire(t, args, input, more), { code: 0, answer: {}, err: "" });
+  for (const worker of ["DUALTRACK_CODEX", "BLIND_AUDIT_WORKER", "DOTSKILLS_SKIP_HOOKS"]) assert.deepEqual((await fire(t, args, input, { [worker]: "1" })).answer, denied);
+  assert.deepEqual(await fire(t, args, input, { GROK_HOOK_EVENT: "PreToolUse" }), { code: 0, answer: {}, err: "" });
   const { wants } = await import("../plugins/decision-memory/hooks-handlers/on-pretool.mjs");
   assert.deepEqual(["server.key", "server.pem.pub", "a.md"].map((file) => wants({ tool_name: "read", tool_input: { file_path: file } })), [true, false, false]);
 });

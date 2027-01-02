@@ -32,7 +32,8 @@ export function engineSourceHash(root) {
     if (!fs.existsSync(full)) return [];
     return fs.statSync(full).isDirectory() ? fs.readdirSync(full).flatMap((name) => walk(`${rel}/${name}`)) : [rel];
   };
-  const outside = new Set(), add = (rel) => {
+  // 개인정보 규칙은 엔진에 함께 컴파일되므로 언제나 센다.
+  const outside = new Set(walk("../scripts/lib/privacy-patterns.json")), add = (rel) => {
     const text = fs.readFileSync(path.join(base, rel), "latin1").replaceAll("\r\n", "\n");
     hash.update(`${rel}\0`).update(text, "latin1").update("\0");
     return text;

@@ -13,6 +13,11 @@ pub mod clash;
 pub mod cli;
 mod commit;
 pub mod dag;
+mod scheduler;
+mod recall;
+mod delta_brief;
+mod pregate;
+mod daemon;
 pub mod error;
 mod glob;
 pub mod guardrails;
@@ -38,7 +43,7 @@ mod store_tx;
 pub mod types;
 pub mod workflow;
 
-const USAGE: &str = "usage: dotskills hub init|spec|issue|claim|event|stamp|artifact|brief|checkpoint|guard-check|import-linear|serve ...";
+const USAGE: &str = "usage: dotskills hub init|next|pregate|recall|spec|issue|claim|event|stamp|artifact|brief|checkpoint|guard-check|import-linear|serve ...";
 
 /// `hub` 뒤의 인자를 받아 종료 코드를 돌려준다.
 pub fn run(args: &[String]) -> i32 {
@@ -70,3 +75,5 @@ fn serve(options: cli::ServeOptions) -> cli::Output {
     let config = server::ServerConfig { port: options.port, ..server::ServerConfig::new(options.db) };
     server::serve(config, options.open).map(|()| String::new()).map_err(|e| e.message().to_owned())
 }
+#[cfg(test)]
+mod fast_tests;

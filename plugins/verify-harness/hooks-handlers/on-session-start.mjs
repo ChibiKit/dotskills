@@ -13,6 +13,7 @@ const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
 
 /** 알릴 것이 없으면 null. hook-bridge 는 이 함수를 직접 부른다. */
 export function handle(inp) {
+  if (["minimal", "isolated"].includes(process.env.DOTSKILLS_PROFILE)) return null;
   const cwd = typeof inp?.cwd === "string" && inp.cwd.trim() ? inp.cwd : process.cwd();
   if (!compat.isProjectDir(cwd)) return null;
   const ver = compat.readPluginVersion(pluginRoot);

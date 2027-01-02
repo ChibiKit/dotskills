@@ -210,7 +210,7 @@ END;
 "#;
 
 /// 만들기 요청의 답(`replay`). 더하기만 하는 표라 판을 올리지 않고 열 때마다 확인한다. 옛 엔진은 이 표를 모른 채 그대로 쓴다.
-const IDEMPOTENCY: &str = "
+pub(super) const IDEMPOTENCY: &str = "
 CREATE TABLE IF NOT EXISTS idempotency (
   key TEXT PRIMARY KEY,
   request TEXT NOT NULL,            -- SHA-256 of the path and the body
@@ -244,6 +244,8 @@ pub fn initialize(conn: &mut Connection) -> HubResult<()> {
         upgrade(conn)?;
     }
     conn.execute_batch(IDEMPOTENCY)?;
+    // The preview outbox duplicated events. SSE replays the original transaction by seq.
+    conn.execute_batch("DROP TRIGGER IF EXISTS enqueue_wakeup; DROP TABLE IF EXISTS event_deliveries;")?;
     conn.execute_batch(INDEXES)?;
     add_column(conn, "nodes", "superseded_by", ADD_SUPERSEDED_BY)?;
     add_column(conn, "stamps", "brief_scope_hash", "ALTER TABLE stamps ADD COLUMN brief_scope_hash TEXT")

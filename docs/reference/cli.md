@@ -162,9 +162,22 @@ what handles the decision hooks. The default is `js`.
 dotskills hub <command> [--root DIR | --db FILE] [--json]
 ```
 
-The commands are `init`, `spec`, `issue`, `claim`, `stamp`, `artifact`, `brief`, `checkpoint`, `guard-check`, `event`,
+The commands are `init`, `next`, `recall`, `pregate`, `spec`, `issue`, `claim`, `stamp`, `artifact`, `brief`, `checkpoint`, `guard-check`, `event`,
 `import-linear` and `serve`. The [hub page](hub.md) explains the workflow and the rules behind them.
 `guard-check` is called by the hooks and exits 2 when it refuses a tool call.
+
+- `next [--srpt] [--claim --agent NAME]` shows the next issue that can start now, or claims it in the same transaction.
+- `recall --query TEXT` searches the hub, `JOURNAL.md` and decision memory. `brief --issue ID --delta [--since SEQ]` shows only what changed.
+- `pregate --issue ID [--repo DIR] [--base SHA]` checks every commit since the base for files outside the issue and for secrets. It then runs the
+  verification command of the issue with your privileges, so use it only for issues and repositories you trust.
+
+### `worker`
+
+```text
+dotskills worker config --host HOST --profile full|isolated|minimal [--server NAME]... [--skill PATH]... [--guards FILE]
+```
+
+Prints the launch plan of a worker as JSON and starts nothing. `guardsBound` is `false` until `--guards` names a command for every required guard.
 
 ## Project map and tests
 

@@ -11,19 +11,25 @@ import { loadConfig } from "../dotskills-config.mjs";
 
 /** 문서와 시험이 쓰는 자리표시 사용자 이름. */
 const PLACEHOLDER = "(?:<[^>]*>|\\$|%|\\*|\\.\\.\\.|(?:me|you|user|users|name|username|someone|example|alice|bob|test|tester|runner|public|other|x|u|a|b)(?![\\w-]))";
-const SAFE_EMAIL = /@(?:[\w.-]+\.)?(?:example(?:\.\w+)?|invalid|test|localhost|local|users\.noreply\.github\.com)$|^noreply@|^git@/i;
-const EMAIL = /(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gu;
+const patterns = JSON.parse(fs.readFileSync(new URL("./privacy-patterns.json", import.meta.url), "utf8"));
+const SAFE_EMAIL = new RegExp(patterns.safeEmail, "i");
+const EMAIL = new RegExp(String.raw`(?<![\w.+-])` + patterns.email, "gu");
 /** 공개판의 공식 연락처. 이 주소와 글자까지 같은 이메일만 허용하고, 그 안의 이름을 다른 곳에서 허용하지는 않는다. */
-const PUBLIC_CONTACT = "norong.lee@chibikit.com";
+const PUBLIC_CONTACT = patterns.contact;
 /** 글 안에서 공식 연락처가 시작하는 자리. 경로 조각으로 쓰인 것은 연락처로 보지 않는다. */
 const contactStarts = (text) => [...text.matchAll(EMAIL)].filter(({ 0: found, index }) => found === PUBLIC_CONTACT && !/[\\/]/.test(text.charAt(index - 1) + text.charAt(index + found.length))).map((match) => match.index);
 
 const RULES = [
-  { id: "user-home", find: new RegExp(`(?:[A-Za-z]:[\\\\/]+Users[\\\\/]+|(?<![\\w.])(?:(?:/mnt|/cygdrive)?/[A-Za-z])?/(?:home|Users)/)(?!${PLACEHOLDER})[\\w.\\-\\u0080-\\uffff]+`, "giu") },
+  { id: "user-home", find: new RegExp(String.raw`(?:${patterns.windowsHome}|(?<![\w.])${patterns.unixHome})(?!${PLACEHOLDER})[\w.\-\u0080-\uffff]+`, "giu") },
   // C:\Users 는 user-home 규칙이 본다. 시험은 합성 드라이브 경로를 쓴다. 실제 폴더 이름은 비공개 이름 목록이 잡는다.
-  { id: "drive-path", skipTests: true, find: /(?<![A-Za-z0-9])(?!X:)(?!C:[\\/]+(?:Windows|Program Files|Users))[A-Z]:(?:\\{1,2}|\/)(?![\\/nrt"'`\]|)])[\w.$\u0080-\uffff]{2,}/gu },
+  { id: "drive-path", skipTests: true, find: new RegExp(String.raw`(?<![A-Za-z0-9])(?!X:)(?!C:[\\/]+(?:Windows|Program Files|Users))(?![A-Z]:[\\/]+[nrt])` + patterns.drive, "gu") },
   { id: "email", find: EMAIL, allow: (text, options) => text === PUBLIC_CONTACT || SAFE_EMAIL.test(text) || options.allowEmails.includes(text) || !/\.[a-z]{2,}$/i.test(text) },
-  { id: "secret", find: /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}|\bgh[pousr]_[A-Za-z0-9]{36,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{35}|\bxox[abprs]-[A-Za-z0-9-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\[rn]|\s)*[A-Za-z0-9+/]{16}|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|https:\/\/(?:discord(?:app)?\.com\/api\/webhooks|hooks\.slack\.com\/services)\/\w+/gu, allow: (text, { file }) => file !== "GUIDE.md" && isObviouslyFake(text) },
+  { id: "secret", find: new RegExp(patterns.tokenPattern + "|" + patterns.keyHeader + String.raw`(?:\\[rn]|\s)*[A-Za-z0-9+/]{16}`, "gu"), allow: (text, { file }) => file !== "GUIDE.md" && isObviouslyFake(text) },
+  { id: "secret", find: new RegExp(patterns.bareCredential, "giu"), allow: text => !/[0-9]/.test(text) },
+  { id: "secret", find: new RegExp(patterns.credential, "giu"),
+    allow: (text, { file }) => /(?:["':])\$?\{\w+\}["'@]/.test(text) ||
+      (isTest(file) && (/["'](?:dummy|mock|[a-z]{1,3})-(?:key|secret)["']$/i.test(text) ||
+        /@(?:[\w.-]+\.)?example(?:[./:]|$)/i.test(text))) },
   { id: "session-id", find: /\b(?:orca_session_id:|sessions?[\\/])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu, allow: isObviouslyFake },
 ];
 

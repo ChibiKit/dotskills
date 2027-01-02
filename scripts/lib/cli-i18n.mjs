@@ -13,7 +13,8 @@ export const MESSAGES = {
   install    [--with a,b] [--without c] [--host claude] [--dry-run]
   map        index | query <keywords...> [--root DIR] [--db FILE] [--with-guide]
              check [--recursive] [--strict] [--root DIR]
-  hub        init | spec | issue | claim | stamp | artifact | brief | checkpoint | event | import-linear [--root DIR]
+  worker     config --host HOST --profile full|isolated|minimal [--server NAME] [--skill PATH] [--guards FILE]
+  hub        init | next | recall | pregate | spec | issue | claim | stamp | artifact | brief | checkpoint | event | import-linear [--root DIR]
              serve [--port N] [--no-open]   open the web UI, reachable from this computer only
   context    search | stats | prune   stored command output
   tmp-clean  [--dry-run] [--days N]   delete old temporary folders
@@ -38,7 +39,8 @@ export const MESSAGES = {
   install    [--with a,b] [--without c] [--host claude] [--dry-run]
   map        index | query <keywords...> [--root DIR] [--db FILE] [--with-guide]
              check [--recursive] [--strict] [--root DIR]
-  hub        init | spec | issue | claim | stamp | artifact | brief | checkpoint | event | import-linear [--root DIR]
+  worker     config --host HOST --profile full|isolated|minimal [--server NAME] [--skill PATH] [--guards FILE]
+  hub        init | next | recall | pregate | spec | issue | claim | stamp | artifact | brief | checkpoint | event | import-linear [--root DIR]
              serve [--port N] [--no-open]   이 PC 에서만 열리는 웹 화면을 띄운다
   context    search | stats | prune   저장한 명령 출력
   tmp-clean  [--dry-run] [--days N]   오래된 임시 폴더를 지운다

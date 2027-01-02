@@ -23,7 +23,7 @@ const runAll = (calls, { env, cwd }) => Promise.all(calls.map(({ args, locale = 
   child.on("error", reject).on("close", (code) => resolve({ name: args.join(" "), code, out, err }));
 })));
 
-const HELP_CALLS = [[], ["install"], ["uninstall"], ["doctor"], ["instructions"], ["hub"], ["hub", "spec"], ["hub", "issue"], ["hub", "node"], ["hub", "serve"], ["context"], ["tmp-clean"], ["map"], ["map", "check"],
+const HELP_CALLS = [[], ["install"], ["uninstall"], ["doctor"], ["instructions"], ["worker"], ["hub"], ["hub", "spec"], ["hub", "issue"], ["hub", "node"], ["hub", "serve"], ["context"], ["tmp-clean"], ["map"], ["map", "check"],
   ["guide"], ["test-affected"], ["eval-gate"], ["dm"], ["enable"], ["disable"], ["migrate"], ["hook-mode"]];
 
 test("모든 명령의 --help 와 -h 는 엔진이 없어도 같은 사용법을 내고 0 으로 끝난다", () => sandbox(async ({ env, work, dot }) => {
@@ -52,7 +52,7 @@ test("지우는 명령에 --help 를 더하면 지우지 않고 도움말만 낸
 test("모르는 명령과 옵션은 모두 2 로 끝나고 무엇이 틀렸는지 말한다", () => sandbox(async ({ env, work }) => {
   const cases = [
     [["nope"], /Unknown command: nope/], [["--nope"], /Unknown command: --nope/],
-    ...["install", "uninstall", "doctor", "instructions", "guide", "eval-gate", "test-affected", "migrate", "enable", "disable", "hook-mode"].map((name) => [[name, "--nope"], /Unknown option: --nope/]),
+    ...["install", "uninstall", "doctor", "instructions", "worker", "guide", "eval-gate", "test-affected", "migrate", "enable", "disable", "hook-mode"].map((name) => [[name, "--nope"], /Unknown option: --nope/]),
     [["install", "stray"], /Unknown argument: stray/], [["install", "--with"], /--with needs a value/],
     [["hub"], /dotskills hub needs one of: init, spec/], [["hub", "nope"], /dotskills hub needs one of/], [["hub", "node"], /dotskills hub needs one of/], [["hub", "spec"], /dotskills hub spec needs one of: create/],
     [["hub", "issue", "nope"], /dotskills hub issue needs one of/], [["hub", "spec", "list", "--nope"], /Unknown option: --nope/], [["hub", "serve", "--nope"], /Unknown option: --nope/], [["hub", "issue", "list", "--status"], /--status needs a value/],
@@ -95,6 +95,7 @@ test("엔진이 받는 호출은 인자 그대로 넘긴다. 검색어는 -h 나
   for (const name of ["context", "map", "tmp-clean", "hub"]) write(path.join(work, name), ECHO);
   const good = [["context", "search", "-h"], ["context", "search", "-x", "two words", "--limit", "3"], ["context", "stats", "--json"], ["context", "prune", "--max-age-hours", "-1"], ["map", "query", "a", "b", "--root", ".", "--json", "--with-guide", "--limit", "2"],
     ["map", "index", "--root", ".", "--db", "x"], ["tmp-clean"], ["tmp-clean", "--list-prefixes"], ["tmp-clean", "--list-protected"], ["tmp-clean", "--check-protect", "."], ["tmp-clean", "--dry-run", "--json", "--auto", "--root", "a", "--root", "b", "--days", "3"],
+    ["hub", "next", "--srpt", "--claim", "--agent", "a"], ["hub", "recall", "--query", "words", "--top", "2"], ["hub", "pregate", "--issue", "HUB-1", "--repo", ".", "--base", "abc"], ["hub", "brief", "--issue", "HUB-1", "--delta", "--since", "3", "--with-recall"],
     ["hub", "guard-check", "--json", "--root", "."], ["hub", "issue", "link-spec", "HUB-1", "--spec", "SPEC-1", "--brief-hash", "h"], ["hub", "issue", "set-owns", "HUB-1", "--owns", "src/**", "--brief-hash", "h"],
     ...[["revise", "--note", "n"], ["approve"], ["add-node", "--kind", "Goal", "--title", "t"]].map(([action, ...rest]) => ["hub", "spec", action, "SPEC-1", ...rest, "--base-version", "3", "--base-nodes", "{\"N-1\":\"2026-01-01\"}"])];
   const results = await runAll(good.map((args) => ({ args })), { env: { ...env, DOTSKILLS_ENGINE: process.execPath }, cwd: work });

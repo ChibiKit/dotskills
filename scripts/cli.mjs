@@ -3,6 +3,7 @@
 const COMMANDS = {
   install: async () => (await import("./commands/install.mjs")).install,
   map: async () => (await import("./commands/map.mjs")).map,
+  worker: async () => (await import("./commands/worker.mjs")).worker,
   hub: async () => (await import("./commands/engine.mjs")).hub,
   context: async () => (await import("./commands/engine.mjs")).context,
   "tmp-clean": async () => (await import("./commands/engine.mjs")).tmpClean,

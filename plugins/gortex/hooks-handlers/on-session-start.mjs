@@ -64,7 +64,8 @@ export function handleSessionStart(inp, opts = {}) {
   const isAntigravity = Boolean(
     inp && typeof inp === "object" && ("conversationId" in inp || "workspacePaths" in inp || "artifactDirectoryPath" in inp)
   );
-  if (env.DOTSKILLS_SKIP_GORTEX === "1" || env.DOTSKILLS_SKILL_ROUTE === "off" || env.DOTSKILLS_TEST_TMP) {
+  if (["minimal", "isolated"].includes(env.DOTSKILLS_PROFILE) ||
+      env.DOTSKILLS_SKIP_GORTEX === "1" || env.DOTSKILLS_SKILL_ROUTE === "off" || env.DOTSKILLS_TEST_TMP) {
     return formatReply(isAntigravity, null);
   }
   const gortexBin = opts.gortexBin !== undefined ? opts.gortexBin : findGortexBin({ env, home: opts.home });

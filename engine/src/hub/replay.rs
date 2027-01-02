@@ -56,6 +56,8 @@ impl HubStore {
     /// 쓰기 잠금을 먼저 쥔다. 거의 동시에 온 두 번째 요청은 어느 서버로 왔든 첫 답을 기다렸다가 그것을 받는다.
     pub fn once<T: Serialize>(&mut self, ticket: &Ticket, work: impl FnOnce(&mut Self) -> HubResult<T>) -> HubResult<Once> {
         self.together(|store| {
+            // A pooled connection can outlive a schema change by another connection.
+            store.conn.execute_batch(super::schema::IDEMPOTENCY)?;
             // 찾기 전에 지워야 기한이 지난 답이 다음 쓰기까지 살아남지 않는다.
             let old = (Utc::now() - Duration::days(KEPT_DAYS)).to_rfc3339_opts(SecondsFormat::Millis, true);
             store.conn.execute("DELETE FROM idempotency WHERE created_at<?1", [old])?;
