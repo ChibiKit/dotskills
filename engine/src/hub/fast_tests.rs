@@ -407,3 +407,69 @@ fn h2_root_commit_warns() {
     assert!(result["warning"].is_string());
     assert_eq!(result["commitCount"], 1);
 }
+
+/// `tests/privacy-gate.test.mjs` 도 같은 줄을 본다.
+#[test]
+fn h3_dollar_signs_and_code_expressions() {
+    let (_, issue) = fixture();
+    let leaks = |line: &str| pregate::check(&issue, "src.txt", line).is_err();
+    for value in ["pa$sw0rd99", "$tr0ng-Passw0rd", "hunter2hunter2$", "$MY_PASS-hunter2", "${MY_PASS}hunter2"] {
+        assert!(leaks(&format!(r#"password="{value}""#)), "{value}");
+        assert!(leaks(&format!("password='{value}'")), "{value}");
+    }
+    for value in ["$MY_PASS", "$MY_LONG_PASSWORD", "${MY_PASS}", "${MY_LONG_PASSWORD}", "$env:MY_PASSWORD", ""] {
+        assert!(!leaks(&format!(r#"password="{value}""#)), "{value}");
+        assert!(!leaks(&format!("password='{value}'")), "{value}");
+    }
+    for line in [
+        "token: Vec<u8>,",
+        "const token = sha256(input)",
+        "password: config2.password,",
+        "pub token: Option<Vec<u8>>,",
+        "token: Uint8Array,",
+        "token: NonZeroU64,",
+        "let secret = base64::decode(raw2)?",
+        "token = hmac_sha256(",
+        "password=config2.auth.password)",
+        "secret: crypto.createHash2(input).digest(),",
+    ] {
+        assert!(!leaks(line), "{line}");
+    }
+    let word = "hunter2";
+    for value in [
+        word.repeat(2),
+        [word, word].join("."),
+        ["abc123", "def456,"].join("."),
+        format!("{word}{word}(x)"),
+        ["pa55", "word<9>"].concat(),
+    ] {
+        assert!(leaks(&format!("password={value}")), "{value}");
+        assert!(leaks(&format!("token: {value}")), "{value}");
+    }
+}
+
+#[test]
+fn recall_reads_a_decision_memory_without_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = HubStore::open_root(dir.path()).unwrap();
+    for (name, decisions, corrections, expected) in [
+        ("old", "text", "text", 3),
+        ("mixed", "text,status", "text", 2),
+        ("new", "text,status", "text,status", 1),
+    ] {
+        let db = dir.path().join(name);
+        let dm = rusqlite::Connection::open(&db).unwrap();
+        dm.execute_batch(&format!(
+            "CREATE TABLE decisions({decisions});CREATE TABLE corrections({corrections});CREATE TABLE failures(text);
+            INSERT INTO failures VALUES('sccache failure');"
+        ))
+        .unwrap();
+        for (table, columns) in [("decisions", decisions), ("corrections", corrections)] {
+            let values = if columns.contains("status") { "'sccache retired','superseded'" } else { "'sccache kept'" };
+            dm.execute_batch(&format!("INSERT INTO {table} VALUES({values})")).unwrap();
+        }
+        drop(dm);
+        let hits = recall::search_with_memory(&s, dir.path(), "sccache", 3, Some(db)).unwrap();
+        assert_eq!(hits.len(), expected, "{name}: {hits:?}");
+    }
+}

@@ -62,7 +62,13 @@ pub(super) fn search_with_memory(
     collect(&store.conn,"SELECT 'hub:'||kind,summary FROM events WHERE kind IN ('stamp.recorded','constraint.added','spec.updated') ORDER BY seq DESC LIMIT 400",&mut docs)?;
     if let Some(path) = memory.filter(|p| p.is_file()) {
         let dm = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        collect(&dm,"SELECT 'dm:decision',text FROM decisions WHERE status='active' UNION ALL SELECT 'dm:correction',text FROM corrections WHERE status='active' UNION ALL SELECT 'dm:failure',text FROM failures",&mut docs)?;
+        for (source, table) in [("dm:decision", "decisions"), ("dm:correction", "corrections")] {
+            // A database written by an older version has no status column: every row is active.
+            let sql = format!("SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name='status')");
+            let active = if dm.query_row(&sql, [], |r| r.get(0))? { " WHERE status='active'" } else { "" };
+            collect(&dm, &format!("SELECT '{source}',text FROM {table}{active}"), &mut docs)?;
+        }
+        collect(&dm, "SELECT 'dm:failure',text FROM failures", &mut docs)?;
     }
     let journal = root.join("JOURNAL.md");
     if journal.is_file() {

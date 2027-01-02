@@ -18,6 +18,10 @@ const rules = (text, options, file = "a.md") => createScanner(options)(file, tex
 const join = (...parts) => parts.join("");
 
 let n = 0;
+/** 엔진의 시험(`engine/src/hub/fast_tests.rs`)도 같은 줄을 본다. */
+const CODE_LINES = ["token: Vec<u8>,", "const token = sha256(input)", "password: config2.password,", "pub token: Option<Vec<u8>>,", "token: Uint8Array,", "token: NonZeroU64,",
+  "let secret = base64::decode(raw2)?", "token = hmac_sha256(", "password=config2.auth.password)", "secret: crypto.createHash2(input).digest(),"];
+const BARE_SECRETS = ["hunter2".repeat(2), ["hunter2", "hunter2"].join("."), ["abc123", "def456"].join(".") + ",", "hunter2".repeat(2) + "(x)", ["pa55", "word<9>"].join("")];
 /** 게이트와 그 의존 파일만 둔 작은 저장소. */
 function repo(files, manifest) {
   const root = path.join(tmp, `r${n++}`);
@@ -153,4 +157,18 @@ test("quoted credentials and URL credentials are private, identifiers are not", 
   assert.deepEqual(rules(join('{"password": "',"hunter2".repeat(2),'"}')),["secret"]);
   assert.deepEqual(rules(join("postgres://","u:pa55word99","@h/db")),["secret"]);
   for (const line of ["let token = generate_token();", "token: CancellationToken,"]) assert.deepEqual(rules(line),[]);
+});
+
+test("a dollar sign inside a quoted secret does not hide it, a whole environment reference is allowed", () => {
+  for (const value of ["pa$sw0rd99", "$tr0ng-Passw0rd", "hunter2hunter2$", "$MY_PASS-hunter2", "${MY_PASS}hunter2"]) {
+    for (const quote of ['"', "'"]) assert.deepEqual(rules(join("password=", quote, value, quote)), ["secret"], value);
+  }
+  for (const value of ["$MY_PASS", "$MY_LONG_PASSWORD", "${MY_PASS}", "${MY_LONG_PASSWORD}", "$env:MY_PASSWORD", ""]) {
+    for (const quote of ['"', "'"]) assert.deepEqual(rules(join("password=", quote, value, quote)), [], value);
+  }
+});
+
+test("types, calls and property references are not bare secrets, literal values still are", () => {
+  for (const line of CODE_LINES) assert.deepEqual(rules(line), [], line);
+  for (const value of BARE_SECRETS) for (const key of ["password=", "token: "]) assert.deepEqual(rules(key + value), ["secret"], value);
 });

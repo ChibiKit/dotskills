@@ -13,6 +13,10 @@ import { loadConfig } from "../dotskills-config.mjs";
 const PLACEHOLDER = "(?:<[^>]*>|\\$|%|\\*|\\.\\.\\.|(?:me|you|user|users|name|username|someone|example|alice|bob|test|tester|runner|public|other|x|u|a|b)(?![\\w-]))";
 const patterns = JSON.parse(fs.readFileSync(new URL("./privacy-patterns.json", import.meta.url), "utf8"));
 const SAFE_EMAIL = new RegExp(patterns.safeEmail, "i");
+/** 따옴표 안의 값 전체가 환경변수 참조($NAME, ${NAME}, $env:NAME)인 것. */
+const ENV_REFERENCE = new RegExp(patterns.envReference);
+/** 따옴표 없는 값이 타입·함수 호출·속성 참조인 것. */
+const CODE_EXPRESSION = new RegExp(patterns.codeExpression);
 const EMAIL = new RegExp(String.raw`(?<![\w.+-])` + patterns.email, "gu");
 /** 공개판의 공식 연락처. 이 주소와 글자까지 같은 이메일만 허용하고, 그 안의 이름을 다른 곳에서 허용하지는 않는다. */
 const PUBLIC_CONTACT = patterns.contact;
@@ -25,9 +29,9 @@ const RULES = [
   { id: "drive-path", skipTests: true, find: new RegExp(String.raw`(?<![A-Za-z0-9])(?!X:)(?!C:[\\/]+(?:Windows|Program Files|Users))(?![A-Z]:[\\/]+[nrt])` + patterns.drive, "gu") },
   { id: "email", find: EMAIL, allow: (text, options) => text === PUBLIC_CONTACT || SAFE_EMAIL.test(text) || options.allowEmails.includes(text) || !/\.[a-z]{2,}$/i.test(text) },
   { id: "secret", find: new RegExp(patterns.tokenPattern + "|" + patterns.keyHeader + String.raw`(?:\\[rn]|\s)*[A-Za-z0-9+/]{16}`, "gu"), allow: (text, { file }) => file !== "GUIDE.md" && isObviouslyFake(text) },
-  { id: "secret", find: new RegExp(patterns.bareCredential, "giu"), allow: text => !/[0-9]/.test(text) },
+  { id: "secret", find: new RegExp(patterns.bareCredential, "giu"), allow: text => !/[0-9]/.test(text) || CODE_EXPRESSION.test(text) },
   { id: "secret", find: new RegExp(patterns.credential, "giu"),
-    allow: (text, { file }) => /(?:["':])\$?\{\w+\}["'@]/.test(text) ||
+    allow: (text, { file }) => ENV_REFERENCE.test(text) || /(?:["':])\$?\{\w+\}["'@]/.test(text) ||
       (isTest(file) && (/["'](?:dummy|mock|[a-z]{1,3})-(?:key|secret)["']$/i.test(text) ||
         /@(?:[\w.-]+\.)?example(?:[./:]|$)/i.test(text))) },
   { id: "session-id", find: /\b(?:orca_session_id:|sessions?[\\/])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu, allow: isObviouslyFake },
