@@ -21,7 +21,7 @@ let n = 0;
 /** 게이트와 그 의존 파일만 둔 작은 저장소. */
 function repo(files, manifest) {
   const root = path.join(tmp, `r${n++}`);
-  for (const file of ["scripts/privacy-gate.mjs", "scripts/dotskills-config.mjs", "scripts/lib/privacy-scan.mjs", "scripts/lib/public-manifest.mjs"]) w(root, file, fs.readFileSync(path.join(REPO, file)));
+  for (const file of ["scripts/privacy-gate.mjs", "scripts/dotskills-config.mjs", "scripts/lib/privacy-scan.mjs", "scripts/lib/privacy-patterns.json", "scripts/lib/public-manifest.mjs"]) w(root, file, fs.readFileSync(path.join(REPO, file)));
   for (const [rel, text] of Object.entries(files)) w(root, rel, text);
   w(root, "public-manifest", manifest.join("\n"));
   return root;
@@ -132,4 +132,9 @@ test("공개판: 이 저장소의 package.json 과 README 는 공개판에서 �
     : Object.fromEntries(["package.json", "README.md"].map((file) => [file, fs.readFileSync(path.join(REPO, file), "utf8")]));
   assert.deepEqual(JSON.parse(text["package.json"]).scripts, { test: "node scripts/test-all.mjs" });
   assert.doesNotMatch(text["README.md"], /privacy-gate|public-manifest/);
+});
+test("quoted credentials and URL credentials are private, identifiers are not", () => {
+  assert.deepEqual(rules(join('{"password": "',"hunter2".repeat(2),'"}')),["secret"]);
+  assert.deepEqual(rules(join("postgres://","u:pa55word99","@h/db")),["secret"]);
+  for (const line of ["let token = generate_token();", "token: CancellationToken,"]) assert.deepEqual(rules(line),[]);
 });

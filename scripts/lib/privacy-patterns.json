@@ -1,0 +1,10 @@
+{
+  "home": "(?:[A-Za-z]:[\\\\/]+Users[\\\\/]+|(?:(?:/mnt|/cygdrive)?/[A-Za-z])?/(?:home|Users)/)",
+  "drive": "[A-Z]:[\\\\/]{1,2}[\\w.$\\u0080-\\uffff]{2,}",
+  "credential": "\\b(?:api[_-]?key|token|password|secret)[\"']?\\s*[:=]\\s*(?:\"[^\"'\\s]{8,}\"|'[^'\"\\s]{8,}')|\\b[a-z][a-z0-9+.-]*://[^:/@\"'\\s]+:[^/@\"'\\s]+@[^\\s/\"']+",
+  "email": "[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+",
+  "safeEmail": "@(?:[\\w.-]+\\.)?(?:example(?:\\.\\w+)?|invalid|test|localhost|local|users\\.noreply\\.github\\.com)$|^noreply@|^git@",
+  "contact": "norong.lee@chibikit.com",
+  "keyHeader": "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----",
+  "tokenPattern": "\\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}|\\bgh[pousr]_[A-Za-z0-9]{36,}|\\bgithub_pat_[A-Za-z0-9_]{40,}|\\bAKIA[0-9A-Z]{16}\\b|\\bAIza[0-9A-Za-z_-]{35}|\\bxox[abprs]-[A-Za-z0-9-]{20,}|\\beyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}|https://(?:discord(?:app)?\\.com/api/webhooks|hooks\\.slack\\.com/services)/\\w+"
+}

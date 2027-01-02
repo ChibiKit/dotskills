@@ -44,7 +44,7 @@ const attempt = (run) => { try { return run(); } catch { return null; } };
 
 /** 넣을 글이 없으면 null. briefed 는 결정 요약을 같은 실행의 decision-memory 가 이미 낸다는 뜻이다. hook-bridge 는 이 함수를 직접 부른다. */
 export function handle(inp, { briefed = false } = {}) {
-  if (process.env.DOTSKILLS_SKIP_HOOKS === "1") return null;
+  if (process.env.DOTSKILLS_SKIP_HOOKS === "1" || ["minimal", "isolated"].includes(process.env.DOTSKILLS_PROFILE)) return null;
   if (inp?.hook_event_name === "SessionStart" && process.env.DUALTRACK_CODEX !== "1") startDecisionBackup();
   // 각 에이전트(Claude·Codex·Agy·OpenCode)의 내장 메모리가 켜져 있으면 조용히 끈다.
   attempt(() => checkAgentMemory({ fix: true }));

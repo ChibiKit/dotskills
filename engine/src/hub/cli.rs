@@ -76,7 +76,7 @@ impl Args {
             };
             let value = match key {
                 "json" | "auto" | "open" | "no-open" | "verify" | "release" | "checked" | "immutable" | "semantic" | "force-new"
-                | "srpt" | "claim" | "delta" | "daemon" | "with-recall" | "strict-budget" => "1",
+                | "srpt" | "claim" | "delta" | "with-recall" | "strict-budget" => "1",
                 "root" | "db" | "issue" | "spec" | "agent" | "title" | "north-star" | "author" | "created-by" | "kind"
                 | "body" | "priority" | "position" | "goal" | "parent" | "assignee" | "owns" | "reads" | "fails"
                 | "needs" | "verify-cmd" | "to" | "status" | "brief-hash" | "summary" | "payload" | "stage" | "sha"

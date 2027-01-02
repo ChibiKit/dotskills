@@ -234,7 +234,8 @@ pub fn initialize(conn: &mut Connection) -> HubResult<()> {
         upgrade(conn)?;
     }
     conn.execute_batch(IDEMPOTENCY)?;
-    super::daemon::install(conn)?;
+    // The preview outbox duplicated events. SSE replays the original transaction by seq.
+    conn.execute_batch("DROP TRIGGER IF EXISTS enqueue_wakeup; DROP TABLE IF EXISTS event_deliveries;")?;
     add_superseded_by(conn)
 }
 

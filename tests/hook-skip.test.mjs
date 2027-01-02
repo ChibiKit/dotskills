@@ -27,8 +27,8 @@ function fixture(t) {
   write(path.join(dot, "hooks", "opencode-models-sync.mjs"), `import fs from "node:fs";\nexport const syncOpenCodeProviderModels = async () => fs.writeFileSync(${JSON.stringify(path.join(dot, "synced"))}, "1");\n`);
   const env = { ...hostlessEnv(), HOME: home, USERPROFILE: home, DOTSKILLS_HOME: dot, DOTSKILLS_GORTEX_BIN: path.join(base, "gortex.exe"), DOTSKILLS_GORTEX_NO_SPAWN: "1" };
   for (const name of ["DOTSKILLS_TEST_TMP", "DUALTRACK_CODEX", "BLIND_AUDIT_WORKER", "DOTSKILLS_SKIP_GORTEX", "DOTSKILLS_SKILL_ROUTE", "DM_CLI"]) delete env[name];
-  const run = (file, args, input, skip) => {
-    const r = spawnSync(process.execPath, [file, ...args], { env: { ...env, ...(skip ? { DOTSKILLS_SKIP_HOOKS: skip } : {}) }, cwd: work, input: JSON.stringify({ cwd: work, session_id: "s", ...input }), encoding: "utf8", windowsHide: true, timeout: 60000 });
+  const run = (file, args, input, skip, profile = 'full') => {
+    const r = spawnSync(process.execPath, [file, ...args], { env: { ...env, DOTSKILLS_PROFILE: profile, ...(skip ? { DOTSKILLS_SKIP_HOOKS: skip } : {}) }, cwd: work, input: JSON.stringify({ cwd: work, session_id: "s", ...input }), encoding: "utf8", windowsHide: true, timeout: 60000 });
     assert.equal(r.status, 0, `${file}\n${r.stderr}`);
     return r.stdout.trim();
   };
@@ -128,3 +128,13 @@ test("DOTSKILLS_SKIP_HOOKS=1: OpenCode 플러그인은 훅을 하나도 등록�
   assert.deepEqual(await names("1"), []);
   assert.ok((await names("0")).length > 3);
 });
+
+for (const plugin of ["project-journal","verify-harness"]) {
+  test("direct SessionStart respects worker profile: " + plugin, t => {
+    const f = fixture(t);
+    const file = path.join(ROOT, "plugins", plugin, "hooks-handlers", "on-session-start.mjs");
+    const input = {hook_event_name:"SessionStart"};
+    for (const profile of ["isolated","minimal"]) assert.ok(SILENT.has(f.run(file, [], input, "0", profile)));
+    assert.ok(!SILENT.has(f.run(file, [], input, "0", "full")));
+  });
+}

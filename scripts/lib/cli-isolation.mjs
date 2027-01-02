@@ -15,15 +15,16 @@ export function buildIsolatedLaunch({host, profile = "full", servers = [], skill
   const env = {DOTSKILLS_PROFILE: profile, DOTSKILLS_SKIP_HOOKS:"0"};
   const plan = {host, profile, env, prompt, prefixHash:sha256(prompt), args:[], requiredGuards:mandatory};
   // A template without host registrations must never be treated as a runnable launch.
-  plan.guardsBound = guards !== undefined;
-  if (plan.guardsBound) {
+  // OpenCode needs a native plugin. A command-hook manifest alone cannot register it.
+  plan.guardsBound = guards !== undefined && host !== "opencode";
+  if (guards !== undefined) {
     const hooks = mandatory.map(name => {
       const command = guards?.[name];
       if (typeof command !== "string" || !command.trim() || command.includes("\0"))
         throw Error(`missing mandatory guard: ${name}`);
       return {type:"command", command};
     });
-    plan.hooks = {PreToolUse:[{hooks}]};
+    if (plan.guardsBound) plan.hooks = {PreToolUse:[{hooks}]};
   }
   if (profile === "full") return plan;
   switch (host) {

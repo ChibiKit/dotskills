@@ -23,7 +23,10 @@ fn fast_paths() {
     let earlier = make("src/lib.rs", vec![]);
     let first = make("src/**", vec![]);
     make("other", vec![first.id]);
-    assert_eq!(scheduler::next(&mut s, None, false, None).unwrap().unwrap().id, earlier.id);
+    assert_eq!(
+        scheduler::next(&mut s, None, false, None).unwrap().unwrap().id,
+        earlier.id
+    );
     let t = Instant::now();
     let claimed = scheduler::next(&mut s, None, true, Some("bot")).unwrap().unwrap();
     eprintln!("claim {:?}", t.elapsed());
@@ -106,57 +109,25 @@ fn claim_race_and_replay() {
     )
     .unwrap();
     s.transition_issue(first.id, IssueStatus::R2Pass, "bot").unwrap();
+    s.conn.execute_batch("CREATE TABLE IF NOT EXISTS event_deliveries(event_seq INTEGER PRIMARY KEY,payload_json TEXT);
+        CREATE TRIGGER IF NOT EXISTS enqueue_wakeup AFTER INSERT ON events BEGIN INSERT INTO event_deliveries VALUES(new.seq,new.payload_json); END;").unwrap();
     drop(s);
     let mut s = HubStore::open_root(dir.path()).unwrap();
-    let ready: IssueId = s
-        .conn
-        .query_row(
-            "SELECT json_extract(payload_json,'$.unblocked[0]') FROM event_deliveries",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(ready, child.id);
+    let last = s.latest_event_seq().unwrap();
+    let events = s.events_since(last - 1, 10).unwrap();
+    assert_eq!(events[0].payload["unblocked"][0], child.id.to_string());
+    assert!(s.events_since(last, 10).unwrap().is_empty());
+    assert!(!s.conn.table_exists(None, "event_deliveries").unwrap());
     assert_eq!(scheduler::next(&mut s, None, true, None).unwrap().unwrap().id, child.id);
 }
 
 #[test]
 fn git_pregate() {
-    use std::{fs, process::Command};
-    let dir = tempfile::tempdir().unwrap();
+    use std::fs;
+    let (dir, mut issue) = fixture();
     let root = dir.path();
-    let git = |args: &[&str]| {
-        assert!(Command::new("git")
-            .current_dir(root)
-            .args([
-                "-c",
-                "user.name=Fixture",
-                "-c",
-                "user.email=fixture@example.invalid",
-                "-c",
-                "commit.gpgsign=false"
-            ])
-            .args(args)
-            .output()
-            .unwrap()
-            .status
-            .success())
-    };
-    git(&["init"]);
-    git(&["commit", "--allow-empty", "-m", "base"]);
-    fs::write(root.join("src.txt"), "safe").unwrap();
-    git(&["add", "."]);
-    git(&["commit", "-m", "change"]);
-    let db = tempfile::tempdir().unwrap();
-    let mut s = HubStore::open_root(db.path()).unwrap();
-    let mut issue = s
-        .create_issue(&NewIssue {
-            title: "test".into(),
-            owns: vec!["src.txt".into()],
-            verify_cmd: "exit 0".into(),
-            ..Default::default()
-        })
-        .unwrap();
+    let git = |args: &[&str]| repo_git(root, args);
+    change(root, "src.txt", "safe");
     let t = Instant::now();
     assert_eq!(pregate::run(root, &issue, None).unwrap()["LEAK_COUNT"], 0);
     eprintln!("git gate {:?}", t.elapsed());
@@ -168,23 +139,24 @@ fn git_pregate() {
     .unwrap();
     git(&["add", "."]);
     git(&["commit", "-m", "configure"]);
+    let base = repo_git(root, &["rev-parse", "HEAD"]);
     std::fs::write(root.join("src.txt"), "safe again").unwrap();
     git(&["commit", "-am", "verify fallback"]);
     issue.verify_cmd.clear();
-    assert!(pregate::run(root, &issue, None).is_ok());
+    assert!(pregate::run(root, &issue, Some(&base)).is_ok());
     issue.verify_cmd = "exit 1".into();
-    assert!(pregate::run(root, &issue, None)
+    assert!(pregate::run(root, &issue, Some(&base))
         .unwrap_err()
         .to_string()
         .contains("VERIFY_FAILED"));
     fs::write(root.join("src.txt"), "-----BEGIN PRIVATE KEY-----").unwrap();
     git(&["commit", "-am", "leak fixture"]);
-    assert!(pregate::run(root, &issue, None)
+    assert!(pregate::run(root, &issue, Some(&base))
         .unwrap_err()
         .to_string()
         .contains("SECRET_LEAK"));
     issue.owns.clear();
-    assert!(pregate::run(root, &issue, None)
+    assert!(pregate::run(root, &issue, Some(&base))
         .unwrap_err()
         .to_string()
         .contains("OWNS_VIOLATION"));
@@ -252,4 +224,173 @@ fn warm_latency() {
         times.sort();
         eprintln!("{label} p50 {:?} p95 {:?}", times[14], times[28]);
     }
+}
+
+fn fixture() -> (tempfile::TempDir, Issue) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let issue = HubStore::open_root(db.path())
+        .unwrap()
+        .create_issue(&NewIssue {
+            title: "fixture".into(),
+            owns: vec!["src.txt".into()],
+            verify_cmd: "exit 0".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    repo_git(dir.path(), &["init", "-b", "main"]);
+    repo_git(dir.path(), &["commit", "--allow-empty", "-m", "base"]);
+    repo_git(dir.path(), &["checkout", "-b", "feature"]);
+    (dir, issue)
+}
+
+fn repo_git(root: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .current_dir(root)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+fn change(root: &std::path::Path, name: &str, body: impl AsRef<[u8]>) {
+    std::fs::write(root.join(name), body).unwrap();
+    repo_git(root, &["add", "."]);
+    repo_git(root, &["commit", "-m", "change"]);
+}
+
+#[test]
+fn h1_quoted_exit() {
+    let (dir, mut issue) = fixture();
+    change(dir.path(), "src.txt", "ok");
+    issue.verify_cmd = r#"node -e "process.exit(1)""#.into();
+    assert!(pregate::run(dir.path(), &issue, None)
+        .unwrap_err()
+        .to_string()
+        .contains("VERIFY_FAILED"));
+    issue.verify_cmd = r#"node -e "const a = 1""#.into();
+    assert!(pregate::run(dir.path(), &issue, None).is_ok());
+}
+
+#[test]
+fn h2_commit_range() {
+    let (dir, mut issue) = fixture();
+    let root = dir.path();
+    let base = repo_git(root, &["rev-parse", "main"]);
+    change(root, "outside.txt", "first");
+    change(root, "src.txt", "second");
+    assert!(pregate::run(root, &issue, None)
+        .unwrap_err()
+        .to_string()
+        .contains("OWNS_VIOLATION"));
+    issue.owns.push("outside.txt".parse().unwrap());
+    let result = pregate::run(root, &issue, None).unwrap();
+    assert_eq!(result["base"], base);
+    assert_eq!(result["commitCount"], 2);
+    change(root, "src.txt", format!("xoxb-{}", "a1".repeat(14)));
+    change(root, "src.txt", "second");
+    assert!(pregate::run(root, &issue, Some(&base))
+        .unwrap_err()
+        .to_string()
+        .contains("SECRET_LEAK"));
+    repo_git(root, &["checkout", "main"]);
+    change(root, "src.txt", "divergent");
+    let sibling = repo_git(root, &["rev-parse", "HEAD"]);
+    repo_git(root, &["checkout", "feature"]);
+    assert!(pregate::run(root, &issue, Some(&sibling))
+        .unwrap_err()
+        .to_string()
+        .contains("BASE_INVALID"));
+}
+
+#[test]
+fn h3_secret_literals() {
+    let (_, issue) = fixture();
+    let leaks = [
+        format!(r#"{{"password": "{}"}}"#, "hunter2".repeat(2)),
+        ["postgres://", "u:pa55word99", "@h/db"].concat(),
+        format!("xoxb-{}", "a1".repeat(14)),
+        ["E:", "/dev/private/x"].concat(),
+        format!("AIza{}", "a".repeat(35)),
+        format!("eyJ{0}.eyJ{0}.{0}", "x".repeat(15)),
+    ];
+    let missed = leaks
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| pregate::check(&issue, "src.txt", v).is_ok())
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
+#[test]
+fn h3_normal_identifiers() {
+    let (_, issue) = fixture();
+    for text in ["let token = generate_token();", "token: CancellationToken,"] {
+        pregate::check(&issue, "src.txt", text).unwrap();
+    }
+}
+
+#[test]
+fn m1_claim_patterns() {
+    let (_, mut issue) = fixture();
+    for p in ["src", "src/a.txt::foo", "src/{a,b}.txt"] {
+        issue.owns = vec![p.parse().unwrap()];
+        pregate::check(&issue, "src/a.txt", "").unwrap();
+        assert!(pregate::check(&issue, "src2/a.txt", "").is_err());
+    }
+}
+
+#[test]
+fn l2_unsupported_daemon() {
+    let result = super::cli::run_cli_with_serve(&["serve".into(), "--daemon".into()], |_| Ok(String::new()));
+    assert!(result.unwrap_err().contains("unknown_option"));
+}
+
+#[test]
+fn l3_verifier_changes_tree() {
+    let (dir, mut issue) = fixture();
+    change(dir.path(), "src.txt", "ok");
+    issue.verify_cmd = "echo changed > other.txt".into();
+    assert!(pregate::run(dir.path(), &issue, None)
+        .unwrap_err()
+        .to_string()
+        .contains("DIRTY"));
+    std::fs::remove_file(dir.path().join("other.txt")).unwrap();
+    issue.verify_cmd="git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit --allow-empty -m changed".into();
+    assert!(pregate::run(dir.path(), &issue, None)
+        .unwrap_err()
+        .to_string()
+        .contains("HEAD_CHANGED"));
+}
+
+#[test]
+fn l4_binary() {
+    let (dir, issue) = fixture();
+    change(dir.path(), "src.txt", b"a\0b");
+    assert!(pregate::run(dir.path(), &issue, None)
+        .unwrap_err()
+        .to_string()
+        .contains("BINARY_FILE"));
+}
+
+#[test]
+fn h2_root_commit_warns() {
+    let (dir, issue) = fixture();
+    let root = dir.path();
+    repo_git(root, &["checkout", "--orphan", "single"]);
+    change(root, "src.txt", "first");
+    repo_git(root, &["branch", "-D", "main", "feature"]);
+    let result = pregate::run(root, &issue, None).unwrap();
+    assert!(result["warning"].is_string());
+    assert_eq!(result["commitCount"], 1);
 }

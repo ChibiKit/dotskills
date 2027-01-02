@@ -31,3 +31,10 @@ test("missing guards fail closed and host commands stay attached", () => {
     assert.deepEqual(plan.hooks.PreToolUse[0].hooks.map(h => h.command), Object.values(commands));
   }
 });
+
+test("OpenCode does not claim an uninstalled plugin", () => {
+  const guards = Object.fromEntries(mandatory.map(name => [name,"run " + name]));
+  for (const profile of ["full","minimal","isolated"]) {
+    assert.equal(buildIsolatedLaunch({host:"opencode",profile,guards}).guardsBound,false);
+  }
+});
