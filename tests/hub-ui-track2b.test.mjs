@@ -84,7 +84,7 @@ test("T02: Chrome 이 시작하지 못하면 서버와 프로필을 치우고 �
   removeTempDir(temp);
 });
 
-test("T02: Browser.close 에 답이 없어도 정해진 시간 안에 프로세스와 프로필을 치운다", { skip: !findChrome() && "Chrome 이 없다", timeout: 60_000 }, async () => {
+test("T02: Browser.close 에 답이 없어도 정해진 시간 안에 프로세스와 프로필을 치운다", { skip: !findChrome() && "Chrome 이 없다", timeout: 90_000 }, async () => {
   const temp = createTempDir("dotskills-hub-ui-close-");
   const saved = process.env.DOTSKILLS_TEST_TMP;
   const { send } = WebSocket.prototype;
@@ -95,7 +95,9 @@ test("T02: Browser.close 에 답이 없어도 정해진 시간 안에 프로세�
     assert.equal(fs.readdirSync(temp).length, 1, "이 시험의 프로필");
     WebSocket.prototype.send = function (data) { if (data.includes("Browser.close")) withheld.push(() => send.call(this, data)); else send.call(this, data); };
     const closed = page.close().then(() => "closed");
-    const first = await Promise.race([closed, sleep(8000, "still waiting")]);
+    // 답을 영영 주지 않으므로, 답을 기다리는 구현은 아무리 오래 두어도 끝나지 않는다.
+    // 45초는 정리 단계의 상한(3 + 15 + 5 + 10.5초)을 더한 것보다 길다. 평소에는 3초 남짓에 끝난다.
+    const first = await Promise.race([closed, sleep(45_000, "still waiting", { ref: false })]);
     if (first !== "closed") { withheld.forEach((release) => release()); await closed; }
     assert.deepEqual([first, withheld.length, fs.readdirSync(temp)], ["closed", 1, []]);
     assert.throws(() => process.kill(page.pid, 0), { code: "ESRCH" }, "Chrome 이 끝났다");

@@ -4,7 +4,7 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { preflight, linkerFailure } from "./engine-toolchain.mjs";
-import { fetchPrebuiltEngine } from "./engine-prebuilt.mjs";
+import { engineSourceHash, fetchPrebuiltEngine } from "./engine-prebuilt.mjs";
 
 const isBusy = error => ["EPERM", "EBUSY", "EACCES"].includes(error.code);
 
@@ -269,11 +269,39 @@ function buildEngine({ root, home, env }) {
   } catch (error) { return { error: `엔진 설치 실패: ${error.message}: ${targetRoot}` }; }
 }
 
+/** 어느 소스로 만든 어느 실행 파일을 놓았는지의 기록. 둘 다 지금과 같을 때만 다시 만들지 않는다. */
+const stampFile = home => path.join(home, "state", "engine-build.json");
+
+function writeStamp(home, sourceHash) {
+  const file = stampFile(home), fresh = `${file}.new-${process.pid}`;
+  try {
+    fs.writeFileSync(fresh, `${JSON.stringify({ sourceHash, binaryHash: hash(enginePaths(home)[0]) }, null, 2)}\n`);
+    renameWithRetry(fresh, file);
+  } catch (error) {
+    removeIfPossible(fresh);
+    console.warn(`엔진 기록을 남기지 못해 다음 설치에서 다시 빌드합니다: ${error.message}`);
+  }
+}
+
+/** 놓여 있는 엔진이 이 소스로 만든 그대로인지. 기록·파일을 읽지 못하거나 실행되지 않으면 다시 만든다. */
+function isCurrentEngine({ root, home, env, sourceHash, verifyVersion }) {
+  const [destination] = enginePaths(home);
+  try {
+    const stamp = JSON.parse(fs.readFileSync(stampFile(home), "utf8"));
+    if (stamp.sourceHash !== sourceHash || !fs.lstatSync(destination).isFile() || stamp.binaryHash !== hash(destination)) return false;
+    // 같은 소스의 다른 체크아웃에서 설치했으면 repo-path 도 함께 바꿔야 하므로 처음부터 놓는다.
+    if (fs.readFileSync(path.join(home, "state", "repo-path"), "utf8").trim() !== path.resolve(root)) return false;
+    verifyVersion(destination, root, env);
+    return true;
+  } catch { return false; }
+}
+
 /**
- * 검증한 릴리스 실행 파일 → cargo 빌드 순으로 엔진을 놓는다.
+ * 소스가 그대로면 놓인 엔진을 쓰고, 아니면 검증한 릴리스 실행 파일 → cargo 빌드 순으로 엔진을 놓는다.
  * 둘 다 없으면 JS 플러그인만으로 설치를 마친다. 컴파일이 실패한 것은 그대로 실패(false)다.
+ * force 면 언제나 새로 놓는다. DOTSKILLS_CARGO 로 cargo 를 직접 고른 때도 그것으로 빌드하라는 뜻이라 건너뛰지 않는다.
  */
-export function installEngine({ root, home, env, dry, verifyVersion = verifyWindowsEngine }) {
+export function installEngine({ root, home, env, dry, force = false, reuse = !env.DOTSKILLS_CARGO, verifyVersion = verifyWindowsEngine, verifyPrebuilt = verifyEngine, download }) {
   if (!fs.existsSync(path.join(root, "engine", "Cargo.toml"))) {
     console.log("엔진 단계 건너뜀: engine/Cargo.toml 없음");
     return true;
@@ -283,13 +311,33 @@ export function installEngine({ root, home, env, dry, verifyVersion = verifyWind
     return true;
   }
   home = path.resolve(home);
+  // 빌드 전에 잰다. 빌드하는 사이 소스가 바뀌면 다음 설치에서 해시가 달라 다시 빌드한다.
+  const sourceHash = engineSourceHash(root);
+  if (reuse && !force && isCurrentEngine({ root, home, env, sourceHash, verifyVersion })) {
+    const [destination] = enginePaths(home), [tier] = enginePaths(path.join(os.homedir(), ".dotskills-tier"));
+    console.log(`엔진 소스가 그대로라 다시 빌드하지 않습니다: ${destination} (새로 놓으려면 --force)`);
+    // 이미 같은 훅 엔진을 다시 놓으면 직전 판(prev)을 잃는다.
+    if (fs.existsSync(tier) && fs.statSync(tier).isFile() && hash(tier) === hash(destination)) return true;
+    return installTierEngine(destination);
+  }
+  const publish = built => {
+    const ok = publishBuilt({ root, home, built, env, verifyVersion });
+    if (ok) writeStamp(home, sourceHash);
+    return ok;
+  };
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), "dotskills-engine-"));
   try {
-    const prebuilt = fetchPrebuiltEngine({ root, env, stage });
+    let prebuilt = fetchPrebuiltEngine({ root, env, stage, download });
+    if (prebuilt.file) {
+      // 해시가 맞아도 이 PC 에서 돌지 않을 수 있다(오래된 glibc 등). 놓기 전에 한 번 실행해 본다.
+      try { verifyPrebuilt(prebuilt.file, root, env); }
+      catch (error) { prebuilt = { reason: `릴리스 실행 파일이 이 PC 에서 돌지 않습니다(${error.message})`, rejected: true }; }
+    }
     if (prebuilt.file) {
       console.log(`엔진 릴리스 ${prebuilt.version} 검증: sha256 ${prebuilt.sha256}`);
-      return publishBuilt({ root, home, built: prebuilt.file, env, verifyVersion });
+      return publish(prebuilt.file);
     }
+    if (prebuilt.rejected) console.warn(`릴리스 엔진을 쓰지 않습니다: ${prebuilt.reason}`);
     const built = buildEngine({ root, home, env });
     if (built.error) {
       console.error(built.error);
@@ -301,18 +349,21 @@ export function installEngine({ root, home, env, dry, verifyVersion = verifyWind
       if (fs.existsSync(enginePaths(home)[0])) console.log("  전에 설치한 엔진은 그대로 둡니다.");
       return true;
     }
-    return publishBuilt({ root, home, built: built.file, env, verifyVersion });
+    return publish(built.file);
   } finally {
     try { fs.rmSync(stage, { recursive: true, force: true }); } catch { /* tmp-clean 이 지운다. */ }
   }
 }
 
 function verifyWindowsEngine(file, root, env) {
-  if (process.platform !== "win32") return;
+  if (process.platform === "win32") verifyEngine(file, root, env);
+}
+
+function verifyEngine(file, root, env) {
   const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   const result = spawnSync(file, ["--version"], { env, encoding: "utf8", timeout: 10000, windowsHide: true });
   if (!version || result.status !== 0 || result.stdout.trim() !== `dotskills ${version}`) {
-    throw new Error(`engine version mismatch: expected ${version}, got ${result.error?.message || result.stdout?.trim()}`);
+    throw new Error(`engine version mismatch: expected ${version}, got ${result.error?.message || result.stdout?.trim() || result.stderr?.trim().split("\n")[0]}`);
   }
 }
 

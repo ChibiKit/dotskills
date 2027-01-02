@@ -44,7 +44,8 @@ const BAD_PORTS = new Set([
 ]);
 
 /** 열 수 있는 포트를 받을 때까지 서버를 다시 띄운다. */
-async function onUsablePort(start, attempts = 5) {
+// 윈도우는 번호를 차례로 준다. 6665~6669 다섯 개가 이어서 막혀 있으므로 그보다 넉넉히 다시 받는다.
+async function onUsablePort(start, attempts = 20) {
   const refused = [];
   while (refused.length < attempts) {
     const server = await start(), port = Number(new URL(server.url).port);
@@ -146,6 +147,7 @@ test("제한 포트는 알아보고 다시 받으며, 실패에는 포트를 남
   const stopped = [], from = (...ports) => async () => { const port = ports.shift(); return { url: `http://127.0.0.1:${port}/`, stop: async () => stopped.push(port) }; };
   const server = await onUsablePort(from(6665, 10080, 50123));
   assert.deepEqual([server.url, stopped], ["http://127.0.0.1:50123/", [6665, 10080]]);
+  assert.equal((await onUsablePort(from(6665, 6666, 6667, 6668, 6669, 6670))).url, "http://127.0.0.1:6670/", "이어진 금지 포트를 지나간다");
   await assert.rejects(onUsablePort(from(6666, 6667), 2), /6666, 6667/);
   // 목록이 실제 fetch 와 같은지 본다. bad port 는 연결하기 전에 거절된다.
   for (const port of BAD_PORTS) await assert.rejects(reach(`http://127.0.0.1:${port}/`), new RegExp(`포트 ${port}\\): bad port`));

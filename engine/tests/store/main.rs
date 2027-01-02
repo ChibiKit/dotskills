@@ -17,4 +17,6 @@ mod hub_reads;
 mod hub_rules;
 mod hub_search;
 mod map_query;
+mod proptest_http;
+mod proptest_path;
 mod runtime_db;

@@ -44,19 +44,19 @@ async function helperPids(port, ms) {
 
 /**
  * Windows 에서는 본체만 끝내면 나머지 프로세스가 몇 초 더 살아 프로필을 쥔다. 본체에게 물어 둔 번호로 함께 끝낸다.
- * taskkill /T 는 바쁜 PC 에서 5초를 넘기기도 해서, 번호를 얻지 못했을 때만 쓴다.
+ * taskkill /T 는 바쁜 PC 에서 5~10초 걸리기도 해서 번호를 얻지 못했을 때만 쓴다. 도중에 끊으면 남은 프로세스가 프로필을 쥐므로 넉넉히 기다린다.
  */
 async function killTree(child, pids) {
   if (process.platform === "win32") {
-    if (!pids.length) await new Promise((done) => execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], { timeout: 1500, windowsHide: true }, done));
+    if (!pids.length) await new Promise((done) => execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], { timeout: 15_000, windowsHide: true }, done));
     for (const pid of pids) try { process.kill(pid); } catch { /* 이미 끝났다 */ }
   }
   child.kill("SIGKILL");
 }
 
-/** 끝난 프로세스의 파일 잠금은 조금 늦게 풀린다. 1.5초까지 다시 지우고, 그래도 남으면 removeTempDir 가 0.5초 더 해 본다. */
+/** 끝난 프로세스의 파일 잠금은 조금 늦게 풀리고, 바쁜 PC 에서는 몇 초 걸린다. 지워지면 바로 돌아오고, 10초까지 다시 지운다. 그래도 남으면 removeTempDir 가 0.5초 더 해 본다. */
 async function removeProfile(profile) {
-  const end = Date.now() + 1500;
+  const end = Date.now() + 10_000;
   for (let wait = 25; process.env.DOTSKILLS_KEEP_TMP !== "1"; wait = Math.min(wait * 2, 200)) {
     try { await fs.promises.rm(profile, { recursive: true, force: true }); break; } catch (error) {
       if (!["EBUSY", "EPERM", "ENOTEMPTY"].includes(error.code) || Date.now() + wait > end) break;
@@ -77,7 +77,7 @@ async function dispose({ child, port, scratch }, profile, graceMs = 0) {
     await within(graceMs);
     if (child.exitCode !== null || child.signalCode !== null) return;
     await killTree(child, await helpers);
-    await within(1000);
+    await within(5000);
   } finally {
     try { await removeProfile(profile); } finally {
       if (scratch) await fs.promises.rm(scratch, { recursive: true, force: true, maxRetries: 5 });
@@ -132,6 +132,14 @@ async function start(url, profile, started) {
     started.scratch = fs.mkdtempSync(Buffer.byteLength(prefix) + 6 <= 62 ? prefix : "/tmp/c-");
     env.TMPDIR = env.TMP = env.TEMP = started.scratch;
   }
+  if (process.platform === "win32") {
+    // 홈에 AppData\Local 이 없으면 Chrome 은 기본 프로필 자리를 몰라 원격 디버깅을 거부하고, 끝나지도 않는다.
+    // 홈을 임시 폴더로 돌려 시험해도 뜨도록 Chrome 에게만 빠짐없는 홈을 준다.
+    const home = path.join(profile, "home");
+    fs.mkdirSync(path.join(home, "AppData", "Local"), { recursive: true });
+    for (const key of Object.keys(env)) if (key.toUpperCase() === "USERPROFILE") delete env[key];
+    env.USERPROFILE = home;
+  }
   const child = spawn(findChrome(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--window-size=1440,900", "about:blank"], { env, stdio: ["ignore", "ignore", "pipe"] });
   started.stderr = "";
   child.stderr.setEncoding("utf8").on("data", chunk => { started.stderr = (started.stderr + chunk).slice(-2048); });
@@ -142,6 +150,8 @@ async function start(url, profile, started) {
   const portFile = path.join(profile, "DevToolsActivePort");
   const port = await until(() => {
     if (failure) throw failure;
+    // 이 말을 하고도 끝나지 않는다. 20초를 기다리지 않고 까닭을 알린다.
+    if (/DevTools remote debugging requires/.test(started.stderr)) throw new Error("Chrome 이 원격 디버깅을 거부했다");
     return fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").split("\n")[0];
   }, "Chrome 시작", 20_000);
   started.port = port;

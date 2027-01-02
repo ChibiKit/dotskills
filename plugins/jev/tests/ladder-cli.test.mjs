@@ -147,9 +147,10 @@ test("임시 폴더를 쓰는 호출도 CLI 가 끝나면 바로 돌아오고, �
   const f = hanging(t, { clis: ["grok"], mode: { grok: "hang" } });
   for (const key of Object.keys(f.env).filter(k => k.startsWith("FAKE_CLI_"))) { process.env[key] = f.env[key]; t.after(() => { delete process.env[key]; }); }
   // 끊는 데 걸린 시간을 부모가 끝까지 기다렸는지 본다. 끝난 CLI 를 두고 더 기다리면 KILL_GRACE_MS(3초)를 꽉 채운다.
-  const timeoutMs = 20_000, launch = { file: process.execPath, args: [FAKE] }, t0 = Date.now();
+  // 정리 몫은 상한의 20% 이고 최대 10초다. 20초를 주면 끊기가 느릴 때 정리에 0.9초만 남아, 바쁜 PC 에서는 node 두 개를 띄우기에도 모자란다. 그래서 몫이 가장 큰 50초를 준다.
+  const timeoutMs = 50_000, launch = { file: process.execPath, args: [FAKE] }, t0 = Date.now();
   const r = await callCli({ name: "grok", model: "m", launch }, { prompt: "질문", timeoutMs }), ms = Date.now() - t0;
-  assert.match(r.error, /시간 초과 \(16000ms\)/);
+  assert.match(r.error, /시간 초과 \(40000ms\)/);
   assert.ok(ms <= timeoutMs, `${ms}ms`);
   assert.ok(!("cleanupWarning" in r), r.cleanupWarning);
   assert.ok(f.calls().some(c => c.cleanup), "세션 정리를 불렀다");
@@ -176,6 +177,19 @@ test("taskkill 이 거듭 실패하거나 멈춰도 호출자를 막지 않고, 
   }));
 });
 
+test("taskkill 이 한 번도 성공하지 못해도 WMI 없이 프로세스 나무를 찾아 손자까지 끝낸다", WINDOWS_ONLY, async t => {
+  // 상관없는 프로세스는 건드리지 않는다.
+  const bystander = spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore", windowsHide: true });
+  t.after(() => bystander.kill());
+  await Promise.all(["fail", "hang"].map(async how => {
+    const f = hanging(t, { clis: ["claude"], mode: { claude: "hang" } }), { ms, kills } = await runOnce(f, { how, failures: Infinity });
+    assert.ok(ms < 10_000, `${how}: ${ms}ms`);
+    await assertTreeGone(f.asked()[0]);
+    assert.ok(kills().length > 0, `${how}: taskkill 을 먼저 불렀다`);
+  }));
+  assert.equal(bystander.exitCode ?? bystander.signalCode, null, "남의 프로세스가 끝났다");
+});
+
 test("CLI 가 먼저 끝났으면 다시 쓰였을 수 있는 그 PID 로 taskkill 을 부르지 않는다", WINDOWS_ONLY, async t => {
   const f = hanging(t, { clis: ["claude"], mode: { claude: "leave" } }), { ms, result, kills } = await runOnce(f);
   assert.match(result.error, /시간 초과/);
@@ -196,9 +210,11 @@ test("jev 가 신호나 강제 종료로 끝나도 자식과 손자가 남지 �
 });
 
 test("세션 정리: 요청의 상한 안에서 끝내고, 못 지운 것은 결과에 드러낸다", async t => {
-  const slow = hanging(t, { clis: ["grok"], cleanup: { ms: 120_000 } }), t0 = Date.now(), r = await slow.jev([...noul, "--timeout-ms", "3000"]);
-  assert.ok(Date.now() - t0 < 10_000, `${Date.now() - t0}ms`);
-  assert.ok(r.json.ms <= 3000, `정리를 끊는 시간까지 상한에 든다: ${r.json.ms}ms`);
+  const slow = hanging(t, { clis: ["grok"], cleanup: { ms: 120_000 } }), t0 = Date.now();
+  // 답을 내보낼 몫은 남은 시간의 10% 다. 3초를 주면 0.3초뿐이라 바쁜 PC 에서는 프로세스를 띄우는 것만으로 넘는다.
+  const r = await slow.jev([...noul, "--timeout-ms", "8000"]);
+  assert.ok(Date.now() - t0 < 15_000, `${Date.now() - t0}ms`);
+  assert.ok(r.json.ms <= 8000, `정리를 끊는 시간까지 상한에 든다: ${r.json.ms}ms`);
   assert.equal(r.json.ok, true, r.stdout);
   assert.match(r.json.cleanupWarning, /grok 세션 정리 실패.*시간 초과/);
   const fail = { clis: ["gemini"], cleanup: { code: 1 } };

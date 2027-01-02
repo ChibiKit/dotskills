@@ -66,6 +66,8 @@ describe("허브 화면의 너비·찾기·메모", { concurrency: 3, skip: !fin
     spec.version = 3;
     hub.addRevision(spec, "human", "NODE-1 updated", 0, { nodeId: "NODE-1", change: "updated" });
     await visit(`#/specs/${spec.id}`);
+    // 새 기획서가 뜨기 전에 누르면 앞서 보이던 기획서의 이력이 열렸다가 닫힌다.
+    await until(() => page.evaluate((title) => document.querySelector('.spec-title')?.value === title, spec.title), "기획서");
     for (const code of LOCALES) {
       await chooseLanguage(page, code);
       await page.click(".history");
